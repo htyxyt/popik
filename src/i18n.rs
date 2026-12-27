@@ -1,0 +1,249 @@
+//! Compiled UI resources. File names, queries and third-party labels never enter the catalog.
+use serde::{Deserialize, Serialize};
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Language {
+    #[default]
+    ZhCn,
+    En,
+}
+impl Language {
+    pub const ALL: &'static [Self] = &[Self::ZhCn, Self::En];
+
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Self::ZhCn => "简体中文",
+            Self::En => "English",
+        }
+    }
+}
+thread_local! {static LANGUAGE:std::cell::Cell<Language>=const {std::cell::Cell::new(Language::ZhCn)};}
+pub fn set(language: Language) {
+    LANGUAGE.set(language);
+}
+pub fn current() -> Language {
+    LANGUAGE.get()
+}
+
+macro_rules! catalog {
+    ($($id:ident => $zh:literal, $en:literal;)*) => {
+        #[derive(Clone,Copy)]
+        pub enum Msg { $($id,)* }
+        impl Msg {
+            pub fn text(self)->&'static str {
+                match current() {
+                    Language::ZhCn=>match self {$(Self::$id=>$zh,)*},
+                    Language::En=>match self {$(Self::$id=>$en,)*},
+                }
+            }
+        }
+        #[test]
+        fn complete_catalog(){
+            for &language in Language::ALL {
+                set(language);
+                assert!(!language.native_name().is_empty());
+                $(assert!(!Msg::$id.text().trim().is_empty());)*
+            }
+            set(Language::ZhCn);
+        }
+    }
+}
+catalog! {
+    FullPath => "需要完整路径", "Use an absolute path";
+    FavoriteExists => "已在 Popik 收藏夹中", "Already in Popik favorites";
+    PickFolder => "请选择完整目录", "Choose an absolute folder path";
+    EnableFolder => "该目录已在列表中，可直接打开它的开关", "This folder is listed already. Turn it on to include it.";
+    DuplicateFolder => "目录已添加", "Folder already added";
+    PickerError => "无法打开选择器", "Could not open the picker";
+    AppPickerError => "无法打开程序选择器", "Could not open the application picker";
+    AutoMenu => "自动 · 外接盘转为手动", "Automatic · manual on external drives";
+    Manual => "仅手动", "Manual only";
+    Interval => "按间隔更新", "Repeat every";
+    DailyTime => "每天定时更新", "Daily at";
+    ScanOne => "立即更新此目录", "Update this folder now";
+    StarError => "收藏保存失败，请检查配置目录权限", "Could not save favorites. Check folder permissions.";
+    Behavior => "窗口行为", "Behavior";
+    StartPosition => "主搜索窗口位置", "Main search position";
+    Centered => "居中显示", "Center on screen";
+    CenteredHint => "在鼠标所在屏幕的工作区中央唤起", "Open in the center of the display under the pointer";
+    Remember => "记住上次拖动的位置", "Remember where I moved the window";
+    RememberHint => "两种主窗口分别记录，伴随搜索始终跟随文件对话框", "Stored per layout. Companion search stays with its dialog.";
+    FileBehavior => "文件列表的默认行为", "Default file list behavior";
+    AutoHide => "失焦收起", "Hide on focus loss";
+    AutoHideHint => "切换应用或打开结果后自动收起", "Hide after switching apps or opening a result";
+    KeepOpen => "保持打开", "Keep open";
+    KeepOpenHint => "打开结果后仍保留列表，其他窗口可以覆盖它", "Keep results visible and allow other windows to cover them";
+    Pin => "始终置顶", "Always on top";
+    PinHint => "保持打开并显示在其他普通窗口上方", "Keep the file list open above ordinary windows";
+    PositionError => "无法保存窗口位置", "Could not save the window position";
+    Layout => "窗口样式", "Appearance";
+    Keys => "快捷键", "Shortcuts";
+    Commands => "快捷指令", "Commands";
+    Index => "索引管理", "Indexing";
+    Favorites => "收藏夹", "Favorites";
+    Managers => "文件管理器", "File managers";
+    KeywordRule => "指令请用 1–32 个字母、数字、汉字、短横线或下划线", "Use 1–32 letters, numbers, Chinese characters, hyphens or underscores";
+    ExeRequired => "请先选择一个 .exe 程序", "Choose an .exe file first";
+    CommandExists => "这条指令已存在", "Command already exists";
+    Cmd => "命令提示符", "Command Prompt";
+    Star => "收藏", "Favorite";
+    Auto => "自动", "Automatic";
+    ToggleSearch => "唤起或收起搜索", "Show or hide search";
+    Locate => "打开所在文件夹", "Open containing folder";
+    ToggleStar => "收藏或取消收藏", "Toggle favorite";
+    ShowSettings => "打开设置", "Open settings";
+    KeyRule => "请使用 Ctrl 或 Alt 组合键，或 F1–F11", "Use Ctrl or Alt with a key, or F1–F11";
+    Reserved => "该组合用于系统或文本编辑，请换一个", "Reserved for Windows or text editing";
+    KeyUsed => "这个快捷键已分配给其他操作", "Shortcut already in use";
+    Unstar => "取消 Popik 收藏", "Remove from Popik favorites";
+    AddStar => "添加到 Popik 收藏夹", "Add to Popik favorites";
+    GlobalKeyError => "全局快捷键已被占用或不受支持，请重新设置", "Global shortcut unavailable. Choose another one.";
+    SaveError => "保存失败，请检查配置目录权限", "Could not save settings. Check folder permissions.";
+    ScopePending => "范围有未保存的修改。点击“保存”将自动重建索引。", "Save the new folder list to rebuild the index.";
+    Checking => "正在核对文件变化", "Checking for changes";
+    Building => "正在建立索引", "Building index";
+    CacheError => "缓存写入失败，当前仍可搜索", "Cache write failed. Search is available.";
+    Partial => "部分目录需手动刷新或不可用", "Some folders unavailable";
+    Restored => "已恢复索引缓存", "Index restored";
+    Ready => "索引已就绪", "Index ready";
+    Included => "收录目录", "Included";
+    Excluded => "排除目录", "Excluded";
+    EmptyExclude => "尚未排除目录", "No excluded folders";
+    EmptyIndex => "尚未添加目录", "No folders added";
+    ExclusionTip => "可排除临时文件、备份等不需要搜索的目录", "Exclude folders such as backups and temporary files.";
+    AddFolderTip => "点击左下角的“添加目录”选择文件夹", "Choose Add folder below to start.";
+    ManualFallback => "手动 · 未监听", "Manual · no watch";
+    Remove => "移除", "Remove";
+    ScopeSave => "保存后将按新范围重建索引。", "Save to rebuild the index with the new folders.";
+    ExcludeTip => "排除规则优先，对所选文件夹和全部子项生效。", "Exclusions apply to the entire folder and take priority.";
+    PlanTip => "点击更新方式可设频率或立即更新。外接盘建议手动或定时。", "Click a schedule to update now or set a timer. Use manual or timed updates for USB.";
+    General => "常规", "General";
+    Storage => "文件与目录", "Files & folders";
+    Version => "版本  ", "Version  ";
+    NewCommand => "添加快捷指令", "Add command";
+    EditCommand => "编辑快捷指令", "Edit command";
+    CommandName => "指令名称", "Command name";
+    Program => "启动程序", "Application";
+    Browse => "选择程序", "Browse";
+    Back => "返回", "Back";
+    Confirm => "确认", "Confirm";
+    ConfirmTip => "确认后，点击设置页的“保存”使改动生效。", "Confirm, then save your settings to apply the changes.";
+    KeyTip => "点击一行录制，Esc 取消。文件对话框内用 Ctrl + G 选择目录。", "Click a row to record. Esc cancels. Ctrl + G lists folders in file dialogs.";
+    CommandTip => "在主搜索框输入完整指令，按 Enter 启动对应程序。", "Type the full command in main search and press Enter to launch the app.";
+    Paused => "自动跳转已暂停，可在托盘菜单恢复。", "Auto jump paused. Resume from the tray.";
+    Companion => "伴随搜索", "Companion";
+    MainSearch => "主搜索窗口", "Main search";
+    AttachTip => "跟随系统文件对话框", "Follow system file dialogs";
+    WakeTip => "快捷键或托盘唤起", "Open by shortcut or tray";
+    Quick => "快捷搜索框", "Search bar";
+    QuickTip => "输入时展开，清空后收起", "Expands as you type";
+    List => "文件列表", "File list";
+    ListTip => "留空显示收藏，搜索后可排序", "Favorites first, then sortable results";
+    Bottom => "底部搜索框", "Bottom bar";
+    BottomTip => "在对话框下方展开", "Expands below the dialog";
+    Side => "侧边文件列表", "Side panel";
+    SideTip => "留空显示收藏，跟随对话框高度", "Favorites first, fits the dialog";
+    Working => "处理中…", "Working…";
+    Rebuild => "强制重建", "Force rebuild";
+    Folders => "文件夹", "Folders";
+    Files => "文件", "Files";
+    ShowWindows => "显示 Windows 收藏", "Windows favorites";
+    CommandEmpty => "点击“添加指令”绑定一个程序", "Choose Add command to link an application.";
+    StarEmpty => "点击左下角按钮，或在搜索结果上点击星标添加收藏", "Add a favorite below or click the star on a search result.";
+    Global => "全局", "Global";
+    InSearch => "搜索窗口内", "In search";
+    Record => "请按组合键…", "Press keys…";
+    Edit => "编辑", "Edit";
+    Explorer => "Windows 资源管理器", "Windows Explorer";
+    BuiltIn => "读取活动窗口和标签页", "Use the active window and tab";
+    ManagerTip => "选择允许跟随的文件管理器。关闭后，该管理器也会从 Ctrl + G 中隐藏。", "Choose which file managers to follow and include in Ctrl + G.";
+    ArkePath => "读取活动标签页和当前分栏", "Use the active tab and pane";
+    SourcePanel => "跟随当前源面板", "Use the source panel";
+    OpusPath => "需将自定义窗口标题设为 %P", "Set the custom window title to %P";
+    TitlePath => "需在标题栏显示完整路径，不显示用户名或权限", "Show the full path without user name or privilege level";
+    ComboPath => "需显示地址栏", "Keep the address bar visible";
+    IndexWait => "正在建立文件索引，完成后将自动搜索", "Indexing files… Search will start automatically.";
+    PlusCommand => "+  添加指令", "+  Add command";
+    PlusExclude => "+  排除目录", "+  Exclude folder";
+    PlusFolder => "+  添加目录", "+  Add folder";
+    PlusFile => "+  收藏文件", "+  Favorite file";
+    PlusStar => "+  收藏文件夹", "+  Favorite folder";
+    Restore => "恢复默认", "Defaults";
+    Cancel => "取消", "Cancel";
+    Save => "保存", "Save";
+    Manage => "管理收藏", "Manage";
+    Name => "名称", "Name";
+    Parent => "所在文件夹", "Folder";
+    Modified => "修改时间", "Date modified";
+    Size => "大小", "Size";
+    JumpParent => "跳到父目录", "Go to parent";
+    Location => "打开所在位置", "Open location";
+    Finding => "正在查找…", "Searching…";
+    NoMatch => "没有匹配项，试试更短的关键词", "No results. Try a shorter query.";
+    WindowsError => "Windows 收藏读取失败", "Could not load Windows favorites";
+    Searching => "搜索中", "Searching";
+    DialogError => "未完成，请检查对话框", "Check the dialog";
+    Pending => "正在处理…", "Working…";
+    Submit => "Enter  在当前应用打开", "Enter  Open in app";
+    GoParent => "Enter  跳到所在目录", "Enter  Go to folder";
+    GoInside => "Enter  进入文件夹", "Enter  Open folder";
+    ExplorerShort => "资源管理器", "Explorer";
+}
+
+// Keep static, NUL-terminated resources for both windows and windows-sys.
+macro_rules! localized {
+    ($zh:expr,$en:expr) => {
+        match crate::i18n::current() {
+            crate::i18n::Language::ZhCn => $zh,
+            crate::i18n::Language::En => $en,
+        }
+    };
+}
+macro_rules! wide_msg {
+    (Apps)=>{localized!(w!("应用程序"),w!("Applications"))};
+    (ChooseApp)=>{localized!(w!("选择启动程序"),w!("Choose an application"))};
+    (StarFolder)=>{localized!(w!("收藏文件夹"),w!("Add a favorite folder"))};
+    (PickExclude)=>{localized!(w!("选择要排除的目录"),w!("Choose a folder to exclude"))};
+    (PickIndex)=>{localized!(w!("添加搜索目录"),w!("Add a search folder"))};
+    (StarFile)=>{localized!(w!("收藏文件"),w!("Add a favorite file"))};
+    (ActionError)=>{localized!(w!("操作未完成，请检查路径、剪贴板内容及访问权限。"),w!("Check the path, clipboard contents and access permissions."))};
+    (RenameError)=>{localized!(w!("无法重命名，请检查文件名及访问权限。"),w!("Could not rename the item. Check its name and permissions."))};
+    (NoFolders)=>{localized!(w!("没有可用目录，请打开文件管理器或收藏文件夹"),w!("Open a file manager or add a favorite folder first"))};
+    (Jump)=>{localized!(w!("跳转到目录    Ctrl + G"),w!("Jump to folder    Ctrl + G"))};
+    (ReadOnly)=>{localized!(w!("无法在程序目录写入配置和索引。请将 EXE 移到可写的本地文件夹后运行。"),w!("Cannot save settings and index. Move Popik to a writable local folder."))};
+    (EnterFolder)=>{localized!(w!("进入文件夹\tEnter"),w!("Open folder\tEnter"))};
+    (EnterFile)=>{localized!(w!("打开\tEnter"),w!("Open\tEnter"))};
+    (Cut)=>{localized!(w!("剪切"),w!("Cut"))};
+    (Copy)=>{localized!(w!("复制"),w!("Copy"))};
+    (PasteFolder)=>{localized!(w!("粘贴到此文件夹"),w!("Paste into this folder"))};
+    (PasteParent)=>{localized!(w!("粘贴到所在文件夹"),w!("Paste into containing folder"))};
+    (Rename)=>{localized!(w!("重命名"),w!("Rename"))};
+    (CopyPath)=>{localized!(w!("复制路径"),w!("Copy path"))};
+    (OpenError)=>{localized!(w!("无法打开此项目，请检查路径或刷新索引。"),w!("Could not open this item. Check the path or refresh the index."))};
+    (Placeholder)=>{localized!(w!("搜索文件、文件夹和应用"),w!("Search files, folders and apps"))};
+    (PrefsTitle)=>{localized!(w!("Popik 设置"),w!("Popik settings"))};
+    (Follow)=>{localized!(w!("自动跳转"),w!("Auto jump"))};
+    (Settings)=>{localized!(w!("设置…"),w!("Settings…"))};
+    (Quit)=>{localized!(w!("退出 Popik"),w!("Quit Popik"))};
+    (GraphicsError)=>{localized!(w!("无法启动 Direct2D 和 DirectWrite。"),w!("Could not start Direct2D and DirectWrite."))};
+    (TrayError)=>{localized!(w!("无法创建托盘图标，程序将退出。"),w!("Could not create the tray icon. Popik will exit."))};
+    (RegisterError)=>{localized!(w!("全局快捷键不可用，请从托盘打开设置并更换快捷键。"),w!("Shortcut unavailable. Open settings from the tray to change it."))};
+    (HookError)=>{localized!(w!("文件对话框监听启动失败。"),w!("Could not monitor file dialogs."))};
+}
+// Let Rust validate both sets of format parameters at compile time.
+macro_rules! msg_format {
+    (LastScan $(,$arg:expr)* $(,)?)=>{localized!(format!("本次运行上次扫描  {}" $(,$arg)*),format!("Last scan this session  {}" $(,$arg)*))};
+    (Hours $(,$arg:expr)* $(,)?)=>{localized!(format!("每 {} 小时" $(,$arg)*),format!("Every {} h" $(,$arg)*))};
+    (Minutes $(,$arg:expr)* $(,)?)=>{localized!(format!("每 {} 分钟" $(,$arg)*),format!("Every {} min" $(,$arg)*))};
+    (Daily $(,$arg:expr)* $(,)?)=>{localized!(format!("每天 {:02}:{:02}" $(,$arg)*),format!("Daily at {:02}:{:02}" $(,$arg)*))};
+    (LocateItem $(,$arg:expr)* $(,)?)=>{localized!(format!("打开所在文件夹\t{}" $(,$arg)*),format!("Open containing folder\t{}" $(,$arg)*))};
+    (SearchKey $(,$arg:expr)* $(,)?)=>{localized!(format!("搜索     {}" $(,$arg)*),format!("Search     {}" $(,$arg)*))};
+    (Items $(,$arg:expr)* $(,)?)=>{localized!(format!("{} 项" $(,$arg)*),format!("{} items" $(,$arg)*))};
+    (EmptyStar $(,$arg:expr)* $(,)?)=>{localized!(format!("暂无收藏，选中搜索结果后按 {} 添加" $(,$arg)*),format!("No favorites yet. Select a result and press {} to add it." $(,$arg)*))};
+    (StarCount $(,$arg:expr)* $(,)?)=>{localized!(format!("{} 项收藏" $(,$arg)*),format!("{} favorites" $(,$arg)*))};
+    (CheckCount $(,$arg:expr)* $(,)?)=>{localized!(format!("校对中 · {} 项" $(,$arg)*),format!("Checking · {}" $(,$arg)*))};
+    (IndexCount $(,$arg:expr)* $(,)?)=>{localized!(format!("索引中 · {} 项" $(,$arg)*),format!("Indexing · {}" $(,$arg)*))};
+    (Results $(,$arg:expr)* $(,)?)=>{localized!(format!("{} 个结果" $(,$arg)*),format!("{} results" $(,$arg)*))};
+    (PartialCount $(,$arg:expr)* $(,)?)=>{localized!(format!("{} · 部分目录不可用" $(,$arg)*),format!("{} · Some folders unavailable" $(,$arg)*))};
+    (ParentHint $(,$arg:expr)* $(,)?)=>{localized!(format!("{}    {}  父目录" $(,$arg)*),format!("{}    {}  Parent" $(,$arg)*))};
+    (OpenHint $(,$arg:expr)* $(,)?)=>{localized!(format!("Enter  打开     {}  打开所在位置     Esc  收起" $(,$arg)*),format!("Enter  Open     {}  Show in folder     Esc  Hide" $(,$arg)*))};
+}

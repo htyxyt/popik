@@ -1,0 +1,42 @@
+[package]
+name = "popik"
+version = "0.1.0"
+license = "MIT"
+repository = "https://github.com/htyxyt/popik"
+description = "Portable file search and file dialog navigation for Windows"
+edition = "2024"
+default-run = "popik"
+
+[dependencies]
+crc32fast = "1.5"
+memchr = "2"
+windows-numerics = "0.2"
+serde_json = "1"
+percent-encoding = "2.3"
+pinyin = { version = "0.11", default-features = false, features = ["plain"] }
+windows = { version = "0.61.3", features = [
+    "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi",
+    "Win32_Foundation", "Win32_System_Com", "Win32_System_Ole",
+    "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "Win32_System_Ole", "Win32_System_Com_StructuredStorage",
+] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_StationsAndDesktops", "Win32_Security",
+    "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Threading","Win32_System_DataExchange",
+    "Win32_System_Time", "Win32_System_SystemInformation", "Win32_System_IO", "Win32_System_Ioctl", "Win32_Storage_FileSystem", "Win32_System_Memory", "Win32_System_Ole",
+    "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Accessibility", "Win32_UI_Controls",
+    "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"
+] }
+notify = { version = "8.2", default-features = false }
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1
+
+[dev-dependencies]
+windows-sys = {version="0.61.2", features=["Win32_System_ProcessStatus"]}
+png = "0.18"

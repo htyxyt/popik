@@ -1,0 +1,211 @@
+//! Built-in directory readers. Dialog navigation stays in the jump module.
+mod arke;
+mod combo;
+mod explorer;
+mod totalcmd;
+mod transport;
+
+use crate::i18n::Msg;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::GetWindowTextW};
+
+pub(crate) trait FileManagerProvider: Sync {
+    fn active_folder(&self, window: HWND) -> Option<PathBuf>;
+}
+
+const EXPLORER: &[&str] = &["CabinetWClass", "ExploreWClass"];
+pub(crate) fn owner(h: HWND) -> Option<u32> {
+    let mut pid = 0;
+    // This call writes only the process id to the local DWORD.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(h, &mut pid);
+    }
+    (pid != 0).then_some(pid)
+}
+
+fn process_name(window: HWND) -> Option<String> {
+    use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::*};
+    // Only request image-name access and close the process handle on both paths.
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, owner(window)?);
+        if p.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(p, 0, buf.as_mut_ptr(), &mut n);
+        CloseHandle(p);
+        if ok == 0 {
+            return None;
+        }
+        let image = String::from_utf16(&buf[..n as usize]).ok()?;
+        Some(
+            std::path::Path::new(&image)
+                .file_name()?
+                .to_str()?
+                .to_owned(),
+        )
+    }
+}
+
+fn local_path(path: &str) -> Option<PathBuf> {
+    let bytes = path.as_bytes();
+    if bytes.len() < 3
+        || !bytes[0].is_ascii_alphabetic()
+        || &bytes[1..3] != b":\\"
+        || path[3..].contains([':', '"', '<', '>', '|', '*', '?', '/'])
+        || path[3..].split('\\').any(|p| p.ends_with(['.', ' ']))
+        || path.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(path.into())
+}
+
+fn title(hwnd: HWND, suffix: &str) -> Option<PathBuf> {
+    let mut buf = [0u16; 32768];
+    // The output buffer stays alive during the bounded title read.
+    let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    if n <= 0 || n as usize >= buf.len() - 1 {
+        return None;
+    }
+    let text = String::from_utf16(&buf[..n as usize]).ok()?;
+    local_path(text.strip_suffix(suffix)?)
+}
+
+pub(crate) struct Adapter {
+    pub name: &'static str,
+    pub hint: Msg,
+    classes: &'static [&'static str],
+    process: &'static str,
+    read: fn(HWND) -> Option<PathBuf>,
+    flag: fn(&mut Managers) -> &mut bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Managers {
+    pub explorer: bool,
+    pub arke: bool,
+    pub totalcmd: bool,
+    pub dopus: bool,
+    pub explorerpp: bool,
+    pub xplorer2: bool,
+}
+impl Default for Managers {
+    fn default() -> Self {
+        Self {
+            explorer: true,
+            arke: true,
+            totalcmd: true,
+            dopus: true,
+            explorerpp: true,
+            xplorer2: true,
+        }
+    }
+}
+
+pub(crate) const ADAPTERS: &[Adapter] = &[
+    Adapter {
+        name: "Windows Explorer",
+        hint: Msg::BuiltIn,
+        classes: EXPLORER,
+        process: "",
+        read: |h| explorer::Explorer.active_folder(h),
+        flag: |m| &mut m.explorer,
+    },
+    Adapter {
+        name: "Arke",
+        hint: Msg::ArkePath,
+        classes: &["ArkeWindow"],
+        process: "arke.exe",
+        read: arke::active_folder,
+        flag: |m| &mut m.arke,
+    },
+    Adapter {
+        name: "Total Commander (64-bit)",
+        hint: Msg::SourcePanel,
+        classes: &["TTOTAL_CMD"],
+        process: "TOTALCMD64.EXE",
+        read: totalcmd::active_folder,
+        flag: |m| &mut m.totalcmd,
+    },
+    Adapter {
+        name: "Directory Opus",
+        hint: Msg::OpusPath,
+        classes: &["dopus.lister"],
+        process: "dopus.exe",
+        read: |h| title(h, ""),
+        flag: |m| &mut m.dopus,
+    },
+    Adapter {
+        name: "Explorer++",
+        hint: Msg::TitlePath,
+        classes: &["Explorer++"],
+        process: "Explorer++.exe",
+        read: |h| title(h, " - Explorer++"),
+        flag: |m| &mut m.explorerpp,
+    },
+    Adapter {
+        name: "xplorer² (64-bit)",
+        hint: Msg::ComboPath,
+        classes: &["ATL:ExplorerFrame"],
+        process: "xplorer2_64.exe",
+        read: combo::read,
+        flag: |m| &mut m.xplorer2,
+    },
+];
+impl Managers {
+    pub fn enabled(&self, i: usize) -> bool {
+        let mut flags = *self;
+        *(ADAPTERS[i].flag)(&mut flags)
+    }
+    pub fn toggle(&mut self, i: usize) {
+        let flag = (ADAPTERS[i].flag)(self);
+        *flag = !*flag;
+    }
+    pub fn disabled() -> Self {
+        let mut value = Self::default();
+        for adapter in ADAPTERS {
+            *(adapter.flag)(&mut value) = false;
+        }
+        value
+    }
+    // Identify disabled managers too so we cannot fall back to another window.
+    pub fn identify(&self, class: &str, h: HWND) -> Option<usize> {
+        ADAPTERS.iter().position(|a| {
+            if !a.classes.iter().any(|c| c.eq_ignore_ascii_case(class)) {
+                return false;
+            }
+            #[cfg(test)]
+            if class == "Explorer++" && owner(h) == Some(std::process::id()) {
+                return true;
+            }
+            a.process.is_empty()
+                || process_name(h).is_some_and(|p| p.eq_ignore_ascii_case(a.process))
+        })
+    }
+    pub fn resolve(&self, class: &str, h: HWND) -> Option<PathBuf> {
+        let pid = owner(h)?;
+        let i = self.identify(class, h)?;
+        if !self.enabled(i) {
+            return None;
+        }
+        let p = (ADAPTERS[i].read)(h)?;
+        (owner(h) == Some(pid) && p.is_absolute()).then_some(p)
+    }
+}
+#[test]
+fn independent_switches() {
+    let mut m = Managers::disabled();
+    for i in 0..ADAPTERS.len() {
+        m.toggle(i);
+        for j in 0..ADAPTERS.len() {
+            assert_eq!(m.enabled(j), i == j);
+        }
+        m.toggle(i);
+    }
+    assert_eq!(local_path(r"D:\Work"), Some(r"D:\Work".into()));
+    assert!(local_path("This PC").is_none());
+}

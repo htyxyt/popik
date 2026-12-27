@@ -1,0 +1,1014 @@
+use super::*;
+use std::{thread, time::Duration};
+use windows_sys::Win32::System::StationsAndDesktops::*;
+pub(super) static HOST_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub const INSPECT: u32 = WM_APP + 6;
+
+pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
+    match cmd {
+        0 => ui(|u| u.layout.rows as isize),
+        1 => ui(|u| u.layout.files as isize),
+        2 => ui(|u| u.hits.len() as isize),
+        3 => ui(|u| u.offset as isize),
+        4 => ui(|u| u.preferences.is_some() as isize),
+        5 => ui(|u| u.layout.height as isize),
+        6 => ui(|u| u.layout.width as isize),
+        7 => ui(|u| u.query.order() == Some((Column::Name, false))) as isize,
+        8 => ui(|u| u.pending || u.busy) as isize,
+        38 => ui(|u| u.pending) as isize,
+        39 => ui(|u| u.busy) as isize,
+        40 => key(h, VK_F5, 0) as isize,
+        10 => {
+            crate::jump::picker::TEST_FRONT.with(|f| f.set(Some(l as usize)));
+            companion::sync(h, crate::jump::picker::Picker::detect(l as HWND));
+            ui(|u| u.dock.is_some()) as isize
+        }
+        25 => {
+            manual::bind(
+                h,
+                crate::jump::picker::Picker::detect(crate::jump::picker::active()),
+            );
+            1
+        }
+        11 => {
+            activate(h, true);
+            0
+        }
+        12 => ui(|u| u.dock.as_ref().is_some_and(|d| d.failed)) as isize,
+        16 => ui(|u| u.hits.get(0).is_some_and(|h| h.kind() == Kind::Command) as isize),
+        17 => ui(|u| u.draft().error.is_some() as isize),
+        18 => key(h, VK_F9, MOD_CONTROL | MOD_ALT | MOD_SHIFT) as isize,
+        20 => {
+            // This edit owns a competing registration on the isolated desktop.
+            let edit = ui(|u| u.edit);
+            let taken = keys::Chord(MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F8);
+            if !register(edit, 42, taken) {
+                return 0;
+            }
+            ui(|u| u.draft().data.keys.0[0] = taken);
+            close_prefs(h, true);
+            UnregisterHotKey(edit, 42);
+            let retained = binding(keys::WAKE);
+            let disabled = register(edit, 42, retained);
+            if disabled {
+                UnregisterHotKey(edit, 42);
+            }
+            (!disabled
+                && retained.1 == VK_F9
+                && ui(|u| u.preferences.as_ref().is_some_and(|d| d.error.is_some())))
+                as isize
+        }
+        22 => ui(|u| {
+            let d = u.draft();
+            d.sources = Arc::new(
+                [
+                    r"C:\Users\Demo\Desktop",
+                    r"C:\Users\Demo\Documents",
+                    r"C:\Users\Demo\Downloads",
+                    r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs",
+                ]
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            );
+            d.data.folders.push(r"D:\科研资料".into());
+            d.data
+                .set_plan(d.sources[1].clone(), settings::Plan::Daily(510));
+            d.data
+                .set_plan(d.sources[2].clone(), settings::Plan::Every(60));
+            d.data
+                .set_plan(r"D:\科研资料".into(), settings::Plan::Manual);
+            d.data.excluded = vec![
+                r"D:\科研资料\临时数据".into(),
+                r"D:\科研资料\归档备份".into(),
+            ];
+            1
+        }),
+        23 => ui(|u| {
+            let data = (**u.shared.read().unwrap()).clone();
+            let sources = u.index.sources.clone();
+            let d = u.draft();
+            d.sources = sources;
+            d.data.folders = data.folders;
+            d.data.excluded = data.excluded;
+            d.data.schedules = data.schedules;
+            d.data.disabled_roots = data.disabled_roots;
+            1
+        }),
+        41 => ui(|u| {
+            u.preferences
+                .as_ref()
+                .is_some_and(|d| d.language_focus.is_some())
+        }) as isize,
+        37 => (crate::i18n::current() == crate::i18n::Language::En) as isize,
+        24 => ui(|u| u.draft().excluding as isize),
+        21 => {
+            UpdateWindow(h);
+            ui(|u| u.count as isize)
+        }
+        19 => ui(|u| u.draft().form.is_some() as isize),
+        15 => key(h, VK_D, MOD_CONTROL) as isize,
+        14 => ui(|u| u.selected as isize),
+        13 => ui(|u| u.dock.is_some()) as isize,
+        _ => capture(h, l).is_ok() as isize,
+    }
+}
+
+// An isolated desktop has no interactive foreground. Supply that one input,
+// but run the real search, Win32 windows, address navigation and GetResult.
+#[test]
+#[ignore = "private desktop and a disposable IFileOpenDialog with a test file"]
+fn attached_picker() {
+    use crate::jump::{dialog::tests::check_picker, picker::Picker};
+    use windows::Win32::{System::Com as com, UI::Shell as shell};
+    unsafe {
+        if let Ok(owner) = std::env::var("POPIK_PRIVATE_PICKER") {
+            let owner = owner.parse::<u32>().unwrap();
+            let desk = OpenDesktopW(
+                wide(&format!("PopikAttachment{owner}")).as_ptr(),
+                0,
+                0,
+                0x1ff,
+            );
+            assert!(!desk.is_null() && SetThreadDesktop(desk) != 0);
+            let expected = std::env::current_dir()
+                .unwrap()
+                .join("target")
+                .join(format!("attached-{owner}"))
+                .join("科研资料")
+                .join("高温传感器 实验记录.txt");
+            com::CoInitializeEx(None, com::COINIT_APARTMENTTHREADED)
+                .ok()
+                .unwrap();
+            let dlg: shell::IFileOpenDialog =
+                com::CoCreateInstance(&shell::FileOpenDialog, None, com::CLSCTX_INPROC_SERVER)
+                    .unwrap();
+            dlg.SetTitle(windows::core::w!("Popik private open"))
+                .unwrap();
+            dlg.SetOptions(
+                dlg.GetOptions().unwrap()
+                    | shell::FOS_DONTADDTORECENT
+                    | shell::FOS_NOCHANGEDIR
+                    | shell::FOS_FILEMUSTEXIST,
+            )
+            .unwrap();
+            dlg.SetFileName(windows::core::w!("保留文件名.txt"))
+                .unwrap();
+            let initial: shell::IShellItem = shell::SHCreateItemFromParsingName(
+                &windows::core::HSTRING::from(std::env::current_dir().unwrap().as_os_str()),
+                None,
+            )
+            .unwrap();
+            dlg.SetFolder(&initial).unwrap();
+            dlg.Show(None).unwrap();
+            let result = dlg
+                .GetResult()
+                .unwrap()
+                .GetDisplayName(shell::SIGDN_FILESYSPATH)
+                .unwrap();
+            let path = std::path::PathBuf::from(result.to_string().unwrap());
+            com::CoTaskMemFree(Some(result.0.cast()));
+            drop(initial);
+            drop(dlg);
+            com::CoUninitialize();
+
+            assert_eq!(path, expected);
+            return;
+        }
+        let thread_desk = CreateDesktopW(
+            wide(&format!("PopikAttachment{}", std::process::id())).as_ptr(),
+            null_mut(),
+            null_mut(),
+            0,
+            0x1ff,
+            null_mut(),
+        );
+        assert!(!thread_desk.is_null() && SetThreadDesktop(thread_desk) != 0);
+        let desk = thread_desk as usize;
+        let root = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join(format!("attached-{}", std::process::id()));
+        let folder = root.join("科研资料");
+        let image = folder.join("高温传感器 实验记录.txt");
+        let config = root.join("config.json");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&image, "Popik private dialog test").unwrap();
+        let mut prefs = settings::Settings::default();
+        prefs.folders.push(root.clone());
+        prefs.add_favorite(folder.clone(), true).unwrap();
+        prefs.add_favorite(image.clone(), false).unwrap();
+        prefs.save(&config).unwrap();
+        let parent = root.clone();
+        let sub = folder.clone();
+        let tester = thread::spawn(move || {
+            assert_ne!(SetThreadDesktop(desk as HDESK), 0);
+            let mut h = null_mut();
+            wait(|| {
+                h = FindWindowW(w!("Popik.Popup.v1"), null_mut());
+                !h.is_null() && IsWindowVisible(h) != 0
+            });
+            let _exit = Closer(h);
+            let edit = GetDlgItem(h, 1);
+            let get = |i| SendMessageW(h, INSPECT, i, 0);
+            let front = |win: HWND| SendMessageW(h, INSPECT, 10, win as isize);
+            let mut helper = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "ui::gui_tests::attached_picker",
+                    "--nocapture",
+                ])
+                .env("POPIK_PRIVATE_PICKER", std::process::id().to_string())
+                .spawn()
+                .unwrap();
+            HOST_PID.store(helper.id(), Ordering::SeqCst);
+            let mut picker = null_mut();
+            wait(|| {
+                picker = FindWindowW(w!("#32770"), w!("Popik private open"));
+                let mut pid = 0;
+                GetWindowThreadProcessId(picker, &mut pid);
+                pid == helper.id() && Picker::detect(picker).is_some_and(|p| p.can_open())
+            });
+            let mut close_dialog = Closer(picker);
+            let rect = |win| {
+                let mut r = RECT::default();
+                assert_ne!(GetWindowRect(win, &mut r), 0);
+                r
+            };
+            let move_to = |left| {
+                SetWindowPos(
+                    picker,
+                    null_mut(),
+                    px(left),
+                    px(20),
+                    px(700),
+                    px(450),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            };
+            move_to(12);
+            assert_eq!(front(picker), 1);
+            wait(|| get(0) == 0 && get(8) == 0);
+            assert_eq!(get(1), 0);
+            let old = rect(h);
+            move_to(65);
+            wait(|| rect(h).left != old.left);
+            assert!((rect(h).left - rect(picker).left).abs() <= 2);
+            assert_eq!(front(null_mut()), 0);
+            assert_eq!(IsWindowVisible(h), 0);
+            assert_eq!(front(picker), 1);
+            let search = |text: &str| {
+                assert_eq!(front(h), 1);
+                SetWindowTextW(edit, wide(text).as_ptr());
+                wait(|| get(8) == 0 && get(2) == 1);
+            };
+            let enter = || {
+                PostMessageW(edit, WM_KEYDOWN, VK_RETURN as usize, 0);
+            };
+            search("科研资料");
+            enter();
+            assert!(
+                check_picker(picker, &sub),
+                "folder Enter failed, error={} dock={} hits={}",
+                get(12),
+                get(13),
+                get(2)
+            );
+            wait(|| get(0) == 0);
+            search("科研资料");
+            SendMessageW(h, INSPECT, 11, 0);
+            assert!(check_picker(picker, &parent), "folder parent failed");
+            wait(|| get(0) == 0);
+            assert_eq!(front(picker), 1);
+            assert_eq!(get(25), 1);
+            PostMessageW(h, WM_HOTKEY, manual::HOTKEY, 0);
+            let mut owner = null_mut();
+            wait(|| {
+                owner = FindWindowW(w!("STATIC"), w!("Popik.ManualMenu"));
+                let mut pid = 0;
+                GetWindowThreadProcessId(owner, &mut pid);
+                pid == std::process::id()
+            });
+            thread::sleep(Duration::from_millis(80));
+            PostMessageW(owner, WM_CHAR, 49, 1);
+            let arrived = check_picker(picker, &sub);
+            if !arrived {
+                PostMessageW(owner, WM_CANCELMODE, 0, 0);
+            }
+            assert!(arrived, "Ctrl+G favorite navigation");
+            search("ＧＷＣＧＱ　＊。txt");
+            assert_eq!(SendMessageW(h, INSPECT, 9, 8), 1);
+            SendMessageW(h, INSPECT, 11, 0);
+            assert!(check_picker(picker, &sub), "file parent failed");
+            wait(|| get(0) == 0);
+            assert_eq!(front(h), 1);
+            SendMessageW(h, PREFS, 0, 0);
+            let click = |x, y| {
+                SendMessageW(h, WM_LBUTTONDOWN, 1, ((px(y) << 16) | px(x)) as isize);
+            };
+            click(660, 377);
+            SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
+            assert_ne!(IsWindowVisible(h), 0);
+            assert_eq!(get(4), 1);
+            click(730, 513);
+            wait(|| get(4) == 0 && get(1) == 1 && get(8) == 0);
+            assert!((rect(h).top - rect(picker).top).abs() <= 2);
+            assert_eq!(front(h), 1);
+            assert_eq!(get(2), 2);
+            SendMessageW(h, INSPECT, 11, 0);
+            assert!(check_picker(picker, &parent));
+            wait(|| get(8) == 0 && get(2) > 1);
+            SetWindowTextW(edit, w!("cmd"));
+            wait(|| get(8) == 0 && get(2) == 0);
+            search("高温 (传感器 | 数据) -草稿");
+            SetWindowTextW(edit, w!(""));
+            wait(|| get(2) == 2 && get(14) == 0);
+            PostMessageW(edit, WM_KEYDOWN, VK_DOWN as usize, 0);
+            wait(|| get(14) == 1);
+            assert_eq!(SendMessageW(h, INSPECT, 9, 9), 1);
+            enter();
+            wait(|| helper.try_wait().unwrap().is_some() || get(12) == 1);
+            assert!(
+                helper.try_wait().unwrap().is_some_and(|s| s.success()),
+                "file submission failed"
+            );
+            close_dialog.0 = null_mut();
+            wait(|| get(13) == 0 && IsWindowVisible(h) == 0);
+            SendMessageW(h, OPEN, 0, 0);
+            wait(|| get(1) == 0 && get(0) == 0);
+        });
+        run(config.clone());
+        tester.join().unwrap();
+        let saved = settings::Settings::load(&config);
+        assert_eq!(saved.mode, Mode::Quick);
+        assert_eq!(saved.companion.mode, Mode::Files);
+        std::fs::remove_file(config).unwrap();
+        std::fs::remove_file(image).unwrap();
+        std::fs::remove_dir(folder).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+}
+unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
+    let (edit, prefs) = ui(|u| (u.edit, u.preferences.is_some()));
+    let mut bounds = RECT::default();
+    GetClientRect(h, &mut bounds);
+    let (w, hgt) = (bounds.right, bounds.bottom);
+    let dc = GetDC(h);
+    let mem = CreateCompatibleDC(dc);
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as _,
+            biWidth: w,
+            biHeight: -hgt,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = null_mut();
+    let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    if bits.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let old = SelectObject(mem, bitmap);
+    let drawn = ui(|u| {
+        // Illustrate the companion with fictitious paths, never a machine's test root.
+        let demo = matches!(index, 8 | 9).then(|| {
+            let mut entries = vec![search::Hit::new(
+                r"D:\示例\科研资料\高温传感器 实验记录.txt".into(),
+                false,
+                134426670000000000,
+                3210,
+            )];
+            if index == 9 {
+                entries = vec![
+                    search::Hit::new(r"D:\示例\科研资料".into(), true, 134426670000000000, 0),
+                    search::Hit::new(
+                        r"D:\示例\科研资料\高温传感器 实验记录.txt".into(),
+                        false,
+                        134426670000000000,
+                        3210,
+                    ),
+                ];
+            }
+            std::mem::replace(&mut u.hits, entries.into())
+        });
+        let ok = u
+            .painter
+            .as_ref()
+            .is_some_and(|p| p.draw(mem, w, hgt, u).is_ok());
+        if let Some(old) = demo {
+            u.hits = old;
+        }
+        ok
+    });
+    if !prefs {
+        SetViewportOrgEx(mem, px(57), px(19), null_mut());
+        SendMessageW(
+            edit,
+            WM_PRINTCLIENT,
+            mem as usize,
+            (PRF_CLIENT | PRF_ERASEBKGND) as isize,
+        );
+    }
+    let keyword = GetDlgItem(h, 2);
+    if prefs && IsWindowVisible(keyword) != 0 {
+        SetViewportOrgEx(mem, px(234), px(158), null_mut());
+        SendMessageW(
+            keyword,
+            WM_PRINTCLIENT,
+            mem as usize,
+            (PRF_CLIENT | PRF_ERASEBKGND) as isize,
+        );
+    }
+    GdiFlush();
+    let mut rgb = Vec::new();
+    for b in std::slice::from_raw_parts(bits as *const [u8; 4], (w * hgt) as usize) {
+        rgb.extend_from_slice(&[b[2], b[1], b[0]]);
+    }
+    SelectObject(mem, old);
+    DeleteObject(bitmap);
+    DeleteDC(mem);
+    ReleaseDC(h, dc);
+    if !drawn {
+        return Err(std::io::Error::other("failed to draw"));
+    }
+    std::fs::create_dir_all("target/previews/popik")?;
+    let name = [
+        "quick",
+        "results",
+        "settings",
+        "files",
+        "managers",
+        "folders",
+        "boolean",
+        "companion",
+        "bottom",
+        "side",
+        "favorites",
+        "manage",
+        "shortcuts",
+        "commands",
+        "launch",
+        "alias",
+        "excluded",
+        "index-en",
+        "settings-en",
+        "managers-en",
+        "languages",
+        "behavior",
+        "indexing",
+        "pinned",
+        "list",
+    ][index as usize];
+    let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
+    let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()?.write_image_data(&rgb)?;
+    Ok(())
+}
+
+fn wait(mut f: impl FnMut() -> bool) {
+    for _ in 0..100 {
+        thread::sleep(Duration::from_millis(30));
+        if f() {
+            return;
+        }
+    }
+    panic!("window state did not settle");
+}
+struct Closer(HWND);
+impl Drop for Closer {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.0.is_null() {
+                PostMessageW(self.0, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "two layouts of the real Win32 window on an isolated desktop"]
+fn search_window() {
+    unsafe {
+        let desktop = CreateDesktopW(
+            wide(&format!("PopikScene{}", std::process::id())).as_ptr(),
+            null_mut(),
+            null_mut(),
+            0,
+            0x1ff,
+            null_mut(),
+        );
+        assert!(!desktop.is_null() && SetThreadDesktop(desktop) != 0);
+        let desk = desktop as usize;
+        let base = std::env::temp_dir().join(format!("popik-gui-{}", std::process::id()));
+        std::fs::create_dir(&base).unwrap();
+        let path = base.join("settings.json");
+        let mut seed = settings::Settings::default();
+        // Keep account-specific application paths out of screenshots.
+        seed.commands.0[0].path = r"C:\Program Files\PowerShell\7\pwsh.exe".into();
+        seed.save(&path).unwrap();
+        for files in [false, true] {
+            let t = thread::spawn(move || {
+                assert_ne!(SetThreadDesktop(desk as HDESK), 0);
+                let mut h = null_mut();
+                wait(|| {
+                    h = FindWindowW(w!("Popik.Popup.v1"), null_mut());
+                    !h.is_null() && IsWindowVisible(h) != 0
+                });
+                let _closer = Closer(h);
+                let get = |cmd| SendMessageW(h, INSPECT, cmd, 0);
+                let click = |x, y| {
+                    SendMessageW(h, WM_LBUTTONDOWN, 1, ((px(y) << 16) | px(x)) as isize);
+                    SendMessageW(h, WM_LBUTTONUP, 0, 0);
+                };
+                let snap = |i| {
+                    assert_eq!(SendMessageW(h, INSPECT, 9, i), 1);
+                };
+                let edit = GetDlgItem(h, 1);
+                wait(|| get(8) == 0);
+                if files {
+                    assert_eq!(get(37), 1, "language restored on restart");
+                    wait(|| get(2) == 6);
+                    assert_eq!(get(1), 1);
+                    SendMessageW(h, PREFS, 0, 0);
+                    click(LANG_X + 60, LANG_Y + LANG_ROW / 2);
+                    click(LANG_X + 60, LANG_Y - 10 - 2 * LANG_ROW + LANG_ROW / 2);
+                    click(65, Page::Behavior.y() + 15);
+                    click(380, 190);
+                    click(380, 355);
+                    click(730, 513);
+                    assert_eq!(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST, 0);
+                    SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
+                    assert_ne!(IsWindowVisible(h), 0);
+                    click(get(6) as i32 - 135, 32);
+                    assert_ne!(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST, 0);
+                    SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
+                    assert_ne!(IsWindowVisible(h), 0);
+                    snap(23);
+                    SetWindowTextW(edit, w!("实验 | 报告 | 论文 | 图 | 会议"));
+                    wait(|| get(8) == 0 && get(2) > 5);
+                    snap(24);
+                    SetWindowTextW(edit, w!(""));
+                    wait(|| get(8) == 0 && get(2) == 6);
+                    click(get(6) as i32 - 135, 32);
+                    assert_eq!(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST, 0);
+                    SetWindowPos(h, null_mut(), 36, 45, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+                    SendMessageW(h, WM_EXITSIZEMOVE, 0, 0);
+                    PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+                    wait(|| IsWindowVisible(h) == 0);
+                    SendMessageW(h, OPEN, 0, 0);
+                    let mut moved = RECT::default();
+                    GetWindowRect(h, &mut moved);
+                    assert_eq!((moved.left, moved.top), (36, 45));
+                    SendMessageW(h, PREFS, 0, 0);
+                    click(325, 150);
+                    click(730, 513);
+                    wait(|| get(0) == 0 && get(4) == 0 && get(1) == 0);
+                    SendMessageW(h, OPEN, 0, 0);
+                    assert_eq!(get(0), 0);
+                    return;
+                }
+                assert_eq!(get(0), 0);
+                let mut work = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as _,
+                    ..Default::default()
+                };
+                GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut work);
+                let mut rect = RECT::default();
+                GetWindowRect(h, &mut rect);
+                assert!((rect.top + rect.bottom - work.rcWork.top - work.rcWork.bottom).abs() <= 1);
+                assert!((rect.left + rect.right - work.rcWork.left - work.rcWork.right).abs() <= 1);
+                snap(0);
+                // Choosing a card and cancelling must not change future invocations.
+                SendMessageW(h, PREFS, 0, 0);
+                click(635, 140);
+                SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
+                assert_ne!(IsWindowVisible(h), 0);
+                assert_eq!(get(4), 1);
+                assert_eq!(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST, 0);
+                SendMessageW(h, OPEN, 0, 0);
+                assert_eq!(get(4), 1);
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+                wait(|| get(4) == 0 && get(0) == 0);
+                SetWindowTextW(edit, w!("pwsh"));
+                wait(|| get(16) == 1 && get(8) == 0 && get(0) > 0);
+                snap(14);
+                SetWindowTextW(edit, w!("cmd"));
+                wait(|| get(16) == 1 && get(8) == 0);
+                SendMessageW(edit, WM_SETTEXT, 0, w!("实验") as isize);
+                wait(|| get(2) >= 4);
+                let star = || click(get(6) as i32 - 96, 34);
+                star();
+                snap(1);
+                SendMessageW(
+                    edit,
+                    WM_SETTEXT,
+                    0,
+                    w!("实验 （数据｜方案） －归档") as isize,
+                );
+                wait(|| get(2) == 4 && get(8) == 0);
+                snap(6);
+                SendMessageW(
+                    edit,
+                    WM_SETTEXT,
+                    0,
+                    w!("＂实验方案＂　＊．ＤＯＣＸ") as isize,
+                );
+                wait(|| get(2) == 1 && get(8) == 0);
+                star();
+                SendMessageW(edit, WM_SETTEXT, 0, w!("待读") as isize);
+                wait(|| get(2) == 1 && get(8) == 0);
+                star();
+                SendMessageW(edit, WM_SETTEXT, 0, w!("doc") as isize);
+                wait(|| get(2) == 2);
+                SendMessageW(edit, WM_SETTEXT, 0, w!("实验 汇总 xlsx") as isize);
+                wait(|| get(2) == 1);
+                star();
+                SendMessageW(edit, WM_SETTEXT, 0, w!("扫描") as isize);
+                wait(|| get(2) == 110 && get(0) == 8);
+                SendMessageW(h, WM_MOUSEWHEEL, (-120i32 << 16) as usize, 0);
+                assert!(get(3) > 0);
+                SendMessageW(edit, WM_SETTEXT, 0, w!("") as isize);
+                wait(|| get(0) == 0);
+                click(get(6) as i32 - 36, 34);
+                assert_eq!(get(4), 1);
+                click(652, 148);
+                SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
+                assert_eq!(get(4), 1);
+                snap(2);
+                let language_menu = || click(LANG_X + 60, LANG_Y + LANG_ROW / 2);
+                let choose = |slot: i32| {
+                    click(
+                        LANG_X + 65,
+                        LANG_Y - 10 - 2 * LANG_ROW + slot * LANG_ROW + LANG_ROW / 2,
+                    )
+                };
+                language_menu();
+                assert_eq!(get(41), 1);
+                snap(20);
+                SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
+                assert_eq!(get(41), 0);
+                assert_eq!(get(4), 1);
+                PostMessageW(h, WM_KEYDOWN, VK_F4 as usize, 0);
+                wait(|| get(41) == 1);
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+                wait(|| get(41) == 0);
+                assert_eq!(get(4), 1);
+                let tab = |p: Page| click(69, p.y() + 20);
+                tab(Page::Behavior);
+                snap(21);
+                tab(Page::Keys);
+                snap(12);
+                click(650, 145);
+                assert_eq!(get(15), 1);
+                assert_eq!(get(17), 1);
+                click(650, 145);
+                assert_eq!(get(18), 1);
+                assert_eq!(get(17), 0);
+                tab(Page::Commands);
+                snap(13);
+                click(660, 212);
+                assert_eq!(get(19), 1);
+                let field = GetDlgItem(h, 2);
+                SetWindowTextW(field, w!("terminal"));
+                SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
+                assert_ne!(IsWindowVisible(field), 0);
+                snap(15);
+                click(725, 355);
+                assert_eq!(get(19), 0);
+                tab(Page::Managers);
+                snap(4);
+                click(665, 150);
+                click(665, 210);
+                tab(Page::Folders);
+                click(702, 85);
+                wait(|| get(8) == 0 && get(21) == 128);
+                assert_eq!(get(22), 1);
+                snap(5);
+                language_menu();
+                choose(1);
+                assert_eq!(get(37), 1);
+                snap(17);
+                tab(Page::Layout);
+                snap(18);
+                tab(Page::Managers);
+                snap(19);
+                tab(Page::Folders);
+                language_menu();
+                choose(0);
+                assert_eq!(get(37), 0);
+                click(403, 131);
+                assert_eq!(get(24), 1);
+                snap(16);
+                click(702, 85);
+                assert_eq!(get(17), 1);
+                assert_eq!(get(23), 1);
+                tab(Page::Favorites);
+                click(751, 83);
+                snap(11);
+                language_menu();
+                PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 0);
+                PostMessageW(h, WM_KEYDOWN, VK_RETURN as usize, 0);
+                wait(|| get(37) == 1 && get(41) == 0);
+                assert_eq!(get(4), 1);
+                click(730, 513);
+                wait(|| get(1) == 1 && get(2) == 6 && get(8) == 0);
+                SendMessageW(h, PREFS, 0, 0);
+                assert_eq!(
+                    get(20),
+                    1,
+                    "hotkey collision must not release previous binding"
+                );
+                language_menu();
+                choose(0);
+                assert_eq!(get(37), 0);
+                click(630, 515);
+                wait(|| get(4) == 0 && get(2) == 6);
+                assert_eq!(get(37), 1);
+                snap(10);
+                SetWindowTextW(edit, w!("cmd"));
+                wait(|| get(8) == 0 && get(16) == 0);
+                SetWindowTextW(edit, w!("terminal"));
+                wait(|| get(8) == 0 && get(16) == 1);
+                SetWindowTextW(edit, w!(""));
+                wait(|| get(2) == 6);
+                click(70, HEAD + BAR + ROW * 4 + 14);
+                assert_eq!(get(14), 0, "section header should be inert");
+                click(70, HEAD + BAR + ROW * 3 + 14);
+                assert_eq!(get(14), 2);
+                PostMessageW(edit, WM_KEYDOWN, VK_DOWN as usize, 0);
+                wait(|| get(14) == 3);
+                PostMessageW(edit, WM_KEYDOWN, VK_UP as usize, 0);
+                wait(|| get(14) == 2);
+                click(get(6) as i32 - 60, HEAD + 15);
+                assert_eq!(get(4), 1);
+                click(751, 83);
+                click(730, 513);
+                wait(|| get(2) == 4);
+                click(get(6) as i32 - 60, HEAD + 15);
+                click(751, 83);
+                click(730, 513);
+                wait(|| get(2) == 6);
+                SendMessageW(edit, WM_SETTEXT, 0, w!("扫描") as isize);
+                wait(|| get(2) == 110 && get(8) == 0);
+                assert_eq!(get(15), 1);
+                star();
+                snap(3);
+                let tall = get(5);
+                assert!(get(0) > 8);
+                PostMessageW(edit, WM_KEYDOWN, VK_NEXT as usize, 0);
+                wait(|| get(3) > 0);
+                let drag = |x, y| ((px(y) << 16) | px(x)) as isize;
+                SendMessageW(
+                    h,
+                    WM_LBUTTONDOWN,
+                    1,
+                    drag(get(6) as i32 - 6, tall as i32 - 6),
+                );
+                SendMessageW(h, WM_MOUSEMOVE, 1, drag(750, 394));
+                SendMessageW(h, WM_LBUTTONUP, 0, drag(750, 394));
+                assert!(get(5) < tall);
+                let resized = get(5);
+                // Four visible rows with two sections. Cancel edits after scrolling.
+                SendMessageW(
+                    h,
+                    WM_LBUTTONDOWN,
+                    1,
+                    drag(get(6) as i32 - 6, resized as i32 - 6),
+                );
+                SendMessageW(h, WM_MOUSEMOVE, 1, drag(750, 297));
+                SendMessageW(h, WM_LBUTTONUP, 0, drag(750, 297));
+                SendMessageW(edit, WM_SETTEXT, 0, w!("　") as isize);
+                wait(|| get(2) == 6 && get(0) == 4);
+                SendMessageW(h, WM_MOUSEWHEEL, (-120i32 << 16) as usize, 0);
+                assert_eq!((get(3), get(14)), (3, 2));
+                PostMessageW(edit, WM_KEYDOWN, VK_NEXT as usize, 0);
+                wait(|| get(3) == 4 && get(14) == 5);
+                click(get(6) as i32 - 60, HEAD + 15);
+                click(745, 149);
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+                wait(|| get(4) == 0 && get(2) == 6 && get(14) == 5);
+                SendMessageW(
+                    h,
+                    WM_LBUTTONDOWN,
+                    1,
+                    drag(get(6) as i32 - 6, get(5) as i32 - 6),
+                );
+                SendMessageW(h, WM_MOUSEMOVE, 1, drag(750, resized as i32 - 5));
+                SendMessageW(h, WM_LBUTTONUP, 0, drag(750, resized as i32 - 5));
+                SendMessageW(edit, WM_SETTEXT, 0, w!("扫描") as isize);
+                wait(|| get(2) == 110 && get(8) == 0);
+                click(86, 80);
+                wait(|| get(7) == 1 && get(8) == 0);
+                SendMessageW(
+                    edit,
+                    WM_SETTEXT,
+                    0,
+                    w!("实验 ＡＮＤ (数据 ＯＲ 方案） ＮＯＴ 归档") as isize,
+                );
+                wait(|| get(2) == 4 && get(8) == 0);
+                SendMessageW(edit, WM_SETTEXT, 0, w!("＊。ｄｏｃｘ") as isize);
+                wait(|| get(2) == 2);
+                SendMessageW(edit, WM_SETTEXT, 0, w!("汇总 实验 .xls") as isize);
+                wait(|| get(2) == 1);
+                assert_eq!(get(5), resized);
+                for (msg, l) in [(OPEN, 0), (TRAY, WM_LBUTTONUP as isize), (WM_HOTKEY, 0)] {
+                    PostMessageW(edit, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+                    wait(|| IsWindowVisible(h) == 0);
+                    wait(|| GetWindowTextLengthW(edit) == 0 && get(2) == 6);
+                    SendMessageW(h, msg, 0, l);
+                    wait(|| IsWindowVisible(h) != 0 && get(2) == 6 && get(1) == 1);
+                }
+            });
+            run(path.clone());
+            t.join().unwrap();
+            let settings = settings::Settings::load(&path);
+            assert_eq!(
+                settings.keys.0[0],
+                keys::Chord(MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F9)
+            );
+            assert_eq!(
+                settings.language,
+                if files {
+                    crate::i18n::Language::ZhCn
+                } else {
+                    crate::i18n::Language::En
+                }
+            );
+            assert_eq!(settings.commands.0[1].keyword, "terminal");
+            let m = settings.managers;
+            assert!(!m.explorer && !m.arke);
+            assert_eq!(
+                settings::Settings::load(&path).mode,
+                if files { Mode::Quick } else { Mode::Files }
+            );
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(base).unwrap();
+    }
+}
+
+// Run by itself in a fresh release test process. No hotkey registration, tray,
+// system hook, document submission or personal paths in benchmark output.
+#[test]
+#[ignore = "isolated window, index and process counters"]
+fn desktop_latency() {
+    use std::time::Instant;
+    use windows_sys::Win32::System::{ProcessStatus::*, Threading::*};
+    fn counters(label: &str) -> f64 {
+        let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+        let mut t = [FILETIME::default(); 4];
+        let ticks = |v: FILETIME| {
+            ((u64::from(v.dwHighDateTime) << 32) + u64::from(v.dwLowDateTime)) as f64 / 10000.
+        };
+        // Pseudo handle for our process. All out buffers live through each call.
+        unsafe {
+            let p = GetCurrentProcess();
+            assert_ne!(
+                GetProcessMemoryInfo(p, (&raw mut m).cast(), size_of_val(&m) as u32),
+                0
+            );
+            assert_ne!(
+                GetProcessTimes(p, &mut t[0], &mut t[1], &mut t[2], &mut t[3]),
+                0
+            );
+        }
+        println!(
+            "{label} private={:.2} working={:.2} MiB",
+            m.PrivateUsage as f64 / 1048576.,
+            m.WorkingSetSize as f64 / 1048576.
+        );
+        ticks(t[2]) + ticks(t[3])
+    }
+    let corpus = match std::env::var("POPIK_BENCH_INDEX").as_deref() {
+        Ok("default") => usize::MAX,
+        Ok("empty") => 0,
+        Ok("10k") => 10000,
+        Ok("300k") => 300_000,
+        Ok("500k") => 500_000,
+        Ok("1m") => 1_000_000,
+        _ => 120_000,
+    };
+    search::BENCH.set(Some(corpus));
+    // Same isolated-desktop lifetime as search_window. Only our HWND is driven.
+    unsafe {
+        let desk = CreateDesktopW(
+            wide(&format!("PopikTiming{}", std::process::id())).as_ptr(),
+            null_mut(),
+            null_mut(),
+            0,
+            0x1ff,
+            null_mut(),
+        );
+        assert!(!desk.is_null() && SetThreadDesktop(desk) != 0);
+        let id = desk as usize;
+        let tmp = std::env::temp_dir().join(format!("PopikTiming-{}.json", std::process::id()));
+        settings::Settings::default().save(&tmp).unwrap();
+        let start = Instant::now();
+        let worker = thread::spawn(move || {
+            assert_ne!(SetThreadDesktop(id as HDESK), 0);
+            let mut h = null_mut();
+            wait(|| {
+                h = FindWindowW(w!("Popik.Popup.v1"), null_mut());
+                !h.is_null() && IsWindowVisible(h) != 0
+            });
+            let _close = Closer(h);
+            let get = |i| SendMessageW(h, INSPECT, i, 0);
+            while get(8) != 0 {
+                assert!(start.elapsed().as_secs() < 90);
+                thread::sleep(Duration::from_millis(5));
+            }
+            let count = get(21);
+            println!(
+                "indexed={count} start_to_ready_ms={:.1}",
+                start.elapsed().as_secs_f64() * 1000.
+            );
+            if corpus != usize::MAX {
+                assert_eq!(count, corpus as isize);
+            }
+            let edit = GetDlgItem(h, 1);
+            let toggle = || {
+                SendMessageW(h, WM_HOTKEY, 1, 0);
+            };
+            let mut samples = [vec![], vec![], vec![]];
+            for pass in 0..32 {
+                toggle();
+                assert_eq!(IsWindowVisible(h), 0);
+                let t = Instant::now();
+                toggle();
+                get(21);
+                if pass >= 2 {
+                    samples[0].push(t.elapsed().as_micros());
+                }
+                for (i, term) in if corpus == usize::MAX {
+                    ["pdf", "doc"]
+                } else {
+                    ["sysj", "report 010"]
+                }
+                .iter()
+                .enumerate()
+                {
+                    let word = wide(term);
+                    let t = Instant::now();
+                    SetWindowTextW(edit, word.as_ptr());
+                    while get(8) != 0 {
+                        assert!(t.elapsed().as_secs() < 5);
+                        thread::yield_now();
+                    }
+                    get(21);
+                    if pass >= 2 {
+                        samples[1 + i].push(t.elapsed().as_micros());
+                    }
+                    if pass == 31 {
+                        println!("term={term}, hits={}", get(2));
+                    }
+                }
+            }
+            for (i, mut times) in samples.into_iter().enumerate() {
+                times.sort_unstable();
+                println!("stage={i} median={} P95={} us", times[14], times[28]);
+            }
+            if corpus == 1_000_000 && std::env::var_os("POPIK_BENCH_REFRESH").is_some() {
+                assert_eq!(get(40), 0);
+                SendMessageW(h, PREFS, 0, 0);
+                let click = |x, y| {
+                    SendMessageW(h, WM_LBUTTONDOWN, 1, ((px(y) << 16) | px(x)) as isize);
+                    SendMessageW(h, WM_LBUTTONUP, 0, 0);
+                };
+                click(65, Page::Folders.y() + 18);
+                assert_eq!(get(40), 0);
+                click(710, 84);
+                assert_eq!(get(39), 1);
+                click(630, 513);
+                SetWindowTextW(edit, w!("cmd"));
+                assert_eq!(get(2), 0);
+                SetWindowTextW(edit, w!("sysj"));
+                assert_eq!(get(39), 1);
+                assert_eq!(get(2), 0);
+                assert_eq!(SendMessageW(h, INSPECT, 9, 22), 1);
+                SetWindowTextW(edit, w!("report 010"));
+                wait(|| get(8) == 0 && get(2) == 2691);
+            }
+            counters("visible");
+            toggle();
+            thread::sleep(Duration::from_secs(1));
+            let before = counters("hidden");
+            thread::sleep(Duration::from_secs(10));
+            let used = counters("idle") - before;
+            println!("10s idle CPU={used:.2} ms");
+        });
+        run(tmp.clone());
+        worker.join().unwrap();
+        if let Ok(meta) = std::fs::metadata(search::bench_file()) {
+            println!("disk cache {} bytes", meta.len());
+            std::fs::remove_file(search::bench_file()).unwrap();
+        }
+        std::fs::remove_file(tmp).unwrap();
+    }
+}

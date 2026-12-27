@@ -1,0 +1,1343 @@
+#[cfg(test)]
+mod bench;
+mod cache;
+#[cfg(test)]
+mod fixtures;
+mod index;
+mod schedule;
+mod syntax;
+mod volume;
+use syntax::Expr;
+pub(crate) use syntax::{highlights, normalize};
+
+use pinyin::ToPinyin;
+use std::{
+    collections::{HashSet, VecDeque},
+    fs,
+    os::windows::fs::MetadataExt,
+    path::{Path, PathBuf},
+    ptr::null_mut,
+    sync::{Arc, mpsc},
+    thread,
+};
+use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Column {
+    Name,
+    Path,
+    Modified,
+    Size,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Query {
+    pub term: String,
+    pub attached: bool,
+    pub sort: Option<(Column, bool)>,
+}
+impl Query {
+    pub fn order(&self) -> Option<(Column, bool)> {
+        self.sort
+    }
+}
+
+mod record;
+#[cfg(test)]
+use record::Entry;
+use record::{Block, Table};
+pub use record::{Hit, Kind};
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(test)]
+fn query(entries: &[Entry], q: &Query) -> Vec<Hit> {
+    Matcher::default().run(entries, q)
+}
+
+// OR and NOT can widen a result while typing. Reuse candidates only when
+// both queries are ordinary conjunctions and the previous text is a prefix.
+#[derive(Default)]
+struct Matcher {
+    term: String,
+    candidates: Vec<usize>,
+}
+impl Matcher {
+    #[cfg(test)]
+    fn run(&mut self, entries: &[Entry], q: &Query) -> Vec<Hit> {
+        let table = Table::from_hits(entries);
+        self.rank(&table, q, &|| false)
+            .unwrap()
+            .into_iter()
+            .map(|id| table.hit(id))
+            .collect()
+    }
+    fn rank(
+        &mut self,
+        entries: &Table,
+        q: &Query,
+        cancelled: &(impl Fn() -> bool + Sync),
+    ) -> Option<Vec<usize>> {
+        let workers = if entries.len() < 200_000 || q.term.trim().is_empty() {
+            1
+        } else {
+            thread::available_parallelism()
+                .map_or(1, |n| n.get().min(4).min(entries.len() / 100_000))
+        };
+        self.rank_with(entries, q, cancelled, workers)
+    }
+    fn rank_with(
+        &mut self,
+        entries: &Table,
+        q: &Query,
+        cancelled: &(impl Fn() -> bool + Sync),
+        workers: usize,
+    ) -> Option<Vec<usize>> {
+        let text = syntax::normalize(q.term.trim());
+        if text.is_empty() {
+            *self = Self::default();
+            return Some(Vec::new());
+        }
+        let expr = Expr::parse(&text);
+        let plain = matches!(expr, Expr::Plain(_));
+        let boost = !q.attached && q.sort.is_none() && plain;
+        // Scans and cached candidates both visit rows in snapshot order.
+        // Within a (rank, length) group that is already the final tie order.
+        let prefix = plain && !self.term.is_empty() && text.starts_with(&self.term);
+        let word = match &expr {
+            Expr::Plain(words) if entries.len() >= 512 => {
+                words.iter().rev().find(|s| s.len() >= 2).copied()
+            }
+            _ => None,
+        };
+        let part = |range: std::ops::Range<usize>| {
+            let mut groups = std::collections::BTreeMap::<(u32, u32), Vec<usize>>::new();
+            let mut visit = |id: usize, e: record::Record<&Block>| {
+                let Some(score) = expr.score(&e) else { return };
+                let key = if q.sort.is_some() {
+                    (0, 0)
+                } else {
+                    let app = boost && e.kind() == Kind::Application;
+                    let exact = app && e.lower().get(..e.lower().len() - 4) == Some(text.as_str());
+                    (
+                        if exact {
+                            0
+                        } else {
+                            score * 2 + u32::from(!app)
+                        },
+                        e.lower().chars().count() as u32,
+                    )
+                };
+                groups.entry(key).or_default().push(id);
+            };
+            if prefix {
+                for slice in self.candidates.chunks(512) {
+                    if cancelled() {
+                        return None;
+                    }
+                    for &id in slice {
+                        visit(id, entries.view(id))
+                    }
+                }
+            } else if !entries.scan(range, word, cancelled, visit) {
+                return None;
+            }
+            Some(groups)
+        };
+        let runs = entries.partitions();
+        let n = if prefix { 1 } else { workers.min(runs) };
+        let groups = if n <= 1 {
+            part(0..runs)?
+        } else {
+            // Merge partitions in input order even when a later one finishes first.
+            thread::scope(|scope| {
+                let chunk = runs.div_ceil(n);
+                let pending: Vec<_> = (chunk..runs)
+                    .step_by(chunk)
+                    .map(|start| {
+                        let range = start..(start + chunk).min(runs);
+                        let part = &part;
+                        thread::Builder::new().spawn_scoped(scope, move || part(range))
+                    })
+                    .collect();
+                let mut groups = part(0..chunk)?;
+                for (i, h) in pending.into_iter().enumerate() {
+                    let piece = match h {
+                        Ok(h) => h.join().unwrap()?,
+                        Err(_) => part((i + 1) * chunk..((i + 2) * chunk).min(runs))?,
+                    };
+                    if cancelled() {
+                        return None;
+                    }
+                    for (key, mut ids) in piece {
+                        groups.entry(key).or_default().append(&mut ids);
+                    }
+                }
+                Some(groups)
+            })?
+        };
+        if cancelled() {
+            return None;
+        }
+        let count: usize = groups.values().map(Vec::len).sum();
+        let mut groups = groups.into_values();
+        let mut ids = groups.next().unwrap_or_default();
+        ids.reserve_exact(count - ids.len());
+        for mut group in groups {
+            ids.append(&mut group)
+        }
+        if let Some((col, desc)) = q.order() {
+            ids.sort_unstable_by(|a, b| {
+                let (x, y) = (entries.view(*a), entries.view(*b));
+                let ord = match col {
+                    Column::Name => x.lower().cmp(y.lower()),
+                    Column::Path => x.parent().cmp(y.parent()),
+                    Column::Modified => x.modified().cmp(&y.modified()),
+                    Column::Size => x.size().cmp(&y.size()),
+                };
+                (if desc { ord.reverse() } else { ord })
+                    .then_with(|| x.lower().cmp(y.lower()))
+                    .then(a.cmp(b))
+            })
+        }
+        if plain && (entries.len() < 4096 || count <= entries.len() / 3) {
+            self.term = text;
+            self.candidates.clone_from(&ids);
+            if !self.candidates.is_sorted() {
+                self.candidates.sort_unstable();
+            }
+        } else {
+            *self = Self::default();
+        }
+        Some(ids)
+    }
+}
+
+// The UI owns one immutable snapshot and row numbers. Only visible rows and
+// actions need independent block references. Favorites and aliases are standalone.
+#[derive(Default)]
+pub struct Hits {
+    extra: Vec<Hit>,
+    snapshot: Arc<Table>,
+    ids: Vec<usize>,
+}
+impl Hits {
+    pub fn len(&self) -> usize {
+        self.extra.len() + self.ids.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn get(&self, i: usize) -> Option<Hit> {
+        if i < self.extra.len() {
+            self.extra.get(i).cloned()
+        } else {
+            self.ids
+                .get(i - self.extra.len())
+                .map(|&id| self.snapshot.hit(id))
+        }
+    }
+    pub fn iter(&self) -> impl Iterator<Item = Hit> + '_ {
+        self.extra
+            .iter()
+            .cloned()
+            .chain(self.ids.iter().map(|&id| self.snapshot.hit(id)))
+    }
+    pub fn command(&mut self, alias: Hit) {
+        let path = alias.path();
+        self.ids.retain(|&id| {
+            let entry = self.snapshot.view(id);
+            !path
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case(std::ffi::OsStr::new(entry.name())))
+                || !entry
+                    .path()
+                    .as_os_str()
+                    .eq_ignore_ascii_case(path.as_os_str())
+        });
+        self.extra.clear();
+        self.extra.push(alias);
+    }
+}
+impl From<Vec<Hit>> for Hits {
+    fn from(extra: Vec<Hit>) -> Self {
+        Self {
+            extra,
+            ..Default::default()
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! { pub(crate) static BENCH:std::cell::Cell<Option<usize>> = const {std::cell::Cell::new(None)}; }
+fn roots() -> Vec<PathBuf> {
+    let mut list = Vec::new();
+    for id in [
+        FOLDERID_Programs,
+        FOLDERID_CommonPrograms,
+        FOLDERID_Desktop,
+        FOLDERID_PublicDesktop,
+        FOLDERID_Documents,
+        FOLDERID_Downloads,
+    ] {
+        unsafe {
+            let mut p = null_mut();
+            if SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY as u32, null_mut(), &mut p) >= 0
+                && !p.is_null()
+            {
+                let mut n = 0;
+                while *p.add(n) != 0 {
+                    n += 1;
+                }
+                list.push(PathBuf::from(String::from_utf16_lossy(
+                    std::slice::from_raw_parts(p, n),
+                )));
+                CoTaskMemFree(p.cast());
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Ok(config) = fs::read_to_string(exe.with_file_name("folders.txt"))
+    {
+        for line in config.lines().map(str::trim) {
+            let p = Path::new(line.trim_start_matches('\u{feff}'));
+            if p.is_absolute() {
+                list.push(p.to_owned());
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    list.retain(|p| seen.insert(cache::key(p)));
+    list
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CacheState {
+    #[default]
+    Building,
+    Checking,
+    Restored,
+    Saved,
+    Unavailable,
+}
+#[derive(Default, Clone)]
+pub struct IndexInfo {
+    pub sources: Arc<Vec<PathBuf>>,
+    pub state: CacheState,
+    pub last: Arc<std::collections::HashMap<PathBuf, String>>,
+    pub manual: Arc<HashSet<PathBuf>>,
+}
+pub struct Results {
+    generation: u64,
+    pub index: IndexInfo,
+    pub query: Query,
+    // None updates progress only. Some(empty) explicitly clears the list.
+    pub hits: Option<Hits>,
+    pub count: usize,
+    pub busy: bool,
+    pub partial: bool,
+}
+pub enum Request {
+    Find(Query, u64),
+    Refresh,
+    Configure,
+    Check(PathBuf),
+    Update(index::Update),
+    Snapshot(u64, mpsc::Sender<Arc<Table>>),
+    Stop,
+}
+pub struct Search {
+    generation: Arc<AtomicU64>,
+    pub tx: mpsc::Sender<Request>,
+    pub rx: mpsc::Receiver<Results>,
+}
+impl Search {
+    pub fn current(&self, r: &Results) -> bool {
+        r.generation == self.generation.load(Ordering::Relaxed)
+    }
+    pub fn find(&self, q: Query) {
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let _ = self.tx.send(Request::Find(q, generation));
+    }
+}
+impl Drop for Search {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Request::Stop);
+    }
+}
+
+#[cfg(test)]
+pub fn bench_file() -> PathBuf {
+    std::env::temp_dir().join(format!("popik-{}-desktop-bench.bin", std::process::id()))
+}
+
+pub fn start(shared: crate::settings::Shared, notify: impl Fn() + Send + 'static) -> Search {
+    #[cfg(not(test))]
+    let file = Some(crate::settings::config_path().with_file_name("index.bin"));
+    #[cfg(test)]
+    let file = BENCH
+        .get()
+        .filter(|_| std::env::var_os("POPIK_BENCH_CACHE").is_some())
+        .map(|_| bench_file());
+    start_with_cache(shared, notify, file)
+}
+
+fn start_with_cache(
+    shared: crate::settings::Shared,
+    notify: impl Fn() + Send + 'static,
+    file: Option<PathBuf>,
+) -> Search {
+    let (tx, jobs) = mpsc::channel();
+    let (done, rx) = mpsc::channel();
+    let generation = Arc::new(AtomicU64::new(0));
+    let latest = generation.clone();
+    let scan = index::start(shared, tx.clone(), file);
+    thread::spawn(move || {
+        let mut index = IndexInfo::default();
+        let mut current = Query::default();
+        let mut requested = 0;
+        let mut matcher = Matcher::default();
+        // Keep one published table. The scanner prepares replacements off-thread.
+        let mut dirty = false;
+        let mut entries = Arc::new(Table::default());
+        let mut busy = true;
+        let mut partial = false;
+        let mut revision = 0;
+        let mut next = std::time::Instant::now();
+        while let Ok(first) = jobs.recv() {
+            let mut publish = false;
+            for job in std::iter::once(first).chain(jobs.try_iter().take(64)) {
+                match job {
+                    Request::Find(q, seq) => {
+                        requested = seq;
+                        current = q;
+                        dirty = true;
+                        publish = true;
+                    }
+                    Request::Refresh => {
+                        revision += 1;
+                        index.state = CacheState::Building;
+                        entries = Arc::default();
+                        matcher = Matcher::default();
+                        dirty = true;
+                        busy = true;
+                        partial = false;
+                        publish = true;
+                        scan.refresh(revision);
+                    }
+                    Request::Configure => scan.configure(),
+                    Request::Check(path) => scan.check(path),
+                    Request::Stop => return,
+                    Request::Snapshot(expected, reply) => {
+                        if expected == revision {
+                            let _ = reply.send(entries.clone());
+                            break;
+                        }
+                    }
+                    Request::Update(mut patch) => {
+                        if patch.revision != revision {
+                            continue;
+                        }
+                        if let Some(info) = patch.index.take() {
+                            publish |= info.state == CacheState::Checking;
+                            index = info;
+                        }
+                        if patch.changed() {
+                            matcher = Matcher::default();
+                            dirty = true;
+                            if patch.replace || entries.is_empty() {
+                                entries = Arc::new(patch.entries);
+                            } else {
+                                Arc::make_mut(&mut entries).append(patch.entries);
+                            }
+                        }
+
+                        busy = patch.busy;
+                        partial |= patch.partial;
+                        publish |= !busy || std::time::Instant::now() >= next;
+                    }
+                }
+            }
+            if publish {
+                let cancelled = || latest.load(Ordering::Relaxed) != requested;
+                // Retain only the newest query while a full build streams batches.
+                // A restored index remains searchable during ordinary checks.
+                let building = busy && index.state == CacheState::Building;
+                let hits = if dirty && !building {
+                    let Some(ids) = matcher.rank(&entries, &current, &cancelled) else {
+                        continue;
+                    };
+                    Some(if ids.is_empty() {
+                        Hits::default()
+                    } else {
+                        Hits {
+                            ids,
+                            snapshot: entries.clone(),
+                            extra: vec![],
+                        }
+                    })
+                } else {
+                    None
+                };
+                if cancelled() {
+                    continue;
+                }
+                dirty &= building;
+                let result = Results {
+                    generation: requested,
+                    index: index.clone(),
+                    query: current.clone(),
+                    hits,
+                    count: entries.len(),
+                    busy,
+                    partial,
+                };
+                if done.send(result).is_err() {
+                    return;
+                }
+                notify();
+                next = std::time::Instant::now() + std::time::Duration::from_millis(350);
+            }
+        }
+    });
+    Search { tx, rx, generation }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn names() -> Vec<Entry> {
+        [
+            "实验数据.xlsx",
+            "微信.lnk",
+            "wxdocs.doc",
+            "实验记录",
+            "数据",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, n)| Entry::new(n.into(), false, i as u64, 100 - i as u64))
+        .collect()
+    }
+    fn find(s: &str) -> Vec<Hit> {
+        query(
+            &names(),
+            &Query {
+                term: s.into(),
+                ..Default::default()
+            },
+        )
+    }
+    #[test]
+    fn pinyin() {
+        assert_eq!(find("SYSJ")[0].title(), "实验数据.xlsx");
+        assert_eq!(find("weixin")[0].kind(), Kind::Application);
+    }
+    #[test]
+    fn multi() {
+        assert_eq!(find("实验 xls").len(), 1);
+        assert_eq!(find("数据")[0].title(), "数据");
+        assert!(find("  ").is_empty());
+    }
+    #[test]
+    fn all_words_in_one_name_in_either_order() {
+        let items = [
+            "高温用传感器.pdf",
+            "传感器-高温.xlsx",
+            "高温.pdf",
+            r"高温\传感器.xlsx",
+        ]
+        .map(|p| Entry::new(p.into(), false, 0, 0));
+        for attached in [false, true] {
+            for term in ["高温 传感器", "  传感器　 高温 ", "gaowen 传感器"] {
+                let hits = query(
+                    &items,
+                    &Query {
+                        attached,
+                        term: term.into(),
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(hits.len(), 2);
+                assert!(
+                    hits.iter()
+                        .all(|h| h.title().contains("高温") && h.title().contains("传感器"))
+                );
+            }
+        }
+    }
+
+    fn check_queries(files: &[&str], cases: &[(&str, &[usize])]) {
+        let items: Vec<_> = files
+            .iter()
+            .enumerate()
+            .map(|(i, p)| Entry::new(p.into(), false, i as u64, 0))
+            .collect();
+        for attached in [false, true] {
+            let mut matcher = Matcher::default();
+            for &(term, expected) in cases {
+                let q = Query {
+                    attached,
+                    term: term.into(),
+                    ..Default::default()
+                };
+                let hits = matcher.run(&items, &q);
+                let mut indices: Vec<_> = hits.iter().map(|h| h.modified() as usize).collect();
+                indices.sort_unstable();
+                assert_eq!(indices, expected, "attached={attached} {term}");
+            }
+        }
+    }
+
+    #[test]
+    fn boolean_precedence_and_groups() {
+        check_queries(
+            &[
+                "高温传感器.docx",
+                "传感器低温.pdf",
+                "高温草稿.pdf",
+                "低温传感器草稿.doc",
+                "高温传感器备份.pdf",
+                "其他.txt",
+            ],
+            &[
+                ("高温 AND 传感器", &[0, 4]),
+                ("高温&传感器", &[0, 4]),
+                ("高温 OR 低温 传感器", &[0, 1, 2, 3, 4]),
+                ("(高温 OR 低温) 传感器", &[0, 1, 3, 4]),
+                ("传感器 (高温|低温) -草稿", &[0, 1, 4]),
+                ("传感器（高温｜低温）！草稿", &[0, 1, 4]),
+                ("传感器 and (高温 or 低温) not (备份 or 草稿)", &[0, 1]),
+                ("传感器 !(草稿|备份)", &[0, 1]),
+                ("!(高温 | 低温)", &[5]),
+                ("NOT NOT 低温", &[1, 3]),
+                ("高温 (doc | pdf) !草稿", &[0, 4]),
+                ("(gaowen | 低温) (*.docx | *.doc)", &[0, 3]),
+                ("(高温 | 传感器) !(*.pdf | *.doc)", &[0]),
+            ],
+        );
+    }
+
+    #[test]
+    fn mixed_width_operators_and_extensions() {
+        check_queries(
+            &[
+                "高温传感器.PNG",
+                "低温传感器.png.bak",
+                "低温传感器草稿.png",
+                "高温报告.docx",
+            ],
+            &[
+                ("传感器 (高温 | 低温) -草稿", &[0, 1]),
+                ("传感器　（高温｜低温）　－草稿", &[0, 1]),
+                ("传感器＆(高温｜低温）！草稿", &[0, 1]),
+                ("传感器 ＡＮＤ （高温 ｏＲ 低温) ＮｏＴ 草稿", &[0, 1]),
+                ("传感器 －＂草稿＂", &[0, 1]),
+                ("传感器　＊．ＰＮＧ", &[0, 2]),
+                ("传感器 ＊。png －草稿", &[0]),
+                ("传感器 *.ｐnＧ", &[0, 2]),
+                ("传感器 *．png", &[0, 2]),
+                ("传感器 ＊.png", &[0, 2]),
+                ("传感器 ．ｐｎｇ", &[0, 1, 2]),
+                ("。ｄｏｃ", &[3]),
+                ("ＧＷｃＧｑ", &[0]),
+            ],
+        );
+    }
+
+    #[test]
+    fn quoted_width_and_incremental_input() {
+        check_queries(
+            &[
+                "ABC-2026.txt",
+                "ＡＢＣ－２０２６.txt",
+                "甲　乙.ＤＯＣ",
+                "甲 乙.doc",
+                "甲（乙）！.lnk",
+                "甲(乙)!.lnk",
+            ],
+            &[
+                ("ＡＢ", &[0, 1]),
+                ("ＡＢc", &[0, 1]),
+                ("abc-２０２６", &[0, 1]),
+                ("ＡＢＣ－２０２６", &[0, 1]),
+                ("＂ＡＢＣ＂", &[1]),
+                ("“ＡＢＣ”", &[1]),
+                ("＂ABC＂", &[0]),
+                ("“甲　乙”", &[2]),
+                ("＂甲 乙\"", &[3]),
+                ("＂甲（乙）！.lnk＂", &[4]),
+                ("“甲(乙)!”", &[5]),
+                ("甲　Ｏ", &[2, 3]),
+                ("甲　ＯＲ　ＡＢＣ", &[0, 1, 2, 3, 4, 5]),
+                ("甲　＊。ＤＯＣ", &[2, 3]),
+            ],
+        );
+    }
+
+    #[test]
+    fn literal_phrases_and_filename_symbols() {
+        check_queries(
+            &[
+                "A AND B-2026.pdf",
+                "A B.pdf",
+                "B A.pdf",
+                "R&D (1).txt",
+                "A-2026.txt",
+                "Android.pdf",
+            ],
+            &[
+                (r#""A B""#, &[1]),
+                ("“A B”", &[1]),
+                (r#""AND" *.pdf"#, &[0, 5]),
+                (r#""R&D (1)""#, &[3]),
+                ("A-2026", &[4]),
+                ("android", &[5]),
+                ("*.pdf -\"A B\"", &[0, 2, 5]),
+            ],
+        );
+    }
+
+    #[test]
+    fn partial_input_and_widening_queries() {
+        check_queries(
+            &["报告.docx", "论文.pdf", "报告.pdf", "报告草稿.txt"],
+            &[
+                ("报告", &[0, 2, 3]),
+                ("论文 o", &[]),
+                ("论文 or", &[1]),
+                ("论文 or 报告", &[0, 1, 2, 3]),
+                ("报告 or", &[0, 2, 3]),
+                ("报告 or 论文", &[0, 1, 2, 3]),
+                ("报告|", &[0, 2, 3]),
+                ("报告|论文", &[0, 1, 2, 3]),
+                ("报告 !", &[0, 2, 3]),
+                ("报告 !草", &[0, 2]),
+                ("报告 !草图", &[0, 2, 3]),
+                ("报告 -(草稿|pdf", &[0]),
+                ("报告 *.doc", &[]),
+                ("报告 *.docx", &[0]),
+                ("报告 doc", &[0]),
+                ("(", &[]),
+                ("!", &[]),
+                ("()", &[]),
+                ("|", &[]),
+                (&"(".repeat(1000), &[]),
+            ],
+        );
+    }
+
+    #[test]
+    fn doc_matches_docx_and_embedded_text() {
+        let items = [
+            "报告.doc",
+            "报告.DOCX",
+            "报告.doc.bak",
+            "doc说明.txt",
+            "报告.pdf",
+        ]
+        .map(|p| Entry::new(p.into(), false, 0, 0));
+        for attached in [false, true] {
+            let mut matcher = Matcher::default();
+            for (term, expected) in [
+                ("doc", 4),
+                ("docx", 1),
+                (".doc", 3),
+                ("报告 doc", 3),
+                ("报告 docx", 1),
+                ("报告 *.doc", 1),
+            ] {
+                let hits = matcher.run(
+                    &items,
+                    &Query {
+                        attached,
+                        term: term.into(),
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(hits.len(), expected, "{term}");
+                assert_eq!(
+                    hits.iter().any(|h| h.title() == "报告.DOCX"),
+                    term != "报告 *.doc"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn full_name_and_incremental_typing() {
+        let mut items = [
+            "箱线图.v2.PNG",
+            "箱线图.png.bak",
+            "箱线图png说明.txt",
+            "箱线图.pngx",
+            "箱线图.png.lnk",
+            "曲线图.png",
+            "箱线图.odb",
+            "箱线图png",
+        ]
+        .map(|p| Entry::new(p.into(), false, 0, 0))
+        .into_iter()
+        .collect::<Vec<_>>();
+        items.push(Entry::new("箱线图.png".into(), true, 0, 0));
+        for attached in [false, true] {
+            let mut matcher = Matcher::default();
+            for (term, expected) in [
+                ("箱线图 p", 7),
+                ("箱线图 pn", 7),
+                ("箱线图 png", 7),
+                ("png 箱线图", 7),
+                ("箱线图 png说明", 1),
+                ("箱线图 PNG", 7),
+                ("箱线图  .png", 5),
+                ("箱线图 .lnk", 1),
+                ("箱线图 *.png", 1),
+                ("箱线图 .pn", 5),
+                ("箱线图 .png", 5),
+                ("箱线图 .pngx", 1),
+                ("箱线图 .odb", 1),
+                (".png", 6),
+                ("*.png", 2),
+                ("箱线图 v2 png", 1),
+            ] {
+                let q = Query {
+                    attached,
+                    term: term.into(),
+                    ..Default::default()
+                };
+                let hits = matcher.run(&items, &q);
+                assert_eq!(hits.len(), expected, "{term}");
+                assert!(hits.iter().zip(query(&items, &q)).all(|(a, b)| a.same(&b)));
+                if term == "箱线图 png" {
+                    for wanted in ["箱线图.png.bak", "箱线图png", "箱线图png说明.txt"] {
+                        assert!(hits.iter().any(|h| h.title() == wanted), "{wanted}");
+                    }
+                }
+                if term == "箱线图 *.png" || term == "箱线图 v2 png" {
+                    assert_eq!(hits[0].title(), "箱线图.v2.PNG");
+                }
+                if term.ends_with("说明") {
+                    assert_eq!(hits[0].title(), "箱线图png说明.txt");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn all_matches() {
+        let list = (0..10_000)
+            .map(|i| Entry::new(format!("test{i}").into(), false, 0, 0))
+            .collect::<Vec<_>>();
+        for attached in [false, true] {
+            let hits = query(
+                &list,
+                &Query {
+                    attached,
+                    term: "test".into(),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(hits.len(), 10_000);
+            assert!(hits[0].same(&list[0]));
+        }
+    }
+    #[test]
+    fn broad_prefix_does_not_retain_duplicate_candidates() {
+        let mut rows = Table::default();
+        let mut block = Block::default();
+        for i in 0..5000 {
+            block.push_name(
+                &mut rows,
+                Path::new(r"D:\test"),
+                &format!("Report-{i}.xls"),
+                false,
+                i,
+                3,
+            );
+        }
+        block.finish(&mut rows);
+        let rows = rows.owned();
+        let mut matcher = Matcher::default();
+        for term in [
+            "report",
+            "report-41",
+            "report-411",
+            "xls | 2",
+            "report !99",
+            "Report 123",
+        ] {
+            let q = Query {
+                term: term.into(),
+                ..Default::default()
+            };
+            let actual = matcher.run(&rows, &q);
+            if term == "report" {
+                assert_eq!(actual.len(), rows.len());
+                assert_eq!(matcher.candidates.capacity(), 0);
+            }
+            let normalized = normalize(term);
+            let expr = Expr::parse(&normalized);
+            let mut expected: Vec<_> = rows
+                .iter()
+                .filter_map(|e| Some((expr.score(e)?, e.lower().len(), e.modified())))
+                .collect();
+            expected.sort_unstable();
+            assert_eq!(
+                actual.iter().map(Hit::modified).collect::<Vec<_>>(),
+                expected.iter().map(|k| k.2).collect::<Vec<_>>()
+            );
+        }
+    }
+    #[test]
+    fn partitions_match_full_order_and_keep_selection() {
+        let mut table = Table::default();
+        let mut b = Block::default();
+        for i in 0..8193 {
+            let name = format!(
+                "{}-{}.{}",
+                if i % 3 == 0 { "实验数据" } else { "Report" },
+                i % 73,
+                if i % 7 == 0 { "exe" } else { "txt" }
+            );
+            b.push_name(
+                &mut table,
+                if i % 2 == 0 {
+                    Path::new(r"D:\b")
+                } else {
+                    Path::new(r"D:\a")
+                },
+                &name,
+                false,
+                i,
+                9000 - i,
+            );
+        }
+        b.finish(&mut table);
+        table.retain(|e| !e.modified().is_multiple_of(83));
+        let mut snapshot = Arc::new(table);
+        let mut cached = Matcher::default();
+        for term in [
+            "t",
+            "tx",
+            "txt",
+            "txt 1",
+            "sysj",
+            "实验 | report",
+            "!missing",
+            r"path:D:\a",
+        ] {
+            for sort in [
+                None,
+                Some((Column::Name, true)),
+                Some((Column::Modified, false)),
+                Some((Column::Path, false)),
+                Some((Column::Size, true)),
+            ] {
+                let q = Query {
+                    term: term.into(),
+                    sort,
+                    attached: true,
+                };
+                let ids = Matcher::default()
+                    .rank_with(&snapshot, &q, &|| false, 4)
+                    .unwrap();
+                let single = Matcher::default()
+                    .rank_with(&snapshot, &q, &|| false, 1)
+                    .unwrap();
+                assert_eq!(single, ids);
+                assert_eq!(cached.rank_with(&snapshot, &q, &|| false, 2).unwrap(), ids);
+                if sort.is_none() {
+                    let text = normalize(term);
+                    let expr = Expr::parse(&text);
+                    let mut reference: Vec<_> = snapshot
+                        .iter()
+                        .filter_map(|e| {
+                            Some((expr.score(&e)?, e.lower().chars().count(), e.modified()))
+                        })
+                        .collect();
+                    reference.sort_unstable();
+                    assert_eq!(
+                        ids.iter()
+                            .map(|&id| snapshot.view(id).modified())
+                            .collect::<Vec<_>>(),
+                        reference.iter().map(|k| k.2).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+        let q = Query {
+            term: "!missing".into(),
+            ..Default::default()
+        };
+        let ids = Matcher::default()
+            .rank_with(&snapshot, &q, &|| false, 4)
+            .unwrap();
+        let hits = Hits {
+            ids,
+            snapshot: snapshot.clone(),
+            extra: vec![],
+        };
+        let last = hits.len() - 1;
+        let before = hits.get(last).unwrap();
+        Arc::make_mut(&mut snapshot).retain(|h| h.modified() != before.modified());
+        assert!(hits.get(last).unwrap().same(&before));
+        assert!(hits.get(last + 1).is_none());
+        assert_eq!(hits.len(), snapshot.len() + 1);
+    }
+
+    #[test]
+    fn cancellation_does_not_reuse_a_partial_answer() {
+        let rows = names();
+        let table = Table::from_hits(&rows);
+        let mut matcher = Matcher::default();
+        let q = Query {
+            term: "数".into(),
+            ..Default::default()
+        };
+        let checks = std::sync::atomic::AtomicUsize::new(0);
+        assert!(
+            matcher
+                .rank_with(
+                    &table,
+                    &q,
+                    &|| checks.fetch_add(1, Ordering::Relaxed) > 0,
+                    1
+                )
+                .is_none()
+        );
+        assert_eq!(matcher.rank(&table, &q, &|| false).unwrap().len(), 2);
+        assert!(matcher.rank(&table, &q, &|| true).is_none());
+        assert_eq!(matcher.rank(&table, &q, &|| false).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn launch_ranking_and_picker_isolation() {
+        let list = [
+            "code.txt",
+            "code.exe",
+            "code book.pdf",
+            "Code Editor.lnk",
+            "decode.exe",
+        ]
+        .map(|s| Entry::new(s.into(), false, 0, 1));
+        let mut q = Query {
+            term: "code".into(),
+            ..Default::default()
+        };
+        let result = query(&list, &q);
+        assert_eq!(result[0].title(), "code.exe");
+        assert_eq!(result[1].title(), "Code Editor");
+        assert_eq!(result.last().unwrap().title(), "decode.exe");
+        q.attached = true;
+        assert_eq!(query(&list, &q)[0].title(), "code.txt");
+        q.attached = false;
+        q.sort = Some((Column::Name, false));
+        assert_eq!(query(&list, &q)[0].title(), "code book.pdf");
+    }
+    #[test]
+    fn empty_and_sort() {
+        let l = names();
+        let mut q = Query::default();
+        assert!(query(&l, &q).is_empty());
+        q.attached = true;
+        assert!(query(&l, &q).is_empty());
+        q.term = "数据".into();
+        q.sort = Some((Column::Size, true));
+        assert_eq!(query(&l, &q)[0].title(), "实验数据.xlsx");
+        assert_eq!(query(&l, &q).len(), 2);
+    }
+
+    #[test]
+    fn snapshot_is_shared_and_invalidated_on_refresh() {
+        use std::time::Duration;
+        let shared = Arc::new(std::sync::RwLock::new(Arc::new(
+            crate::settings::Settings::default(),
+        )));
+        let engine = start(shared, || {});
+        let ready = || {
+            while engine.rx.recv_timeout(Duration::from_secs(5)).unwrap().busy {}
+        };
+        let capture = |revision| {
+            let (tx, rx) = mpsc::channel();
+            engine.tx.send(Request::Snapshot(revision, tx)).unwrap();
+            rx.recv_timeout(Duration::from_secs(5))
+        };
+        ready();
+        let first = capture(0).unwrap();
+        assert!(!first.is_empty());
+        assert!(Arc::ptr_eq(&first, &capture(0).unwrap()));
+        engine.tx.send(Request::Refresh).unwrap();
+        assert!(matches!(
+            capture(0),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        ready();
+        let second = capture(1).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(first.len(), second.len());
+    }
+
+    #[test]
+    fn progress_keeps_hits_and_empty_rebuild_clears_them() {
+        let engine = start_with_cache(Default::default(), || {}, None);
+        let recv = || {
+            engine
+                .rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+        };
+        while recv().busy {}
+        engine.find(Query {
+            term: "sysj".into(),
+            ..Default::default()
+        });
+        let hits = recv().hits.unwrap();
+        assert!(!hits.is_empty());
+        engine.tx.send(Request::Configure).unwrap();
+        assert!(recv().hits.is_none());
+
+        BENCH.set(Some(0));
+        let empty = start_with_cache(Default::default(), || {}, None);
+        BENCH.set(None);
+        let next = || {
+            empty
+                .rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+        };
+        while next().busy {}
+        empty
+            .tx
+            .send(Request::Update(index::Update {
+                entries: Table::from_hits(&fixtures::examples()),
+                ..Default::default()
+            }))
+            .unwrap();
+        empty.find(Query {
+            term: "sysj".into(),
+            ..Default::default()
+        });
+        let first = loop {
+            let r = next();
+            if empty.current(&r) {
+                break r;
+            }
+        };
+        assert!(!first.hits.unwrap().is_empty());
+        empty.tx.send(Request::Refresh).unwrap();
+        let progress = next();
+        assert!(progress.busy && progress.hits.is_none());
+        assert_eq!(progress.count, 0);
+        let done = next();
+        assert!(!done.busy && done.hits.unwrap().is_empty());
+        assert_eq!(done.count, 0);
+    }
+
+    #[test]
+    fn empty_query_releases_candidate_storage() {
+        let mut matcher = Matcher::default();
+        matcher.run(
+            &names(),
+            &Query {
+                term: "数据".into(),
+                ..Default::default()
+            },
+        );
+        assert!(matcher.candidates.capacity() > 0);
+        matcher.run(&names(), &Query::default());
+        assert_eq!(matcher.candidates.capacity(), 0);
+    }
+
+    #[test]
+    fn incremental_matches_equal_fresh_queries() {
+        let data = names();
+        let mut matcher = Matcher::default();
+        for text in [
+            "s",
+            "sy",
+            "sys",
+            "sysj",
+            "sys",
+            "实验",
+            "实验 x",
+            "实验 xls",
+            "",
+            "w",
+            "wx",
+            "wxdo",
+            "数据",
+        ] {
+            let q = Query {
+                term: text.into(),
+                ..Default::default()
+            };
+            let actual = matcher.run(&data, &q);
+            let full = query(&data, &q);
+            assert_eq!(actual.len(), full.len());
+            assert!(actual.iter().zip(full).all(|(a, b)| a.same(&b)));
+        }
+    }
+
+    #[test]
+    fn filesystem_search_and_live_updates() {
+        use std::time::{Duration, Instant};
+        let root = std::env::temp_dir().join(format!("Popik 文件测试 {}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let a = root.join("实验数据.xlsx");
+        fs::write(&a, b"test").unwrap();
+        let s = crate::settings::Settings {
+            folders: vec![root.clone()],
+            ..Default::default()
+        };
+        let engine = start(Arc::new(std::sync::RwLock::new(Arc::new(s))), || {});
+        let wait = |term: &str, expected: &[&Path]| {
+            let end = Instant::now() + Duration::from_secs(6);
+            loop {
+                let r = engine
+                    .rx
+                    .recv_timeout(end.saturating_duration_since(Instant::now()))
+                    .unwrap();
+                if r.busy || r.query.term != term {
+                    continue;
+                }
+                assert!(!r.partial);
+                let Some(hits) = r.hits else { continue };
+                if hits.len() == expected.len()
+                    && hits.iter().all(|h| expected.contains(&h.path().as_path()))
+                {
+                    break;
+                }
+            }
+        };
+        let find = |term: &str| {
+            engine.find(Query {
+                term: term.to_owned(),
+                ..Default::default()
+            })
+        };
+        find("SYSJ");
+        wait("SYSJ", &[&a]);
+        let b = root.join("实验数据 2.xlsx");
+        fs::write(&b, b"x").unwrap();
+        wait("SYSJ", &[&a, &b]);
+        let c = root.join("报告.docx");
+        fs::rename(&b, &c).unwrap();
+        wait("SYSJ", &[&a]);
+        find("baogao");
+        wait("baogao", &[&c]);
+        fs::remove_file(&c).unwrap();
+        wait("baogao", &[]);
+        let d = root.join("新目录");
+        fs::create_dir(&d).unwrap();
+        let nested = d.join("报告.txt");
+        fs::write(&nested, b"x").unwrap();
+        wait("baogao", &[&nested]);
+        let e = root.join("移动");
+        fs::rename(&d, &e).unwrap();
+        let after = e.join("报告.txt");
+        wait("baogao", &[&after]);
+        fs::remove_file(&after).unwrap();
+        fs::remove_dir(&e).unwrap();
+        wait("baogao", &[]);
+        engine.tx.send(Request::Refresh).unwrap();
+        find("实验 xls");
+        wait("实验 xls", &[&a]);
+        let image = root.join("高温传感器 箱线图.PNG");
+        let note = root.join("箱线图png说明.txt");
+        let backup = root.join("箱线图.png.bak");
+        let plain = root.join("箱线图png");
+        fs::write(&backup, b"backup").unwrap();
+        fs::write(&plain, b"plain").unwrap();
+        fs::write(&note, b"note").unwrap();
+        fs::write(&image, b"image").unwrap();
+        for term in ["箱线图", "箱线图 png", "PNG 箱线图"] {
+            find(term);
+            wait(term, &[&image, &note, &backup, &plain]);
+        }
+        find("箱线图 .png");
+        wait("箱线图 .png", &[&image, &backup]);
+        for term in [
+            "高温 传感器",
+            "箱线图 *.png",
+            "传感器 高温 .png",
+            "＂箱线图＂　＊。ＰＮＧ",
+            "箱线图 ＡＮＤ （传感器｜实验） －说明",
+        ] {
+            find(term);
+            wait(term, &[&image]);
+        }
+        drop(engine);
+        fs::remove_file(backup).unwrap();
+        fs::remove_file(plain).unwrap();
+        fs::remove_file(image).unwrap();
+        fs::remove_file(note).unwrap();
+        fs::remove_file(a).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "release-only synthetic in-memory query timing"]
+    fn query_latency() {
+        let mut block = Block::default();
+        let mut entries = Table::default();
+        for i in 0..120_000 {
+            let path = if i % 10 == 0 {
+                format!(r"D:\项目\实验数据 {i:06}.xlsx")
+            } else {
+                format!(r"D:\Data\Report {i:06}.pdf")
+            };
+            block.push(&mut entries, Path::new(&path), false, i as u64, 80);
+        }
+        block.finish(&mut entries);
+        let mut matcher = Matcher::default();
+        let mut costs = [Vec::new(), Vec::new(), Vec::new()];
+        for pass in 0..32 {
+            for (i, term) in ["sysj", "sysj 000", "report 010"].iter().enumerate() {
+                let q = Query {
+                    term: (*term).to_owned(),
+                    ..Default::default()
+                };
+                let start = std::time::Instant::now();
+                let hits = matcher.rank(&entries, &q, &|| false).unwrap();
+                let micros = start.elapsed().as_micros();
+                assert!(!hits.is_empty());
+                if pass >= 2 {
+                    costs[i].push(micros);
+                }
+            }
+        }
+        for (name, mut times) in ["pinyin", "refine", "latin"].into_iter().zip(costs) {
+            times.sort_unstable();
+            println!("{name}: median {} us, P95 {} us", times[14], times[28]);
+        }
+    }
+}
+
+#[test]
+fn filters_path_type_and_extension() {
+    let items = [
+        Entry::new(r"D:\高温\科研 资料\实验数据.docx".into(), false, 0, 1),
+        Entry::new(r"D:\低温\科研\实验数据.png".into(), false, 1, 1),
+        Entry::new(r"D:\低温\实验数据".into(), true, 2, 0),
+        Entry::new(r"D:\bin\demo.exe".into(), false, 3, 3),
+    ];
+    for (q, id) in [
+        (r#"path:"科研 资料" doc"#, 0),
+        ("path：高温 sysj", 0),
+        ("dir: 实验", 2),
+        ("类型：图片 实验", 1),
+        ("type:doc", 0),
+        ("file: ext:png;jpg", 1),
+        ("app:demo", 3),
+        ("path:低温 -dir: 实验", 1),
+        (r"D:\高温 doc", 0),
+        (r"D:\低温\科研\实验数据.png", 1),
+    ] {
+        let hits = query(
+            &items,
+            &Query {
+                term: q.into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1, "{q}");
+        assert_eq!(hits[0].modified(), id, "{q}");
+    }
+}

@@ -1,0 +1,1352 @@
+use crate::{jump, keys, search, settings};
+mod actions;
+mod companion;
+#[cfg(test)]
+mod gui_tests;
+mod layout;
+mod manual;
+mod preferences;
+use preferences::Draft;
+mod render;
+mod results;
+mod session;
+mod shelf;
+use layout::*;
+use render::Painter;
+use results::{activate, result_menu};
+use search::{Column, Kind, Query};
+use settings::{FileWindow, Mode};
+use std::{
+    cell::RefCell,
+    ptr::null_mut,
+    sync::{Arc, atomic::Ordering},
+};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Graphics::{Dwm::*, Gdi::*},
+        System::{Com::*, LibraryLoader::GetModuleHandleW},
+        UI::{
+            Accessibility::UnhookWinEvent, Controls::*, HiDpi::*, Input::KeyboardAndMouse::*,
+            Shell::*, WindowsAndMessaging::*,
+        },
+    },
+    core::w,
+};
+
+const RESULTS: u32 = WM_APP + 1;
+const TRAY: u32 = WM_APP + 2;
+const OPEN: u32 = WM_APP + 3;
+const PREFS: u32 = WM_APP + 4;
+const INK: u32 = 0x3b2418;
+struct Ui {
+    edit: HWND,
+    keyword: HWND,
+    renaming: Option<std::path::PathBuf>,
+    hotkey_id: i32,
+    font: HFONT,
+    search: search::Search,
+    shelf: shelf::Shelf,
+    hits: search::Hits,
+    mode: Mode,
+    query: Query,
+    selected: usize,
+    offset: usize,
+    count: usize,
+    index: search::IndexInfo,
+    busy: bool,
+    partial: bool,
+    pending: bool,
+    icon: HICON,
+    paused: bool,
+    preferences: Option<Draft>,
+    dock: Option<companion::Dock>,
+    detected: std::sync::mpsc::Receiver<Option<jump::picker::Picker>>,
+    manual: manual::State,
+    shared: settings::Shared,
+    picking: bool,
+    layout: Layout,
+    hover: Target,
+    painter: Option<Painter>,
+    available: (i32, i32),
+    file_size: (i32, i32),
+    file_window: FileWindow,
+    dragging: Option<i32>,
+    resizing: bool,
+    wheel: i32,
+    config: std::path::PathBuf,
+}
+impl Ui {
+    fn file_list(&self) -> bool {
+        self.mode == Mode::Files && self.dock.is_none() && self.preferences.is_none()
+    }
+    fn keep_open(&self) -> bool {
+        self.file_list() && self.file_window != FileWindow::AutoHide
+    }
+    fn z_order(&self) -> HWND {
+        if self.preferences.is_some()
+            || (self.file_list() && self.file_window == FileWindow::KeepOpen)
+        {
+            HWND_NOTOPMOST
+        } else {
+            HWND_TOPMOST
+        }
+    }
+    fn hit(&self, x: i32, y: i32) -> Target {
+        if let Some(d) = &self.preferences {
+            return d.at(self.layout.width, x, y);
+        }
+        let w = self.layout.width;
+        if self.file_list() && (w - 156..w - 116).contains(&x) && (12..55).contains(&y) {
+            return Target::Pin;
+        }
+        if !self.hits.is_empty() && (w - 116..w - 76).contains(&x) && (12..55).contains(&y) {
+            return Target::Star;
+        }
+        if self.home() && (HEAD..HEAD + BAR).contains(&y) {
+            return if (w - 114..w - 12).contains(&x) {
+                Target::Manage
+            } else {
+                Target::None
+            };
+        }
+        let t = self.layout.at(x, y, self.visual_len(), self.offset, false);
+        if let Target::Locate(i) = t
+            && self
+                .hits
+                .get(i)
+                .is_some_and(|hit| hit.kind() == Kind::Command)
+        {
+            return Target::Row(i);
+        }
+        if let Target::Row(row) = t {
+            return self.item(row).map_or(Target::None, Target::Row);
+        }
+        if self.dock.is_some() && matches!(t, Target::Move | Target::Resize) {
+            Target::Input
+        } else {
+            t
+        }
+    }
+}
+thread_local! {static COMPOSING:std::cell::Cell<bool> = const{std::cell::Cell::new(false)};}
+thread_local! {static UI:RefCell<Option<Ui>>=const{RefCell::new(None)};}
+fn ui<T>(f: impl FnOnce(&mut Ui) -> T) -> T {
+    UI.with(|cell| f(cell.borrow_mut().as_mut().unwrap()))
+}
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+fn dpi() -> i32 {
+    unsafe { GetDpiForSystem() as i32 }
+}
+fn px(x: i32) -> i32 {
+    (x * dpi() + 48) / 96
+}
+fn dip(x: i32) -> i32 {
+    (x * 96 + dpi() / 2) / dpi()
+}
+fn coords(l: isize) -> (i32, i32) {
+    (dip(l as i16 as i32), dip((l >> 16) as i16 as i32))
+}
+unsafe fn frame(h: HWND) {
+    let mut ps = PAINTSTRUCT::default();
+    let dc = BeginPaint(h, &mut ps);
+    let mut r = RECT::default();
+    GetClientRect(h, &mut r);
+    if r.right > 0 && r.bottom > 0 {
+        ui(|u| {
+            if u.painter.is_none() {
+                u.painter = Painter::new(dpi()).ok();
+            }
+            if let Some(p) = &u.painter
+                && p.draw(dc, r.right, r.bottom, u).is_err()
+            {
+                u.painter = None;
+            }
+        });
+    }
+    EndPaint(h, &ps);
+}
+// The native edit keeps the system IME, caret and selection. Draw a hint even
+// when the focused edit has no v6 common-controls manifest.
+unsafe extern "system" fn edit_proc(
+    h: HWND,
+    msg: u32,
+    w: usize,
+    l: isize,
+    _: usize,
+    _: usize,
+) -> isize {
+    if matches!(
+        msg,
+        WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION | WM_KILLFOCUS
+    ) {
+        COMPOSING.with(|c| c.set(msg == WM_IME_STARTCOMPOSITION));
+    }
+    let res = DefSubclassProc(h, msg, w, l);
+    if GetDlgCtrlID(h) == 2 {
+        return res;
+    }
+    if (msg == WM_PAINT || msg == WM_PRINTCLIENT) && GetWindowTextLengthW(h) == 0 {
+        let dc = if msg == WM_PAINT { GetDC(h) } else { w as HDC };
+        if !dc.is_null() {
+            let old = SelectObject(dc, SendMessageW(h, WM_GETFONT, 0, 0) as HFONT);
+            SetTextColor(dc, 0xa09283);
+            SetBkMode(dc, TRANSPARENT as i32);
+            let mut r = RECT::default();
+            GetClientRect(h, &mut r);
+            r.left = px(3);
+            DrawTextW(
+                dc,
+                wide_msg!(Placeholder),
+                -1,
+                &mut r,
+                DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
+            SelectObject(dc, old);
+            if msg == WM_PAINT {
+                ReleaseDC(h, dc);
+            }
+        }
+    }
+    res
+}
+
+unsafe fn place(h: HWND, center: bool) {
+    if let Some(p) = ui(|u| {
+        u.dock
+            .as_ref()
+            .filter(|_| u.preferences.is_none())
+            .map(|d| d.picker)
+    }) {
+        companion::place_attached(h, p);
+        return;
+    }
+    let mut p = POINT::default();
+    GetCursorPos(&mut p);
+    let mut mi = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let saved = ui(|u| {
+        let settings = u.shared.read().unwrap();
+        if center && u.preferences.is_none() && settings.remember_position {
+            settings.positions[usize::from(u.mode == Mode::Files)]
+        } else {
+            None
+        }
+    });
+    if let Some([x, y]) = saved {
+        p = POINT { x, y };
+    }
+    let monitor = if center {
+        MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST)
+    } else {
+        MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)
+    };
+    GetMonitorInfoW(monitor, &mut mi);
+    let r = mi.rcWork;
+    let (layout, edit, prefs, changed) = ui(|u| {
+        let aw = dip(r.right - r.left) - 12;
+        let ah = dip(r.bottom - r.top) - 12;
+        u.available = (aw.max(440), ah.max(300));
+        let layout = Layout::measure(
+            u.mode,
+            u.query.term.trim().is_empty(),
+            u.hits.len(),
+            u.preferences.is_some(),
+            u.available,
+            u.file_size,
+        );
+        let changed = u.layout.width != layout.width || u.layout.height != layout.height;
+        u.layout = layout;
+        if u.preferences.is_none() {
+            u.scroll(u.offset);
+        }
+        (layout, u.edit, u.preferences.is_some(), changed)
+    });
+    if prefs {
+        ShowWindow(edit, SW_HIDE);
+    }
+    if center || changed {
+        let (width, height) = (px(layout.width) + 2, px(layout.height) + 2);
+        let mut old = RECT::default();
+        GetWindowRect(h, &mut old);
+        let [x, y] = if center {
+            saved.unwrap_or([
+                r.left + (r.right - r.left - width) / 2,
+                r.top + (r.bottom - r.top - height) / 2,
+            ])
+        } else {
+            [old.left, old.top]
+        };
+        SetWindowPos(
+            h,
+            ui(|u| u.z_order()),
+            x.min(r.right - width).max(r.left),
+            y.min(r.bottom - height).max(r.top),
+            width,
+            height,
+            SWP_NOACTIVATE,
+        );
+        MoveWindow(
+            edit,
+            px(57),
+            px(19),
+            px(layout.width - if layout.files && !prefs { 216 } else { 176 }),
+            px(32),
+            1,
+        );
+    }
+    if !prefs && IsWindowVisible(edit) == 0 {
+        ShowWindow(edit, SW_SHOWNOACTIVATE);
+    }
+    InvalidateRect(h, null_mut(), 0);
+}
+// A completed native title drag is the only event that records an anchor.
+// Changes caused by layout, displaying a dialog or dragging the resize grip are ignored.
+unsafe fn remember_drag(h: HWND) {
+    let mut rect = RECT::default();
+    if GetWindowRect(h, &mut rect) == 0 {
+        return;
+    }
+    ui(|u| {
+        if u.dock.is_some() || u.preferences.is_some() {
+            return;
+        }
+        let mut s = (**u.shared.read().unwrap()).clone();
+        if !s.remember_position {
+            return;
+        }
+        s.positions[usize::from(u.mode == Mode::Files)] = Some([rect.left, rect.top]);
+        if s.save(&u.config).is_ok() {
+            *u.shared.write().unwrap() = Arc::new(s);
+        } else {
+            u.shelf.save_error = Some(crate::i18n::Msg::PositionError.text());
+        }
+    });
+}
+unsafe fn hide(h: HWND) {
+    actions::end(h, false);
+    ShowWindow(h, SW_HIDE);
+    ui(|u| {
+        u.painter = None;
+        u.file_window = u.shared.read().unwrap().file_window;
+        // The next wake always starts empty. Discard the hidden session now
+        // so file notifications won't keep rerunning the previous search.
+        if !u.query.term.is_empty() && u.dock.is_none() {
+            u.query.term.clear();
+            u.issue();
+        }
+        u.preferences = None;
+        u.hover = Target::None;
+        u.dragging = None;
+        u.resizing = false;
+    });
+    let edit = ui(|u| u.edit);
+    if GetWindowTextLengthW(edit) != 0 {
+        SetWindowTextW(edit, w!(""));
+    }
+}
+// Only change the extended styles of this thread's popup. The settings
+// view participates in Alt+Tab and yields z-order to other applications.
+unsafe fn settings_style(h: HWND, active: bool) {
+    let style = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+    let style = if active {
+        (style & !WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
+    } else {
+        (style & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW
+    };
+    SetWindowLongPtrW(h, GWL_EXSTYLE, style as isize);
+    SetWindowTextW(
+        h,
+        if active {
+            wide_msg!(PrefsTitle)
+        } else {
+            w!("Popik")
+        },
+    );
+}
+unsafe fn show(h: HWND, prefs: bool) {
+    actions::end(h, false);
+    if ui(|u| u.preferences.is_some()) {
+        ShowWindow(h, SW_RESTORE);
+        SetForegroundWindow(h);
+        return;
+    }
+    if !prefs {
+        manual::bind(h, None);
+        companion::detach(h);
+    }
+    let edit = ui(|u| {
+        u.preferences = prefs.then(|| Draft {
+            data: (**u.shared.read().unwrap()).clone(),
+            sources: u.index.sources.clone(),
+            companion: u.dock.is_some(),
+            ..Default::default()
+        });
+        u.hover = Target::None;
+        if !prefs {
+            u.selected = 0;
+            u.offset = 0;
+        }
+        u.edit
+    });
+    if prefs {
+        ShowWindow(h, SW_HIDE);
+        settings_style(h, true);
+    }
+    if !prefs && GetWindowTextLengthW(edit) != 0 {
+        SetWindowTextW(edit, w!(""));
+    }
+    place(h, true);
+    ShowWindow(h, SW_SHOW);
+    SetForegroundWindow(h);
+    SetFocus(if prefs { h } else { edit });
+}
+fn binding(index: usize) -> keys::Chord {
+    ui(|u| u.shared.read().unwrap().keys.0[index])
+}
+unsafe fn register(h: HWND, id: i32, c: keys::Chord) -> bool {
+    RegisterHotKey(h, id, c.0 | MOD_NOREPEAT, c.1 as u32) != 0
+}
+unsafe fn close_prefs(h: HWND, save: bool) {
+    // Register before replacing the saved binding. Keep the previous
+    // registration live until both registration and disk write succeed.
+    let (old, new, chord) = ui(|u| {
+        let next = u.draft().data.keys.0[keys::WAKE];
+        let different = next != u.shared.read().unwrap().keys.0[keys::WAKE];
+        let id = if u.hotkey_id == 1 { 2 } else { 1 };
+        (
+            u.hotkey_id,
+            if save && (different || u.hotkey_id == 0) {
+                id
+            } else {
+                u.hotkey_id
+            },
+            next,
+        )
+    });
+    if old != new && !register(h, new, chord) {
+        ui(|u| {
+            let d = u.draft();
+            d.page = Page::Keys;
+            d.focus = 0;
+            d.error = Some(crate::i18n::Msg::GlobalKeyError.text());
+        });
+        InvalidateRect(h, null_mut(), 0);
+        return;
+    }
+    let (edit, changed, failed) = ui(|u| {
+        let mut changed = false;
+        if let Some(d) = u.preferences.take()
+            && save
+        {
+            if d.data.save(&u.config).is_err() {
+                u.preferences = Some(d);
+                return (u.edit, false, true);
+            }
+            let aliases = d.data.language != u.shared.read().unwrap().language
+                || d.data.commands != u.shared.read().unwrap().commands;
+            let reschedule = d.data.schedules != u.shared.read().unwrap().schedules;
+            let refresh = !d.data.same_index(&u.shared.read().unwrap());
+            let m = if u.dock.is_some() {
+                d.data.companion.mode
+            } else {
+                d.data.mode
+            };
+            if d.data.file_window != u.shared.read().unwrap().file_window {
+                u.file_window = d.data.file_window;
+            }
+            *u.shared.write().unwrap() = Arc::new(d.data);
+            u.shelf.save_error = None;
+            if refresh {
+                u.begin_rebuild();
+            } else if reschedule {
+                let _ = u.search.tx.send(search::Request::Configure);
+            }
+            if u.mode != m {
+                u.mode = m;
+                u.query = Query::default();
+                u.issue();
+                changed = true;
+            } else if !refresh && aliases && u.dock.is_none() && !u.query.term.trim().is_empty() {
+                u.issue();
+            } else {
+                u.rebuild_home();
+            }
+        }
+        u.hover = Target::None;
+        crate::i18n::set(u.shared.read().unwrap().language);
+        (u.edit, changed, false)
+    });
+    if failed {
+        if old != new {
+            UnregisterHotKey(h, new);
+        }
+        ui(|u| u.draft().error = Some(crate::i18n::Msg::SaveError.text()));
+        InvalidateRect(h, null_mut(), 0);
+        return;
+    }
+    ShowWindow(ui(|u| u.keyword), SW_HIDE);
+    // Recreate the taskbar entry only while this is a settings window.
+    ui(|u| u.picking = true);
+    ShowWindow(h, SW_HIDE);
+    settings_style(h, false);
+    ui(|u| u.picking = false);
+    if old != new {
+        ui(|u| u.hotkey_id = new);
+        if old != 0 {
+            UnregisterHotKey(h, old);
+        }
+        if !cfg!(test) {
+            notify(h, NIM_MODIFY);
+        }
+    }
+    if ui(|u| u.dock.as_ref().map(|d| d.picker)).is_some_and(|p| !p.valid()) {
+        companion::detach(h);
+        return;
+    }
+    if save {
+        shelf::refresh(h);
+    }
+    if ui(|u| u.dock.is_some() && !u.shared.read().unwrap().companion.enabled) {
+        companion::escape(h);
+        companion::detach(h);
+        return;
+    }
+    if changed {
+        SetWindowTextW(edit, w!(""));
+    }
+    place(h, true);
+    ShowWindow(h, SW_SHOW);
+    SetForegroundWindow(h);
+    SetFocus(edit);
+}
+unsafe fn notify(h: HWND, action: u32) -> bool {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: h,
+        uID: 1,
+        uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+        uCallbackMessage: TRAY,
+        hIcon: ui(|u| u.icon),
+        ..Default::default()
+    };
+    let tip = wide(&format!("Popik  ·  {}", binding(keys::WAKE).label()));
+    data.szTip[..tip.len()].copy_from_slice(&tip);
+    Shell_NotifyIconW(action, &data) != 0
+}
+unsafe fn menu(h: HWND) {
+    let mut p = POINT::default();
+    GetCursorPos(&mut p);
+    let m = CreatePopupMenu();
+    AppendMenuW(
+        m,
+        0,
+        1,
+        wide(&msg_format!(SearchKey, binding(keys::WAKE).label())).as_ptr(),
+    );
+    AppendMenuW(
+        m,
+        if ui(|u| u.paused) { 0 } else { MF_CHECKED },
+        2,
+        wide_msg!(Follow),
+    );
+    AppendMenuW(m, 0, 5, wide_msg!(Settings));
+    AppendMenuW(m, MF_SEPARATOR, 0, null_mut());
+    AppendMenuW(m, 0, 4, wide_msg!(Quit));
+    SetForegroundWindow(h);
+    let choice = TrackPopupMenu(
+        m,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON,
+        p.x,
+        p.y,
+        0,
+        h,
+        null_mut(),
+    );
+    DestroyMenu(m);
+    match choice {
+        1 => show(h, false),
+        5 => show(h, true),
+        2 => ui(|u| {
+            u.paused = !u.paused;
+            jump::ENABLED.store(!u.paused, Ordering::Relaxed);
+        }),
+        4 => {
+            DestroyWindow(h);
+        }
+        _ => {}
+    }
+}
+fn rebuild_index() {
+    ui(|u| {
+        let saved = u.shared.read().unwrap().clone();
+        let d = u.draft();
+        if !d.data.same_index(&saved) {
+            d.error = Some(crate::i18n::Msg::ScopePending.text());
+            return;
+        }
+        d.error = None;
+        if !u.busy {
+            u.begin_rebuild();
+        }
+    })
+}
+
+unsafe fn click(h: HWND, x: i32, y: i32, double: bool) {
+    actions::end(h, false);
+    let t = ui(|u| u.hit(x, y));
+    match t {
+        Target::Input => {
+            SetFocus(ui(|u| u.edit));
+        }
+        Target::Move => {
+            SendMessageW(h, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+        }
+        Target::Pin => {
+            let order = ui(|u| {
+                u.file_window = if u.file_window == FileWindow::Topmost {
+                    match u.shared.read().unwrap().file_window {
+                        FileWindow::AutoHide => FileWindow::AutoHide,
+                        _ => FileWindow::KeepOpen,
+                    }
+                } else {
+                    FileWindow::Topmost
+                };
+                u.z_order()
+            });
+            SetWindowPos(
+                h,
+                order,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        Target::Star => {
+            if !double {
+                shelf::toggle(h, ui(|u| u.hits.get(u.selected)));
+            }
+        }
+        Target::Manage => {
+            show(h, true);
+            ui(|u| u.draft().action(Target::Tab(Page::Favorites)));
+        }
+        Target::Settings => show(h, true),
+        Target::Cancel => close_prefs(h, false),
+        Target::Done => close_prefs(h, true),
+        Target::Schedule(i) => preferences::schedule(h, i),
+        Target::Language(_) => {
+            ui(|u| u.draft().action(t));
+            SetWindowTextW(h, wide_msg!(PrefsTitle));
+        }
+        Target::Reindex => rebuild_index(),
+        Target::Behavior(_)
+        | Target::LanguageMenu
+        | Target::DismissLanguage
+        | Target::Excluded(_)
+        | Target::Choice(_, _)
+        | Target::Record(_)
+        | Target::Reset
+        | Target::Tab(_)
+        | Target::FavoriteFiles(_)
+        | Target::Remove(_)
+        | Target::Toggle(_)
+        | Target::Next
+        | Target::Prev => ui(|u| u.draft().action(t)),
+        Target::Edit(_) | Target::Back | Target::Confirm | Target::Browse => {
+            preferences::form(h, t)
+        }
+        Target::Add if ui(|u| u.draft().page == Page::Commands) => preferences::form(h, t),
+        Target::Add => preferences::add(h),
+        Target::Locate(i) => {
+            ui(|u| u.select(i));
+            activate(h, true);
+        }
+        Target::Row(i) => {
+            let quick = ui(|u| {
+                u.selected = i;
+                !u.layout.files && u.dock.is_none()
+            });
+            if ui(|u| u.dock.is_some()) {
+                SetFocus(ui(|u| u.edit));
+                if double || GetKeyState(VK_CONTROL as i32) < 0 {
+                    let parent = ui(|u| u.hits.get(i).is_some_and(|hit| hit.size().is_some()))
+                        || GetKeyState(VK_CONTROL as i32) < 0;
+                    activate(h, parent);
+                }
+            } else if quick || double {
+                activate(h, false);
+            } else {
+                SetFocus(ui(|u| u.edit));
+            }
+        }
+        Target::Sort(col) => {
+            ui(|u| {
+                let desc = match u.query.order() {
+                    Some((cur, desc)) if cur == col => !desc,
+                    _ => matches!(col, Column::Size | Column::Modified),
+                };
+                u.query.sort = Some((col, desc));
+                u.issue();
+            });
+            SetFocus(ui(|u| u.edit));
+        }
+        Target::Scroll => {
+            ui(|u| {
+                if let Some((top, len, _)) = u.layout.thumb(u.offset, u.visual_len()) {
+                    if y < top {
+                        u.scroll(u.offset.saturating_sub(u.layout.rows));
+                    } else if y >= top + len {
+                        u.scroll(u.offset + u.layout.rows);
+                    } else {
+                        u.dragging = Some(y - top);
+                    }
+                }
+            });
+            if ui(|u| u.dragging.is_some()) {
+                SetCapture(h);
+            }
+        }
+        Target::Resize => {
+            ui(|u| u.resizing = true);
+            SetCapture(h);
+        }
+        Target::None => {}
+    }
+    InvalidateRect(h, null_mut(), 0);
+}
+unsafe fn modifiers() -> u32 {
+    [
+        (VK_CONTROL, MOD_CONTROL),
+        (VK_SHIFT, MOD_SHIFT),
+        (VK_MENU, MOD_ALT),
+    ]
+    .into_iter()
+    .filter_map(|(key, flag)| (GetKeyState(key as i32) < 0).then_some(flag))
+    .fold(0, |m, f| m | f)
+}
+unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
+    if ui(|u| u.renaming.is_some()) {
+        if matches!(k, VK_ESCAPE | VK_RETURN) {
+            actions::end(h, k == VK_RETURN);
+            return true;
+        }
+        return false;
+    }
+    let chord = keys::Chord(mods, k);
+    if ui(|u| u.preferences.is_some()) {
+        if ui(|u| u.draft().form.is_some()) {
+            match k {
+                VK_ESCAPE => preferences::form(h, Target::Back),
+                VK_RETURN => preferences::form(h, Target::Confirm),
+                _ => return false,
+            }
+            return true;
+        }
+        if let Some(i) = ui(|u| u.draft().language_focus) {
+            match k {
+                VK_ESCAPE | VK_F4 | VK_TAB => ui(|u| u.draft().action(Target::DismissLanguage)),
+                VK_UP | VK_DOWN | VK_HOME | VK_END => ui(|u| {
+                    u.hover = Target::None;
+                    u.draft().step_language(match k {
+                        VK_HOME => i32::MIN,
+                        VK_END => i32::MAX,
+                        VK_UP => -1,
+                        _ => 1,
+                    });
+                }),
+                VK_RETURN | VK_SPACE => {
+                    ui(|u| {
+                        u.draft()
+                            .action(Target::Language(crate::i18n::Language::ALL[i]))
+                    });
+                    SetWindowTextW(h, wide_msg!(PrefsTitle));
+                }
+                _ => return false,
+            }
+        } else if let Some(i) = ui(|u| u.draft().recording) {
+            if !matches!(k, VK_CONTROL | VK_MENU | VK_SHIFT | VK_LWIN | VK_RWIN) {
+                ui(|u| {
+                    let d = u.draft();
+                    d.error = if k == VK_ESCAPE {
+                        None
+                    } else {
+                        d.data.keys.assign(i, chord).err()
+                    };
+                    d.recording = None;
+                });
+            }
+        } else {
+            match k {
+                VK_ESCAPE => close_prefs(h, false),
+                VK_RETURN => close_prefs(h, true),
+                VK_F4 if mods == 0 => ui(|u| u.draft().action(Target::LanguageMenu)),
+                VK_APPS if ui(|u| u.draft().page == Page::Folders) => {
+                    preferences::schedule(h, ui(|u| u.draft().focus))
+                }
+                VK_INSERT if ui(|u| u.draft().page == Page::Commands) => {
+                    preferences::form(h, Target::Add)
+                }
+                VK_INSERT if ui(|u| u.draft().page.collection()) => preferences::add(h),
+                VK_LEFT | VK_RIGHT | VK_TAB | VK_SPACE | VK_UP | VK_DOWN | VK_DELETE => ui(|u| {
+                    let d = u.draft();
+                    match k {
+                        VK_TAB => d.action(Target::Tab(
+                            TABS[(d.page as usize
+                                + if mods & MOD_SHIFT != 0 {
+                                    TABS.len() - 1
+                                } else {
+                                    1
+                                })
+                                % TABS.len()]
+                            .0,
+                        )),
+                        VK_LEFT | VK_RIGHT if d.page == Page::Layout => d.action(Target::Choice(
+                            d.companion,
+                            if k == VK_LEFT {
+                                Mode::Quick
+                            } else {
+                                Mode::Files
+                            },
+                        )),
+                        VK_UP | VK_DOWN if d.page == Page::Layout => d.companion = k == VK_DOWN,
+                        VK_UP => d.step(-1),
+                        VK_DOWN => d.step(1),
+                        VK_LEFT | VK_RIGHT if d.page == Page::Folders => {
+                            d.action(Target::Excluded(k == VK_RIGHT))
+                        }
+                        VK_LEFT | VK_RIGHT if d.page == Page::Favorites => {
+                            d.action(Target::FavoriteFiles(k == VK_RIGHT))
+                        }
+                        VK_SPACE if matches!(d.page, Page::Layout | Page::Favorites) => {
+                            d.action(Target::Toggle(0))
+                        }
+                        VK_SPACE if d.page == Page::Behavior => d.action(Target::Behavior(d.focus)),
+                        VK_SPACE if d.page == Page::Keys => d.action(Target::Record(d.focus)),
+                        VK_DELETE if d.page.collection() => d.action(Target::Remove(d.focus)),
+                        VK_SPACE if matches!(d.page, Page::Managers | Page::Folders) => {
+                            d.action(Target::Toggle(d.focus))
+                        }
+                        _ => {}
+                    }
+                }),
+                _ => return false,
+            }
+        }
+        InvalidateRect(h, null_mut(), 0);
+        return true;
+    }
+    let ctrl = mods & MOD_CONTROL != 0;
+    let action = ui(|u| {
+        u.shared
+            .read()
+            .unwrap()
+            .keys
+            .0
+            .iter()
+            .position(|c| *c == chord)
+    });
+    match action {
+        Some(keys::LOCATE) => activate(h, true),
+        Some(keys::STAR) => shelf::toggle(h, ui(|u| u.hits.get(u.selected))),
+        Some(keys::OPTIONS) => show(h, true),
+        _ => match k {
+            VK_ESCAPE if ui(|u| u.dock.is_some()) => companion::escape(h),
+            VK_ESCAPE => hide(h),
+            VK_RETURN if mods == 0 => activate(h, false),
+            VK_RETURN => {}
+            VK_APPS | VK_F10 if k == VK_APPS || GetKeyState(VK_SHIFT as i32) < 0 => {
+                let (i, y) = ui(|u| {
+                    (
+                        u.selected,
+                        u.layout.top
+                            + u.layout.row
+                                * (u.row(u.selected).saturating_sub(u.offset) as i32 + 1),
+                    )
+                });
+                let mut at = POINT {
+                    x: px(60),
+                    y: px(y),
+                };
+                ClientToScreen(h, &mut at);
+                result_menu(h, i, at);
+            }
+
+            VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END => {
+                if (k == VK_HOME || k == VK_END) && !ctrl {
+                    return false;
+                }
+                ui(|u| {
+                    let i = match k {
+                        VK_UP => u.selected.saturating_sub(1),
+                        VK_DOWN => u.selected + 1,
+                        VK_PRIOR => u.selected.saturating_sub(u.layout.rows),
+                        VK_NEXT => u.selected + u.layout.rows,
+                        VK_HOME => 0,
+                        _ => u.hits.len(),
+                    };
+                    u.select(i);
+                });
+                InvalidateRect(h, null_mut(), 0);
+            }
+            _ => return false,
+        },
+    }
+    true
+}
+unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
+    if !UI.with(|c| c.try_borrow().is_ok_and(|v| v.is_some())) {
+        return DefWindowProcW(h, msg, w, l);
+    }
+    if matches!(msg, WM_ACTIVATE | WM_HOTKEY | OPEN | PREFS | TRAY) && ui(|u| u.picking) {
+        return 0;
+    }
+    match msg {
+        #[cfg(test)]
+        gui_tests::INSPECT => return gui_tests::inspect(h, w, l),
+        shelf::LOADED => shelf::loaded(h),
+        companion::CHECK => {
+            if let Some(latest) = ui(|u| u.detected.try_iter().last()) {
+                manual::bind(h, latest);
+                companion::sync(h, latest);
+            }
+        }
+        manual::READY => manual::show(h),
+        WM_HOTKEY if w == manual::HOTKEY => manual::request(h),
+        companion::FINISHED => companion::finish(h, w, l != 0),
+        WM_TIMER if w == companion::TIMER => companion::sync(h, None),
+        WM_EXITSIZEMOVE => remember_drag(h),
+        WM_CLOSE if !cfg!(test) && ui(|u| u.preferences.is_some()) => close_prefs(h, false),
+        WM_HOTKEY | OPEN if ui(|u| u.preferences.is_some()) => show(h, true),
+        WM_CLOSE if !cfg!(test) && ui(|u| u.dock.is_some()) => companion::detach(h),
+        WM_HOTKEY | OPEN => {
+            companion::detach(h);
+            if IsWindowVisible(h) != 0 && ui(|u| u.keep_open()) && GetForegroundWindow() != h {
+                SetForegroundWindow(h);
+                SetFocus(ui(|u| u.edit));
+            } else if IsWindowVisible(h) != 0 && msg == WM_HOTKEY {
+                hide(h);
+            } else {
+                show(h, false);
+            }
+        }
+        PREFS => show(h, true),
+        TRAY => match l as u32 {
+            WM_LBUTTONUP => show(h, false),
+            WM_RBUTTONUP => menu(h),
+            _ => {}
+        },
+        WM_ACTIVATE if w & 0xffff == 0 => {
+            actions::end(h, false);
+            if ui(|u| u.preferences.is_some()) {
+                ui(|u| {
+                    let d = u.draft();
+                    d.recording = None;
+                    d.language_focus = None;
+                });
+                InvalidateRect(h, null_mut(), 0);
+            } else if ui(|u| u.dock.is_none() && !u.keep_open()) {
+                hide(h);
+            }
+        }
+        WM_ACTIVATE if ui(|u| u.dock.is_some() && u.preferences.is_none()) => {
+            SetFocus(ui(|u| u.edit));
+        }
+        WM_ERASEBKGND => return 1,
+        WM_PAINT => frame(h),
+        WM_CTLCOLOREDIT => {
+            SetTextColor(w as HDC, INK);
+            SetBkColor(w as HDC, 0xffffff);
+            return GetStockObject(WHITE_BRUSH) as isize;
+        }
+        WM_COMMAND if (w >> 16) as u32 == EN_CHANGE && l as HWND == ui(|u| u.edit) => {
+            let mut buf = [0u16; 512];
+            let len = GetWindowTextW(l as HWND, buf.as_mut_ptr(), 512);
+            let term = String::from_utf16_lossy(&buf[..len as usize]);
+            ui(|u| {
+                if u.query.term != term {
+                    u.query.term = term;
+                    u.issue();
+                }
+            });
+            if ui(|u| {
+                (u.query.term.trim().is_empty() || !u.hits.is_empty() || u.building())
+                    && u.preferences.is_none()
+            }) {
+                place(h, false);
+            }
+            InvalidateRect(h, null_mut(), 0);
+        }
+        RESULTS => {
+            ui(Ui::receive);
+            if IsWindowVisible(h) != 0 {
+                if ui(|u| u.preferences.is_none()) {
+                    place(h, false);
+                } else {
+                    InvalidateRect(h, null_mut(), 0);
+                }
+            }
+        }
+        WM_MOUSEWHEEL => {
+            ui(|u| {
+                if let Some(d) = &mut u.preferences {
+                    if d.language_focus.is_some() {
+                        d.step_language(if (w >> 16) as i16 > 0 { -1 } else { 1 });
+                        u.hover = Target::None;
+                    } else if (w >> 16) as i16 > 0 {
+                        d.action(Target::Prev);
+                    } else {
+                        d.action(Target::Next);
+                    }
+                } else {
+                    u.wheel += (w >> 16) as i16 as i32;
+                    let rows = u.wheel / 120 * 3;
+                    u.wheel %= 120;
+                    u.scroll((u.offset as i32 - rows).max(0) as usize);
+                    u.hover = Target::None;
+                }
+            });
+            InvalidateRect(h, null_mut(), 0);
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = coords(l);
+            let mut tracking = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: h,
+                ..Default::default()
+            };
+            TrackMouseEvent(&mut tracking);
+            let (hover, changed, resize) = ui(|u| {
+                if let Some(d) = u.dragging
+                    && let Some((_, _, travel)) = u.layout.thumb(u.offset, u.visual_len())
+                    && travel > 0
+                {
+                    let at = (y - u.layout.top - 3 - d).clamp(0, travel) as usize;
+                    u.scroll(at * (u.visual_len() - u.layout.rows) / travel as usize);
+                    return (Target::Scroll, true, false);
+                }
+                if u.resizing {
+                    u.file_size = ((x + 5).max(660), (y + 5).max(302));
+                    return (Target::Resize, true, true);
+                }
+                let t = u.hit(x, y);
+                let changed = t != u.hover;
+                u.hover = t;
+                (t, changed, false)
+            });
+            let cursor = match hover {
+                Target::Resize => IDC_SIZENWSE,
+                Target::Settings
+                | Target::Pin
+                | Target::Behavior(_)
+                | Target::Star
+                | Target::Manage
+                | Target::Schedule(_)
+                | Target::LanguageMenu
+                | Target::Language(_)
+                | Target::Reindex
+                | Target::Excluded(_)
+                | Target::FavoriteFiles(_)
+                | Target::Tab(_)
+                | Target::Locate(_)
+                | Target::Add
+                | Target::Toggle(_)
+                | Target::Remove(_)
+                | Target::Next
+                | Target::Prev
+                | Target::Done
+                | Target::Cancel
+                | Target::Choice(_, _)
+                | Target::Record(_)
+                | Target::Reset
+                | Target::Back
+                | Target::Confirm
+                | Target::Browse
+                | Target::Edit(_)
+                | Target::Sort(_) => IDC_HAND,
+                Target::Input => IDC_IBEAM,
+                _ => IDC_ARROW,
+            };
+            SetCursor(LoadCursorW(null_mut(), cursor));
+            if resize {
+                place(h, false);
+            } else if changed {
+                InvalidateRect(h, null_mut(), 0);
+            }
+        }
+        WM_MOUSELEAVE => {
+            ui(|u| u.hover = Target::None);
+            InvalidateRect(h, null_mut(), 0);
+        }
+        WM_RBUTTONUP => {
+            actions::end(h, false);
+            let (x, y) = coords(l);
+            if let Target::Row(i) | Target::Locate(i) = ui(|u| u.hit(x, y)) {
+                let mut p = POINT::default();
+                GetCursorPos(&mut p);
+                result_menu(h, i, p);
+            }
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            let (x, y) = coords(l);
+            click(h, x, y, msg == WM_LBUTTONDBLCLK);
+        }
+        WM_LBUTTONUP | WM_CAPTURECHANGED => {
+            ui(|u| {
+                u.resizing = false;
+                u.dragging = None;
+            });
+            if GetCapture() == h {
+                ReleaseCapture();
+            }
+        }
+        WM_DESTROY => {
+            if !cfg!(test) {
+                notify(h, NIM_DELETE);
+            }
+            PostQuitMessage(0);
+        }
+        _ => return DefWindowProcW(h, msg, w, l),
+    }
+    0
+}
+const APP_ICON: *const u16 = 101 as *const u16;
+unsafe fn icon() -> HICON {
+    // Private icon owned by Ui. DestroyIcon releases it after removing the tray entry.
+    LoadImageW(
+        GetModuleHandleW(null_mut()),
+        APP_ICON,
+        IMAGE_ICON,
+        px(32),
+        px(32),
+        LR_DEFAULTCOLOR,
+    )
+}
+
+unsafe fn run(config: std::path::PathBuf) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+    let name = w!("Popik.Popup.v1");
+    let existing = FindWindowW(name, null_mut());
+    if !existing.is_null() {
+        PostMessageW(existing, OPEN, 0, 0);
+        return;
+    }
+    windows_sys::Win32::System::Ole::OleInitialize(null_mut());
+    let instance = GetModuleHandleW(null_mut());
+    let wc = WNDCLASSW {
+        style: CS_DBLCLKS,
+        lpszClassName: name,
+        lpfnWndProc: Some(proc),
+        hInstance: instance,
+        hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+        hIcon: LoadIconW(instance, APP_ICON),
+        ..Default::default()
+    };
+    RegisterClassW(&wc);
+    let h = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        name,
+        w!("Popik"),
+        WS_POPUP | WS_CLIPCHILDREN | WS_BORDER,
+        0,
+        0,
+        px(680),
+        px(HEAD) + 2,
+        null_mut(),
+        null_mut(),
+        instance,
+        null_mut(),
+    );
+    if h.is_null() {
+        return;
+    }
+    DwmSetWindowAttribute(
+        h,
+        DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+        (&raw const CORNER).cast(),
+        4,
+    );
+    let edit = CreateWindowExW(
+        0,
+        w!("EDIT"),
+        w!(""),
+        WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL as u32,
+        px(62),
+        px(18),
+        px(466),
+        px(36),
+        h,
+        1 as _,
+        instance,
+        null_mut(),
+    );
+    let font = CreateFontW(
+        -px(21),
+        0,
+        0,
+        0,
+        400,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET as u32,
+        0,
+        0,
+        CLEARTYPE_QUALITY as u32,
+        0,
+        w!("Microsoft YaHei UI"),
+    );
+    SendMessageW(edit, WM_SETFONT, font as usize, 1);
+    SetWindowSubclass(edit, Some(edit_proc), 1, 0);
+    SendMessageW(edit, EM_SETLIMITTEXT, 510, 0);
+    // Native child control for IME-aware keyword editing. Its owner destroys it.
+    let keyword = CreateWindowExW(
+        0,
+        w!("EDIT"),
+        w!(""),
+        WS_CHILD | ES_AUTOHSCROLL as u32,
+        0,
+        0,
+        0,
+        0,
+        h,
+        2 as _,
+        instance,
+        null_mut(),
+    );
+    SetWindowSubclass(keyword, Some(edit_proc), 1, 0);
+    SendMessageW(keyword, WM_SETFONT, font as usize, 1);
+    SendMessageW(keyword, EM_SETLIMITTEXT, 64, 0);
+    let paused = std::env::args_os().any(|a| a == "--search-only");
+    let saved = settings::Settings::load(&config);
+    crate::i18n::set(saved.language);
+    let mode = saved.mode;
+    let shared = Arc::new(std::sync::RwLock::new(Arc::new(saved)));
+    let Ok(painter) = Painter::new(dpi()) else {
+        MessageBoxW(h, wide_msg!(GraphicsError), w!("Popik"), MB_ICONERROR);
+        return;
+    };
+    let (detector, detected) = std::sync::mpsc::channel();
+    let mut state = Ui {
+        detected,
+        manual: Default::default(),
+        keyword,
+        renaming: None,
+        hotkey_id: 1,
+        edit,
+        font,
+        config,
+        search: {
+            let hwnd = h as usize;
+            search::start(shared.clone(), move || {
+                PostMessageW(hwnd as HWND, RESULTS, 0, 0);
+            })
+        },
+        shelf: Default::default(),
+        hits: Default::default(),
+        mode,
+        query: Query::default(),
+        selected: 0,
+        offset: 0,
+        count: 0,
+        index: Default::default(),
+        busy: true,
+        partial: false,
+        pending: true,
+        icon: icon(),
+        paused,
+        preferences: None,
+        dock: None,
+        shared: shared.clone(),
+        picking: false,
+        layout: Layout::default(),
+        hover: Target::None,
+        painter: Some(painter),
+        available: (0, 0),
+        file_size: (980, 650),
+        file_window: shared.read().unwrap().file_window,
+        dragging: None,
+        resizing: false,
+        wheel: 0,
+    };
+    state.issue();
+    UI.with(|c| c.replace(Some(state)));
+    shelf::refresh(h);
+    if !cfg!(test) && !notify(h, NIM_ADD) {
+        MessageBoxW(h, wide_msg!(TrayError), w!("Popik"), MB_ICONERROR);
+        return;
+    }
+    if !cfg!(test) && !register(h, 1, binding(keys::WAKE)) {
+        ui(|u| u.hotkey_id = 0);
+        MessageBoxW(h, wide_msg!(RegisterError), w!("Popik"), MB_ICONWARNING);
+    }
+    jump::ENABLED.store(!paused, Ordering::Relaxed);
+    let hook = if cfg!(test) {
+        null_mut()
+    } else {
+        let popup = h as usize;
+        let notify = move |p| {
+            if detector.send(p).is_ok() {
+                PostMessageW(popup as HWND, companion::CHECK, 0, 0);
+            }
+        };
+        jump::listen(shared, if paused { None } else { Some(Box::new(notify)) })
+    };
+    if !cfg!(test) && hook.is_null() {
+        MessageBoxW(h, wide_msg!(HookError), w!("Popik"), MB_ICONWARNING);
+    }
+    show(h, false);
+    let mut msg = MSG::default();
+    while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+        if (msg.hwnd == edit || msg.hwnd == h || msg.hwnd == keyword)
+            && matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN)
+        {
+            let k = msg.wParam as u16;
+            let mods = modifiers();
+            let composing = COMPOSING.with(|c| c.get());
+            if !composing
+                && msg.lParam & (1 << 30) != 0
+                && (k == VK_RETURN
+                    || (ui(|u| u.preferences.is_none())
+                        && ui(|u| {
+                            u.shared
+                                .read()
+                                .unwrap()
+                                .keys
+                                .0
+                                .contains(&keys::Chord(mods, k))
+                        })))
+            {
+                continue;
+            }
+            if !composing && key(h, k, mods) {
+                continue;
+            }
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if !hook.is_null() {
+        UnhookWinEvent(hook);
+    }
+    UnregisterHotKey(h, manual::HOTKEY as i32);
+    UnregisterHotKey(h, ui(|u| u.hotkey_id));
+    if let Some(u) = UI.with(|c| c.take()) {
+        DeleteObject(u.font);
+        DestroyIcon(u.icon);
+    }
+    windows_sys::Win32::System::Ole::OleUninitialize();
+}
+static CORNER: i32 = 2;
+pub(crate) fn launch() {
+    unsafe {
+        run(settings::portable_config());
+    }
+}

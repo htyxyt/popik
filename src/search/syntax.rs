@@ -1,0 +1,385 @@
+//! Compile once per query. Scoring a file only reads the index and this expression.
+use super::record::{Block, Record};
+
+// Full-width ASCII occupies a contiguous block in Unicode. Chinese input
+// methods also commonly emit the ideographic stop for the period key.
+pub(super) fn narrow(c: char) -> char {
+    match c {
+        '！'..='～' => (c as u32 - 0xfee0) as u8 as char,
+        '　' => ' ',
+        '。' => '.',
+        _ => c,
+    }
+}
+
+// Fold before tokenizing, so full-width operators and mixed-width keywords
+// take the same parser and candidate-cache paths as their ASCII equivalents.
+pub(crate) fn normalize(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let mut quoted = false;
+    text.chars()
+        .map(|c| {
+            if matches!(c, '"' | '＂' | '“' | '”') {
+                quoted = !quoted;
+                '"'
+            } else if quoted {
+                c
+            } else {
+                narrow(c)
+            }
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+pub(super) enum Expr<'a> {
+    Plain(Vec<&'a str>),
+    Word(&'a str),
+    Literal(&'a str),
+    Extension(&'a str),
+    Parent(String),
+    Full(String),
+    Kind(&'a str),
+    Not(Box<Self>),
+    All(Vec<Self>),
+    Any(Vec<Self>),
+    Empty,
+}
+
+fn delimiter(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '|' | '&' | '!' | '(' | ')' | '"')
+}
+
+impl<'a> Expr<'a> {
+    // The caller already lowercased the query. Preserve the fast path for
+    // ordinary name searches, including internal hyphens such as 2026-01.
+    pub(super) fn parse(mut text: &'a str) -> Self {
+        let words: Vec<_> = text.split_whitespace().collect();
+        if words.iter().all(|&s| {
+            !s.contains(delimiter)
+                && !s.starts_with('-')
+                && !s.starts_with("*.")
+                && !s.contains([':', '\\', '/'])
+                && !matches!(s, "and" | "or" | "not")
+        }) {
+            return Self::Plain(words);
+        }
+        if matches!(text, "and" | "or" | "not") {
+            return Self::Word(text);
+        }
+        Self::group(&mut text, 0).unwrap_or(Self::Empty)
+    }
+
+    // Each group is a list of alternatives, each alternative a conjunction.
+    // Incomplete input (e.g. "图表 |" or "(图表") keeps the completed terms.
+    fn group(rest: &mut &'a str, depth: usize) -> Option<Self> {
+        if depth > 32 {
+            return None;
+        }
+        let mut alternatives = Vec::new();
+        let mut terms = Vec::new();
+        let mut negate = false;
+        loop {
+            *rest = rest.trim_start();
+            let Some(c) = rest.chars().next() else { break };
+            let start = *rest;
+            *rest = &start[c.len_utf8()..];
+            let atom = match c {
+                ')' if depth > 0 => break,
+                ')' => continue,
+                '(' => Self::group(rest, depth + 1)?,
+                '"' => {
+                    let (phrase, tail) = rest.split_once('"').unwrap_or((*rest, ""));
+                    *rest = tail;
+                    if phrase.is_empty() {
+                        continue;
+                    }
+                    Self::Literal(phrase)
+                }
+                _ => {
+                    let word = match c {
+                        '!' | '-' => "not",
+                        '&' => "and",
+                        '|' => "or",
+                        _ => {
+                            let (word, tail) =
+                                start.split_at(start.find(delimiter).unwrap_or(start.len()));
+                            *rest = tail;
+                            word
+                        }
+                    };
+                    match word {
+                        "and" => continue,
+                        "or" => {
+                            if !terms.is_empty() {
+                                alternatives.push(Self::conjunction(std::mem::take(&mut terms)));
+                            }
+                            negate = false;
+                            continue;
+                        }
+                        "not" => {
+                            negate = !negate;
+                            continue;
+                        }
+                        _ if word.starts_with("path:") || word.starts_with("路径:") => {
+                            let mut p = word.split_once(':')?.1;
+                            if p.is_empty()
+                                && let Some(after) = rest.trim_start().strip_prefix('"')
+                            {
+                                (p, *rest) = after.split_once('"').unwrap_or((after, ""));
+                            }
+                            if p.is_empty() {
+                                continue;
+                            }
+                            Self::Parent(p.replace('/', "\\"))
+                        }
+                        _ if word.contains(['\\', '/']) => Self::Full(word.replace('/', "\\")),
+                        _ if word.starts_with("ext:") || word.starts_with("后缀:") => {
+                            let ext = word.split_once(':')?.1.trim_start_matches('.');
+                            if ext.is_empty() {
+                                continue;
+                            }
+                            Self::Extension(ext)
+                        }
+                        _ if word.starts_with("type:") || word.starts_with("类型:") => {
+                            Self::Kind(word.split_once(':')?.1)
+                        }
+                        _ if word.split_once(':').is_some_and(|(k, _)| {
+                            matches!(
+                                k,
+                                "dir" | "folder" | "file" | "app" | "文件夹" | "文件" | "应用"
+                            )
+                        }) =>
+                        {
+                            let (kind, term) = word.split_once(':')?;
+                            let k = Self::Kind(kind);
+                            if term.is_empty() {
+                                k
+                            } else {
+                                Self::All(vec![k, Self::Word(term)])
+                            }
+                        }
+                        _ => match word.strip_prefix("*.") {
+                            Some(ext) if !ext.is_empty() && !ext.contains('.') => {
+                                Self::Extension(ext)
+                            }
+                            _ => Self::Word(word),
+                        },
+                    }
+                }
+            };
+            if !matches!(atom, Self::Empty) {
+                terms.push(if negate {
+                    Self::Not(Box::new(atom))
+                } else {
+                    atom
+                });
+            }
+            negate = false;
+        }
+        if !terms.is_empty() {
+            alternatives.push(Self::conjunction(terms));
+        }
+        Some(match alternatives.len() {
+            0 => Self::Empty,
+            1 => alternatives.pop().unwrap(),
+            _ => Self::Any(alternatives),
+        })
+    }
+
+    fn conjunction(mut terms: Vec<Self>) -> Self {
+        if terms.len() == 1 {
+            terms.pop().unwrap()
+        } else {
+            Self::All(terms)
+        }
+    }
+
+    pub(super) fn score(
+        &self,
+        entry: &Record<impl std::ops::Deref<Target = Block>>,
+    ) -> Option<u32> {
+        match self {
+            Self::Plain(words) => words
+                .iter()
+                .try_fold(0, |s, word| Some(s + u32::from(entry.score(word)?))),
+            Self::Word(word) => entry.score(word).map(u32::from),
+            Self::Literal(s) => entry.contains_literal(s).then_some(0),
+            Self::Parent(s) => entry.folded_parent().contains(s).then_some(0),
+            Self::Full(s) => {
+                let dir = entry.folded_parent();
+                let (base, tail) = s.rsplit_once('\\')?;
+                (dir.contains(s)
+                    || dir.trim_end_matches('\\').ends_with(base)
+                        && entry.lower().starts_with(tail))
+                .then_some(0)
+            }
+            Self::Kind(s) => {
+                let ext = entry.lower().rsplit_once('.').map_or("", |(_, e)| e);
+                let file = entry.size().is_some();
+                match *s {
+                    "dir" | "folder" | "文件夹" => !file,
+                    "file" | "文件" => file,
+                    "app" | "应用" => entry.kind() == super::Kind::Application,
+                    "image" | "pic" | "图片" => {
+                        file && matches!(
+                            ext,
+                            "png"
+                                | "jpg"
+                                | "jpeg"
+                                | "webp"
+                                | "gif"
+                                | "bmp"
+                                | "svg"
+                                | "tif"
+                                | "tiff"
+                                | "heic"
+                                | "avif"
+                        )
+                    }
+                    "doc" | "document" | "文档" => {
+                        file && matches!(
+                            ext,
+                            "doc"
+                                | "docx"
+                                | "pdf"
+                                | "xls"
+                                | "xlsx"
+                                | "ppt"
+                                | "pptx"
+                                | "txt"
+                                | "md"
+                                | "rtf"
+                                | "csv"
+                                | "odt"
+                        )
+                    }
+                    "video" | "视频" => {
+                        file && matches!(
+                            ext,
+                            "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v"
+                        )
+                    }
+                    "audio" | "音频" => {
+                        file && matches!(
+                            ext,
+                            "mp3" | "flac" | "wav" | "m4a" | "aac" | "ogg" | "opus"
+                        )
+                    }
+                    "archive" | "压缩包" => {
+                        file && matches!(ext, "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "bz2")
+                    }
+                    _ => false,
+                }
+                .then_some(0)
+            }
+            Self::Extension(ext) => {
+                // Keep the real filesystem extension boundary, even when the
+                // name contains full-width dots that look like separators.
+                entry.size()?;
+                let actual = std::path::Path::new(entry.name()).extension()?;
+                let matches = if actual.is_ascii() {
+                    ext.split([',', ';'])
+                        .any(|e| actual.eq_ignore_ascii_case(e))
+                } else {
+                    let name = normalize(actual.to_str()?);
+                    ext.split([',', ';']).any(|e| name == e)
+                };
+                matches.then_some(0)
+            }
+            Self::Not(expr) => expr.score(entry).is_none().then_some(0),
+            Self::All(terms) => terms
+                .iter()
+                .try_fold(0, |s, expr| Some(s + expr.score(entry)?)),
+            Self::Any(branches) => branches.iter().filter_map(|expr| expr.score(entry)).min(),
+            Self::Empty => None,
+        }
+    }
+}
+
+// Map folded, full-pinyin and initial matches to the source UTF-16 clusters.
+// Only visible rows call this function. Exclusions never paint a match.
+pub(crate) fn highlights(query: &str, text: &str, path: bool) -> Vec<(u32, u32)> {
+    use pinyin::ToPinyin;
+    let normalized = normalize(query);
+    let expr = Expr::parse(&normalized);
+    let mut terms = Vec::new();
+    fn collect<'a>(e: &'a Expr, negative: bool, path: bool, out: &mut Vec<(&'a str, bool)>) {
+        match e {
+            Expr::Not(x) => collect(x, !negative, path, out),
+            Expr::All(v) | Expr::Any(v) => {
+                for x in v {
+                    collect(x, negative, path, out)
+                }
+            }
+            _ if negative => (),
+            Expr::Full(s) => {
+                if let Some((base, tail)) = s.rsplit_once('\\') {
+                    out.push((if path { base } else { tail }, false))
+                }
+            }
+            Expr::Parent(p) if path => out.push((p, false)),
+            _ if path => (),
+            Expr::Plain(v) => out.extend(v.iter().map(|s| (*s, true))),
+            Expr::Word(w) => out.push((w, true)),
+            Expr::Literal(w) => out.push((w, false)),
+            Expr::Extension(w) => out.extend(w.split([',', ';']).map(|s| (s, false))),
+            _ => (),
+        }
+    }
+    collect(&expr, false, path, &mut terms);
+    if terms.is_empty() {
+        return vec![];
+    }
+    let mut spans = Vec::new();
+    for mode in 0..=2 {
+        if mode > 0 && (path || text.is_ascii() || terms.is_empty()) {
+            break;
+        }
+        let mut plain = String::new();
+        let mut map = Vec::new();
+        let mut pos = 0;
+        for orig in text.chars() {
+            let start = plain.len();
+            for c in narrow(orig).to_lowercase() {
+                if mode > 0
+                    && let Some(p) = c.to_pinyin()
+                {
+                    let syllable = p.plain();
+                    plain.push_str(if mode == 1 { syllable } else { &syllable[..1] });
+                } else {
+                    plain.push(c)
+                }
+            }
+            let end = pos + orig.len_utf16() as u32;
+            map.extend(std::iter::repeat_n((pos, end), plain.len() - start));
+            pos = end;
+        }
+        terms.retain(|&(term, phonetic)| {
+            if term.is_empty() || mode > 0 && !phonetic {
+                return false;
+            }
+            let mut missing = true;
+            for (offset, s) in plain.match_indices(term) {
+                spans.push((map[offset].0, map[offset + s.len() - 1].1));
+                missing = false;
+            }
+            missing
+        });
+    }
+    spans.sort_unstable();
+    spans.dedup();
+    spans
+}
+
+#[test]
+fn highlight_utf16_and_pinyin() {
+    assert_eq!(
+        highlights("sysj -数据", "😀实验数据.xlsx", false),
+        vec![(2, 6)]
+    );
+    assert_eq!(highlights("path:论文 报告", "D:\\论文", true), vec![(3, 5)]);
+    assert_eq!(highlights("报告 !旧", "旧报告", false), vec![(1, 3)]);
+}

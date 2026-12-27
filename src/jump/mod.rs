@@ -1,0 +1,278 @@
+pub(crate) mod dialog;
+#[cfg(test)]
+mod live;
+pub(crate) mod picker;
+
+use crate::{providers::Managers, settings::Shared};
+use std::sync::Arc;
+use std::{
+    ptr::null_mut,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread::sleep,
+    time::Duration,
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    UI::{Accessibility::*, WindowsAndMessaging::*},
+};
+
+fn class(hwnd: HWND) -> String {
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), 128) };
+    String::from_utf16_lossy(&buf[..n as usize])
+}
+
+// Some hosts reactivate a disabled owner while a modal file picker is still open.
+// Never follow a popup from another process or an unrelated window.
+fn foreground_target(h: HWND) -> HWND {
+    if h.is_null() || class(h) == "#32770" {
+        return h;
+    }
+    unsafe {
+        let popup = GetLastActivePopup(h);
+        if popup != h && !popup.is_null() && class(popup) == "#32770" && IsWindowVisible(popup) != 0
+        {
+            let mut a = 0;
+            let mut b = 0;
+            GetWindowThreadProcessId(h, &mut a);
+            GetWindowThreadProcessId(popup, &mut b);
+            if a != 0
+                && a == b
+                && GetWindow(popup, GW_OWNER) == h
+                && windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(h) == 0
+            {
+                return popup;
+            }
+        }
+    }
+    h
+}
+
+fn source(last: usize, managers: &Managers) -> Option<(HWND, String)> {
+    let h = last as HWND;
+    if !h.is_null() {
+        let c = class(h);
+        // Never substitute a different manager after the last one closed or was removed.
+        return managers.identify(&c, h).map(|_| (h, c));
+    }
+    unsafe {
+        let mut h = GetTopWindow(null_mut());
+        for _ in 0..2048 {
+            if h.is_null() {
+                break;
+            }
+            if IsWindowVisible(h) != 0 {
+                let c = class(h);
+                if managers.identify(&c, h).is_some() {
+                    return Some((h, c));
+                }
+            }
+            h = GetWindow(h, GW_HWNDNEXT);
+        }
+    }
+    None
+}
+
+pub static ENABLED: AtomicBool = AtomicBool::new(true);
+static EVENTS: OnceLock<mpsc::Sender<usize>> = OnceLock::new();
+
+unsafe extern "system" fn on_focus(
+    _: HWINEVENTHOOK,
+    _: u32,
+    h: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    if !h.is_null()
+        && let Some(tx) = EVENTS.get()
+    {
+        let _ = tx.send(h as usize);
+    }
+}
+
+#[derive(Default)]
+struct Visits {
+    manager: usize,
+    manager_pid: Option<u32>,
+    visits: u64,
+    seen: std::collections::HashMap<usize, u64>,
+}
+impl Visits {
+    fn dispatch(&mut self, h: HWND, managers: &Managers, current: impl Fn() -> bool) -> bool {
+        let expected_pid = self.manager_pid;
+        self.dispatch_using(h, managers, current, |id| {
+            if id != 0 && crate::providers::owner(id as HWND) != expected_pid {
+                return None;
+            }
+            source(id, managers).and_then(|(window, name)| managers.resolve(&name, window))
+        })
+    }
+    fn dispatch_using(
+        &mut self,
+        h: HWND,
+        managers: &Managers,
+        current: impl Fn() -> bool,
+        read: impl FnOnce(usize) -> Option<std::path::PathBuf>,
+    ) -> bool {
+        // Only retain visible pickers. HWNDs can be reused after their windows close.
+        self.seen
+            .retain(|key, _| unsafe { IsWindowVisible(*key as HWND) != 0 });
+        let name = class(h);
+        if managers.identify(&name, h).is_some() {
+            self.visit(h as usize);
+            return false;
+        }
+        if name != "#32770" || !current() {
+            return false;
+        }
+        for delay in [16, 32, 50, 65, 65, 65, 65, 65, 65, 65] {
+            sleep(Duration::from_millis(delay));
+            if !current() {
+                return false;
+            }
+            if let Some(band) = dialog::address(h) {
+                if !self.should_jump(h as usize) {
+                    return false;
+                }
+                return read(self.manager)
+                    .is_some_and(|path| dialog::navigate(h, band, &path, current));
+            }
+        }
+        false
+    }
+    fn visit(&mut self, h: usize) {
+        self.manager = h;
+        self.manager_pid = crate::providers::owner(h as HWND);
+        self.visits += 1;
+    }
+    fn should_jump(&mut self, h: usize) -> bool {
+        self.seen.insert(h, self.visits) != Some(self.visits)
+    }
+}
+
+pub fn listen(
+    settings: Shared,
+    notice: Option<Box<dyn Fn(Option<picker::Picker>) + Send>>,
+) -> HWINEVENTHOOK {
+    let (tx, rx) = mpsc::channel();
+    let _ = EVENTS.set(tx);
+    std::thread::spawn(move || unsafe {
+        use windows::Win32::System::Com::*;
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let mut state = Visits::default();
+        for id in rx {
+            let h = foreground_target(id as HWND);
+            #[cfg(test)]
+            if !live::test_window(h) {
+                continue;
+            }
+            let snapshot = settings.read().unwrap().clone();
+            let started = std::time::Instant::now();
+            let current = || {
+                ENABLED.load(Ordering::Relaxed)
+                    && Arc::ptr_eq(&snapshot, &settings.read().unwrap())
+                    && foreground_target(GetForegroundWindow()) == h
+                    && started.elapsed() < Duration::from_millis(1400)
+            };
+            let sent = state.dispatch(h, &snapshot.managers, current);
+            // Finish automatic navigation before exposing manual actions.
+            if let Some(ref notify) = notice {
+                let mut found = None;
+                // Pausing automatic navigation must not disable the search companion.
+                // Some shell dialogs create their controls after becoming foreground.
+                while class(h) == "#32770"
+                    && picker::active() == h
+                    && started.elapsed() < Duration::from_millis(1800)
+                {
+                    if let Some(target) = picker::Picker::detect(h) {
+                        found = Some(target);
+                        break;
+                    }
+                    if started.elapsed() > Duration::from_millis(800) {
+                        break;
+                    }
+                    sleep(Duration::from_millis(65));
+                }
+                notify(found);
+            }
+            #[cfg(test)]
+            live::observe(h, state.manager, sent);
+            #[cfg(not(test))]
+            let _ = sent;
+        }
+        if initialized {
+            CoUninitialize();
+        }
+    });
+    unsafe {
+        SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            null_mut(),
+            Some(on_focus),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    }
+}
+
+// Collect one active directory per visible manager window, in Z order.
+// Called only for an explicit Ctrl+G on a worker with its own COM apartment.
+pub fn opened(managers: &Managers) -> Vec<(String, std::path::PathBuf)> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    // Only borrow top-level HWNDs. Recheck window identity in resolve().
+    unsafe {
+        use windows::Win32::System::Com::*;
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let mut h = GetTopWindow(null_mut());
+        let start = std::time::Instant::now();
+        for _ in 0..2048 {
+            if h.is_null() || start.elapsed() > Duration::from_millis(1300) {
+                break;
+            }
+            if IsWindowVisible(h) != 0 {
+                let c = class(h);
+                if let Some(i) = managers.identify(&c, h)
+                    && let Some(p) = managers.resolve(&c, h)
+                    && seen.insert(p.to_string_lossy().to_lowercase())
+                {
+                    let label = if i == 0 {
+                        crate::i18n::Msg::ExplorerShort.text().into()
+                    } else {
+                        crate::providers::ADAPTERS[i].name.to_owned()
+                    };
+                    out.push((label, p));
+                }
+            }
+            h = GetWindow(h, GW_HWNDNEXT);
+        }
+        if initialized {
+            CoUninitialize();
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_open_and_return() {
+        let mut v = Visits::default();
+        assert!(v.should_jump(1));
+        assert!(!v.should_jump(1));
+        v.visit(9);
+        assert!(v.should_jump(1));
+        assert!(v.should_jump(2));
+        assert!(!v.should_jump(2));
+    }
+}

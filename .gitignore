@@ -1,0 +1,33 @@
+# Rust build output and portable packages
+/target/
+/dist/
+*.exe
+*.pdb
+*.zip
+
+# Runtime data may contain private paths, favorites and commands
+folders.txt
+settings.json
+settings.tmp
+index.bin
+index.bin.tmp
+*.log
+
+# Internal notes stay local. Only the public guides are tracked.
+/docs/
+*.md
+!/README.md
+!/FILE_MANAGERS.md
+
+# Local editor settings and credentials
+/.idea/
+/.vscode/
+/.vs/
+/.codex/
+.env
+.env.*
+*.pem
+*.pfx
+*.key
+Thumbs.db
+Desktop.ini

@@ -1,0 +1,431 @@
+use super::class;
+use std::{path::Path, ptr::null_mut, thread::sleep, time::Duration};
+use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+
+pub(super) fn children(hwnd: HWND) -> Vec<HWND> {
+    unsafe extern "system" fn visit(child: HWND, p: LPARAM) -> i32 {
+        unsafe { (&mut *(p as *mut Vec<HWND>)).push(child) };
+        1
+    }
+    let mut list = Vec::new();
+    unsafe {
+        EnumChildWindows(hwnd, Some(visit), (&raw mut list) as isize);
+    }
+    list
+}
+fn focus(hwnd: HWND) -> HWND {
+    unsafe {
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        let tid = GetWindowThreadProcessId(hwnd, null_mut());
+        if tid != 0 && GetGUIThreadInfo(tid, &mut info) != 0 && info.hwndActive == hwnd {
+            info.hwndFocus
+        } else {
+            null_mut()
+        }
+    }
+}
+
+pub(super) fn address(dialog: HWND) -> Option<HWND> {
+    if class(dialog) != "#32770" {
+        return None;
+    }
+    let mut view = false;
+    let mut band = None;
+    for h in children(dialog) {
+        if unsafe { IsWindowVisible(h) } == 0 {
+            continue;
+        }
+        match class(h).as_str() {
+            "SHELLDLL_DefView" => view = true,
+            "Address Band Root" => band = Some(h),
+            _ => {}
+        }
+    }
+    if view { band } else { None }
+}
+
+pub(super) fn send(h: HWND, msg: u32, w: usize, l: isize) -> Option<usize> {
+    let mut r = 0;
+    (unsafe { SendMessageTimeoutW(h, msg, w, l, SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &mut r) } != 0)
+        .then_some(r)
+}
+
+// Never send system-wide keystrokes or touch the file-name edit.
+pub(super) fn navigate(dialog: HWND, band: HWND, path: &Path, current: impl Fn() -> bool) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    if !path.is_absolute() || !path.is_dir() || !current() {
+        return false;
+    }
+    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    unsafe {
+        if IsChild(dialog, band) == 0 || class(band) != "Address Band Root" {
+            return false;
+        }
+        PostMessageW(dialog, WM_SYSCHAR, b'd' as usize, 0x20000001);
+        for attempt in 0..17 {
+            sleep(Duration::from_millis(if attempt == 0 { 5 } else { 20 }));
+            if !current() {
+                return false;
+            }
+            let edit = focus(dialog);
+            if edit.is_null() || IsChild(band, edit) == 0 || class(edit) != "Edit" {
+                continue;
+            }
+            if send(edit, WM_SETTEXT, 0, wide.as_ptr() as isize) != Some(1) {
+                return false;
+            }
+            let mut check = vec![0u16; wide.len() + 1];
+            if send(edit, WM_GETTEXT, check.len(), check.as_mut_ptr() as isize)
+                != Some(wide.len() - 1)
+                || !check.starts_with(&wide)
+                || !current()
+                || focus(dialog) != edit
+                || IsChild(band, edit) == 0
+            {
+                return false;
+            }
+            return PostMessageW(edit, WM_KEYDOWN, 13, 0x001c0001) != 0;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use windows::Win32::{System::Com::*, UI::Shell::*};
+    use windows_sys::Win32::System::StationsAndDesktops::*;
+    use windows_sys::core::w;
+
+    #[test]
+    #[ignore = "uses a real Windows picker on an isolated desktop"]
+    fn native_picker() {
+        exercise_picker(std::env::current_dir().unwrap().join("src"), vec![], None);
+    }
+
+    #[test]
+    #[ignore = "reads Arke's current folder and navigates two isolated Windows pickers"]
+    fn arke_to_pickers() {
+        use crate::providers::Managers;
+        // Look up the real source before switching the test thread to an isolated desktop.
+        let h = unsafe { FindWindowW(w!("ArkeWindow"), null_mut()) };
+        assert!(!h.is_null(), "requires a real Arke folder");
+        let mut m = Managers {
+            explorer: false,
+            ..Default::default()
+        };
+        let (window, name) = super::super::source(h as usize, &m).unwrap();
+        assert_eq!(h, window);
+        m.arke = false;
+        assert!(m.resolve(&name, window).is_none());
+        m.arke = true;
+        let started = std::time::Instant::now();
+        let target = m
+            .resolve(&name, window)
+            .expect("expected an Arke filesystem location");
+        println!("Arke adapter {:?}", started.elapsed());
+        assert!(target.is_dir());
+        let window_id = window as usize;
+        run_sources(target, vec![(window_id, m)]);
+    }
+
+    #[test]
+    #[ignore = "requires real Arke and Explorer windows at two distinct filesystem locations"]
+    fn both_managers_to_pickers() {
+        use crate::providers::Managers;
+        // Resolve both actual HWNDs on the main desktop before opening a test desktop.
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        }
+        let arke = unsafe { FindWindowW(w!("ArkeWindow"), null_mut()) };
+        let explorer = unsafe { FindWindowW(w!("CabinetWClass"), null_mut()) };
+        assert!(!arke.is_null() && !explorer.is_null());
+        let mut m = Managers {
+            explorer: false,
+            ..Default::default()
+        };
+        assert!(m.resolve("CabinetWClass", explorer).is_none());
+        let a = m.resolve("ArkeWindow", arke).unwrap();
+        m.explorer = true;
+        let b = m.resolve("CabinetWClass", explorer).unwrap();
+        assert!(a.is_dir() && b.is_dir() && a != b);
+        for (var, path) in [("POPIK_TEST_ARKE", &a), ("POPIK_TEST_EXPLORER", &b)] {
+            if let Some(actual) = std::env::var_os(var) {
+                assert!(path == Path::new(&actual), "wrong source: {var}");
+            }
+        }
+        run_sources(a, vec![(arke as usize, m), (explorer as usize, m)]);
+        unsafe {
+            CoUninitialize();
+        }
+    }
+
+    type Sources = Vec<(usize, crate::providers::Managers)>;
+    type ReadRequest = (usize, std::sync::mpsc::Sender<Option<std::path::PathBuf>>);
+
+    fn run_sources(target: std::path::PathBuf, sources: Sources) {
+        // WM_COPYDATA replies must be received on Arke's desktop. Keep COM and
+        // the receiver here, while the picker stays on the isolated desktop.
+        let (tx, rx) = std::sync::mpsc::channel::<ReadRequest>();
+        let allowed = sources.clone();
+        let test = std::thread::spawn(move || exercise_picker(target, sources, Some(tx)));
+        for (id, reply) in rx {
+            let folder = allowed
+                .iter()
+                .find(|(hwnd, _)| *hwnd == id)
+                .and_then(|(_, m)| {
+                    let (window, name) = super::super::source(id, m)?;
+                    (window as usize == id).then(|| m.resolve(&name, window))?
+                });
+            let _ = reply.send(folder);
+        }
+        test.join().unwrap();
+    }
+
+    pub(crate) fn check_picker(h: HWND, target: &Path) -> bool {
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_millis(1400) {
+            sleep(Duration::from_millis(4));
+            let mut found = false;
+            let mut kept = false;
+            for c in children(h) {
+                let kind = class(c);
+                if !matches!(kind.as_str(), "Edit" | "ToolbarWindow32") {
+                    continue;
+                }
+                let mut b = [0u16; 1024];
+                let len = send(c, WM_GETTEXT, b.len(), b.as_mut_ptr() as isize)
+                    .unwrap_or(0)
+                    .min(b.len());
+                let v = String::from_utf16_lossy(&b[..len]);
+                found |=
+                    kind == "ToolbarWindow32" && v.ends_with(target.to_string_lossy().as_ref());
+                kept |= kind == "Edit" && v == "保留文件名.txt";
+            }
+            if found && kept {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn exercise_picker(
+        target: std::path::PathBuf,
+        sources: Sources,
+        reader: Option<std::sync::mpsc::Sender<ReadRequest>>,
+    ) {
+        unsafe {
+            let desktop = CreateDesktopW(
+                w!("PopikSandbox"),
+                null_mut(),
+                null_mut(),
+                0,
+                0x1ff,
+                null_mut(),
+            );
+            assert!(!desktop.is_null() && SetThreadDesktop(desktop) != 0);
+            let d = desktop as usize;
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+            for clsid in [FileOpenDialog, FileSaveDialog] {
+                let picker: IFileDialog =
+                    CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER).unwrap();
+                picker
+                    .SetFileName(windows::core::w!("保留文件名.txt"))
+                    .unwrap();
+                picker
+                    .SetOptions(
+                        picker.GetOptions().unwrap() | FOS_DONTADDTORECENT | FOS_NOCHANGEDIR,
+                    )
+                    .unwrap();
+                let mut initial_path = std::env::current_dir().unwrap();
+                if initial_path == target {
+                    initial_path.push("src");
+                }
+                let target = target.clone();
+                let reader = reader.clone();
+                let mut sources = sources.clone();
+                if clsid == FileSaveDialog {
+                    sources.reverse();
+                }
+                let initial: IShellItem = SHCreateItemFromParsingName(
+                    &windows::core::HSTRING::from(initial_path.as_os_str()),
+                    None,
+                )
+                .unwrap();
+                picker.SetFolder(&initial).unwrap();
+                picker
+                    .SetTitle(windows::core::w!("Popik test picker"))
+                    .unwrap();
+                let t = std::thread::spawn(move || {
+                    assert_ne!(SetThreadDesktop(d as HDESK), 0);
+                    let mut h = null_mut();
+                    for _ in 0..80 {
+                        sleep(Duration::from_millis(50));
+                        h = FindWindowW(w!("#32770"), w!("Popik test picker"));
+                        if !h.is_null() && address(h).is_some() {
+                            break;
+                        }
+                    }
+                    if h.is_null() {
+                        return false;
+                    }
+                    sleep(Duration::from_millis(300));
+                    if let Some(band) = address(h) {
+                        assert!(!navigate(h, band, &target, || false));
+                    }
+                    let picker_info =
+                        super::super::picker::Picker::detect(h).expect("standard picker");
+                    if picker_info.can_open() != (clsid == FileOpenDialog) {
+                        PostMessageW(h, WM_CLOSE, 0, 0);
+                        return false;
+                    }
+                    assert!(!picker_info.apply(&target, true, || false));
+                    if clsid == FileSaveDialog {
+                        assert!(!picker_info.apply(
+                            &std::env::current_exe().unwrap(),
+                            true,
+                            || true
+                        ));
+                    }
+                    let sent = if sources.is_empty() {
+                        // Use a real HWND with a synthetic file manager title. Dispatch the
+                        // foreground sequence explicitly because this desktop is isolated.
+                        let managers = crate::providers::Managers::default();
+                        let name = w!("Explorer++");
+                        let instance =
+                            windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null_mut());
+                        let wc = WNDCLASSW {
+                            hInstance: instance,
+                            lpszClassName: name,
+                            lpfnWndProc: Some(DefWindowProcW),
+                            ..Default::default()
+                        };
+                        RegisterClassW(&wc);
+                        let title: Vec<_> = format!("{} - Explorer++", target.display())
+                            .encode_utf16()
+                            .chain([0])
+                            .collect();
+                        let manager = CreateWindowExW(
+                            0,
+                            name,
+                            title.as_ptr(),
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            null_mut(),
+                            null_mut(),
+                            instance,
+                            null_mut(),
+                        );
+                        let mut visits = super::super::Visits::default();
+                        visits.dispatch(manager, &managers, || true);
+                        let sent = visits.dispatch(h, &managers, || true);
+                        let repeated = visits.dispatch(h, &managers, || true);
+                        DestroyWindow(manager);
+                        sent && !repeated
+                    } else {
+                        let mut visits = super::super::Visits::default();
+                        let read = |id| {
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            reader.as_ref()?.send((id, tx)).ok()?;
+                            rx.recv_timeout(Duration::from_secs(2)).ok()?
+                        };
+                        sources.iter().all(|(id, m)| {
+                            let manager = *id as HWND;
+                            let name = class(manager);
+                            visits.dispatch(manager, m, || true);
+                            let Some(expected) = read(*id) else {
+                                return false;
+                            };
+                            if std::env::var_os("POPIK_BENCH_JUMP").is_some() {
+                                let mut samples = [Vec::new(), Vec::new(), Vec::new()];
+                                for pass in 0..32 {
+                                    // Let the previous shell view finish focus changes between trials.
+                                    sleep(Duration::from_millis(120));
+                                    if pass > 0 {
+                                        let Some(band) = address(h) else {
+                                            return false;
+                                        };
+                                        if !navigate(h, band, &initial_path, || true)
+                                            || !check_picker(h, &initial_path)
+                                        {
+                                            eprintln!("reset failed at {pass}");
+                                            return false;
+                                        }
+                                        sleep(Duration::from_millis(120));
+                                    }
+                                    visits.dispatch(manager, m, || true);
+                                    let mut lookup = 0;
+                                    let clock = std::time::Instant::now();
+                                    let sent = visits.dispatch_using(
+                                        h,
+                                        m,
+                                        || true,
+                                        |id| {
+                                            let timer = std::time::Instant::now();
+                                            let result = read(id);
+                                            lookup = timer.elapsed().as_micros();
+                                            result
+                                        },
+                                    );
+                                    let posted = clock.elapsed().as_micros();
+                                    if !sent || !check_picker(h, &expected) {
+                                        eprintln!("dispatch failed at {pass}: sent={sent}");
+                                        return false;
+                                    }
+                                    let total = clock.elapsed().as_micros();
+                                    if pass >= 2 {
+                                        for (times, elapsed) in
+                                            samples.iter_mut().zip([lookup, posted, total])
+                                        {
+                                            times.push(elapsed);
+                                        }
+                                    }
+                                }
+                                for (mut times, stage) in
+                                    samples.into_iter().zip(["lookup", "post", "verified"])
+                                {
+                                    times.sort_unstable();
+                                    println!(
+                                        "{} {name} {stage} median={} P95={} us",
+                                        if clsid == FileSaveDialog {
+                                            "save"
+                                        } else {
+                                            "open"
+                                        },
+                                        times[14],
+                                        times[28]
+                                    );
+                                }
+                                return !visits.dispatch_using(h, m, || true, read);
+                            }
+                            let sent = visits.dispatch_using(h, m, || true, read);
+                            let repeated = visits.dispatch_using(h, m, || true, read);
+                            let verified = check_picker(h, &expected);
+                            let kind = if clsid == FileSaveDialog {
+                                "save"
+                            } else {
+                                "open"
+                            };
+                            println!(
+                                "{kind} {name} sent={sent} repeated={repeated} verified={verified}"
+                            );
+                            sent && !repeated && verified
+                        })
+                    };
+                    let checked = sent && (!sources.is_empty() || check_picker(h, &target));
+                    PostMessageW(h, WM_CLOSE, 0, 0);
+                    checked
+                });
+                let _ = picker.Show(None);
+                assert!(t.join().unwrap());
+            }
+            CoUninitialize();
+        }
+    }
+}
