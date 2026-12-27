@@ -78,7 +78,7 @@ impl Draft {
         }
     }
     pub fn top(&self) -> usize {
-        self.focus / PAGE_ROWS * PAGE_ROWS
+        self.focus / self.page.rows() * self.page.rows()
     }
     pub fn step(&mut self, by: i32) {
         self.focus =
@@ -126,14 +126,14 @@ impl Draft {
             if (590..680).contains(&x) {
                 return Target::Cancel;
             }
-            if self.page.collection() {
-                if (LEFT..358).contains(&x) {
+            if self.page.collection() || self.page == Page::Managers {
+                if self.page.collection() && (LEFT..358).contains(&x) {
                     return Target::Add;
                 }
                 if (370..410).contains(&x) && self.top() > 0 {
                     return Target::Prev;
                 }
-                if (460..500).contains(&x) && self.top() + PAGE_ROWS < self.count() {
+                if (460..500).contains(&x) && self.top() + self.page.rows() < self.count() {
                     return Target::Next;
                 }
             }
@@ -151,8 +151,10 @@ impl Draft {
                 .map_or(Target::None, Target::Behavior);
         }
         if self.page == Page::Managers {
-            if y >= MANAGER_TOP {
-                let i = ((y - MANAGER_TOP) / MANAGER_ROW) as usize;
+            if (MANAGER_TOP..MANAGER_TOP + MANAGER_ROW * self.page.rows() as i32).contains(&y)
+                && (y - MANAGER_TOP) % MANAGER_ROW < 54
+            {
+                let i = self.top() + ((y - MANAGER_TOP) / MANAGER_ROW) as usize;
                 if i < self.count() {
                     return Target::Toggle(i);
                 }
@@ -299,8 +301,10 @@ impl Draft {
                     self.step(0);
                 }
             }
-            Target::Next => self.step(PAGE_ROWS as i32),
-            Target::Prev => self.step(-(PAGE_ROWS as i32)),
+            Target::Next if self.top() + self.page.rows() < self.count() => {
+                self.step(self.page.rows() as i32)
+            }
+            Target::Prev if self.top() > 0 => self.step(-(self.page.rows() as i32)),
             Target::Toggle(0) if self.page == Page::Layout => {
                 self.data.companion.enabled = !self.data.companion.enabled;
             }
@@ -538,9 +542,20 @@ fn manager_actions_and_directory_paging() {
     let click = |d: &mut Draft, x, y| d.action(d.at(810, x, y));
     click(&mut d, 70, Page::Managers.y() + 12);
     for i in 0..crate::providers::ADAPTERS.len() {
-        click(&mut d, 740, MANAGER_TOP + i as i32 * MANAGER_ROW + 18);
+        if i >= d.top() + d.page.rows() {
+            click(&mut d, 480, 510);
+        }
+        let row = i - d.top();
+        click(&mut d, 740, MANAGER_TOP + row as i32 * MANAGER_ROW + 18);
         assert!(!d.data.managers.enabled(i));
     }
+    assert_eq!(
+        d.at(810, 740, MANAGER_TOP + 5 * MANAGER_ROW + 18),
+        Target::None
+    );
+    assert_eq!(d.at(810, 740, FOOTER + 5), Target::Done);
+    click(&mut d, 390, 510);
+    assert_eq!(d.top(), 0);
     click(&mut d, 70, Page::Folders.y() + 12);
     d.sources = Arc::new(vec![r"C:\默认目录".into()]);
     for i in 0..6 {

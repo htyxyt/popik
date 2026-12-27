@@ -107,6 +107,47 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "requires POPIK_MANAGER and POPIK_FOLDER in an open file manager"]
+    fn manager_to_pickers() {
+        use crate::providers::{ADAPTERS, Managers};
+        let name = std::env::var("POPIK_MANAGER").unwrap();
+        let target = std::path::PathBuf::from(std::env::var_os("POPIK_FOLDER").unwrap());
+        assert!(target.is_absolute() && target.is_dir());
+        let index = ADAPTERS
+            .iter()
+            .position(|a| a.name.eq_ignore_ascii_case(&name))
+            .expect("unknown manager");
+        let mut managers = Managers::disabled();
+        managers.toggle(index);
+        // Query only this manager and never print the user's folder names.
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        }
+        let mut current = unsafe { GetTopWindow(null_mut()) };
+        let mut found = None;
+        for _ in 0..2048 {
+            if current.is_null() {
+                break;
+            }
+            let class = super::super::class(current);
+            if unsafe { IsWindowVisible(current) } != 0
+                && managers.identify(&class, current) == Some(index)
+                && managers.resolve(&class, current).as_deref() == Some(target.as_path())
+            {
+                assert!(Managers::disabled().resolve(&class, current).is_none());
+                found = Some(current as usize);
+                break;
+            }
+            current = unsafe { GetWindow(current, GW_HWNDNEXT) };
+        }
+        let id = found.expect("No matching active folder in the chosen manager");
+        run_sources(target, vec![(id, managers)]);
+        unsafe {
+            CoUninitialize();
+        }
+    }
+
+    #[test]
     #[ignore = "reads Arke's current folder and navigates two isolated Windows pickers"]
     fn arke_to_pickers() {
         use crate::providers::Managers;

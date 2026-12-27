@@ -463,6 +463,8 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "indexing",
         "pinned",
         "list",
+        "more-managers",
+        "more-managers-en",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -684,6 +686,10 @@ fn search_window() {
                 assert_eq!(get(19), 0);
                 tab(Page::Managers);
                 snap(4);
+                click(482, 511);
+                snap(25);
+                click(665, 150);
+                click(390, 511);
                 click(665, 150);
                 click(665, 210);
                 tab(Page::Folders);
@@ -699,6 +705,8 @@ fn search_window() {
                 snap(18);
                 tab(Page::Managers);
                 snap(19);
+                click(482, 511);
+                snap(26);
                 tab(Page::Folders);
                 language_menu();
                 choose(0);
@@ -843,7 +851,7 @@ fn search_window() {
             );
             assert_eq!(settings.commands.0[1].keyword, "terminal");
             let m = settings.managers;
-            assert!(!m.explorer && !m.arke);
+            assert!(!m.explorer && !m.arke && !m.files && m.onecommander);
             assert_eq!(
                 settings::Settings::load(&path).mode,
                 if files { Mode::Quick } else { Mode::Files }

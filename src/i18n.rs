@@ -160,6 +160,10 @@ catalog! {
     SourcePanel => "跟随当前源面板", "Use the source panel";
     OpusPath => "需将自定义窗口标题设为 %P", "Set the custom window title to %P";
     TitlePath => "需在标题栏显示完整路径，不显示用户名或权限", "Show the full path without user name or privilege level";
+    ManagerAutomation => "通过系统辅助功能读取活动目录", "Read the active folder via Windows UI Automation";
+    FreeCommanderPath => "在“视图”中将主窗口标题设为 [path]", "Set the main window title to [path] in View";
+    XYplorerPath => "使用默认标题或将标题设为 <path>", "Use the default window title or set it to <path>";
+    DoubleCommanderPath => "在标题栏中显示当前目录", "Show the current directory in the window title bar";
     ComboPath => "需显示地址栏", "Keep the address bar visible";
     IndexWait => "正在建立文件索引，完成后将自动搜索", "Indexing files… Search will start automatically.";
     PlusCommand => "+  添加指令", "+  Add command";

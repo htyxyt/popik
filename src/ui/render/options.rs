@@ -600,8 +600,13 @@ impl Painter {
                     }
                 }
             } else if page == Page::Managers {
-                for (i, a) in crate::providers::ADAPTERS.iter().enumerate() {
-                    let y = MANAGER_TOP + i as i32 * MANAGER_ROW;
+                for (i, a) in crate::providers::ADAPTERS
+                    .iter()
+                    .enumerate()
+                    .skip(d.top())
+                    .take(page.rows())
+                {
+                    let y = MANAGER_TOP + (i - d.top()) as i32 * MANAGER_ROW;
                     let hot = u.hover == Target::Toggle(i);
                     self.shape(
                         box_at(LEFT, y, 566, 54),
@@ -783,19 +788,32 @@ impl Painter {
                     }
                 };
                 button(Target::Add, label, LEFT, FOOTER, 142);
-                if d.count() > PAGE_ROWS {
-                    self.center("‹", box_at(370, FOOTER, 40, 38), HERO, SUB);
+            }
+            if page.collection() || page == Page::Managers {
+                let rows = page.rows();
+                if d.count() > rows {
                     self.center(
-                        &format!(
-                            "{}/{}",
-                            d.top() / PAGE_ROWS + 1,
-                            d.count().div_ceil(PAGE_ROWS)
-                        ),
+                        "‹",
+                        box_at(370, FOOTER, 40, 38),
+                        HERO,
+                        if d.top() > 0 { BLUE } else { LINE },
+                    );
+                    self.center(
+                        &format!("{}/{}", d.top() / rows + 1, d.count().div_ceil(rows)),
                         box_at(410, FOOTER, 50, 38),
                         MINI,
                         SUB,
                     );
-                    self.center("›", box_at(460, FOOTER, 40, 38), HERO, SUB);
+                    self.center(
+                        "›",
+                        box_at(460, FOOTER, 40, 38),
+                        HERO,
+                        if d.top() + rows < d.count() {
+                            BLUE
+                        } else {
+                            LINE
+                        },
+                    );
                 }
             } else if page == Page::Keys {
                 button(

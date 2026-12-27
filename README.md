@@ -16,9 +16,9 @@ Windows x64 · 单个 EXE 即可运行 · 普通用户权限 · 离线使用 · 
 2. 打开设置，在“索引管理”里添加工作目录。默认范围包括桌面、文档、下载和开始菜单程序目录。
 3. 在文件管理器里进入一个文件夹，再到其他应用里调出系统“打开”对话框。Popik 会尝试带你到刚才的文件夹。保持对话框打开，回到文件管理器换一个目录，再切回来，对话框也会跟过去。
 
-支持 Windows 文件资源管理器、Arke、Total Commander、Directory Opus、Explorer++ 和 xplorer²。每种来源可以独立关闭。部分管理器需要调整标题或地址栏。详见[文件管理器设置与兼容边界](FILE_MANAGERS.md)。
+支持 Windows 文件资源管理器、Arke、Total Commander、Directory Opus、Explorer++、xplorer²、Files、OneCommander、FreeCommander XE、XYplorer 和 Double Commander。每种来源可以独立关闭。部分管理器需要调整标题或地址栏。详见[文件管理器设置与兼容边界](FILE_MANAGERS.md)。
 
-已经在 Windows 文件资源管理器、Arke 和标准系统对话框之间验证过目录切换。其他四种管理器仍需更多实机验证。应用自绘的文件选择器、虚拟目录和不同权限级别的窗口可能无法跟随。
+已经在 Windows 文件资源管理器、Arke 和标准系统对话框之间验证过目录切换。其他九种管理器仍需更多实机验证。应用自绘的文件选择器、虚拟目录和不同权限级别的窗口可能无法跟随。
 
 ## 一个主窗口，一种伴随布局
 

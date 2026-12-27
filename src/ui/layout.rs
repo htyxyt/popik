@@ -156,6 +156,9 @@ pub enum Page {
     Managers,
 }
 impl Page {
+    pub fn rows(self) -> usize {
+        if self == Self::Managers { 6 } else { PAGE_ROWS }
+    }
     pub fn collection(self) -> bool {
         matches!(self, Self::Folders | Self::Favorites | Self::Commands)
     }

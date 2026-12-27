@@ -1,8 +1,10 @@
 # 文件管理器与目录跳转
 
-打开 **设置 → 文件管理器**，在列表中单独选择要跟随的管理器，点击“保存”。六项默认开启，只在识别到相应窗口时读取路径，无需安装任何扩展。关闭某个管理器后，自动跟随和 Ctrl + G 都会跳过它。托盘菜单可以临时暂停自动跟随。
+打开 **设置 → 文件管理器**，在列表中单独选择要跟随的管理器，点击“保存”。11 项默认开启，可用滚轮或底部箭头翻页，只在识别到相应窗口时读取路径，无需安装任何扩展。关闭某个管理器后，自动跟随和 Ctrl + G 都会跳过它。托盘菜单可以临时暂停自动跟随。
 
 ![文件管理器选项](assets/screenshots/managers.png)
+
+![更多文件管理器选项](assets/screenshots/more-managers.png)
 
 ## 支持范围
 
@@ -14,6 +16,13 @@
 | Directory Opus | 在[窗口标题选项](https://docs.dopus.com/doku.php?id=preferences:preferences_categories:file_displays:title_bar)中开启 Custom title，内容仅填 `%P`，表示源文件夹的完整路径。 |
 | Explorer++ | 在 [Options → Window](https://explorerplusplus.readthedocs.io/en/latest/menus/tools/options/window.html) 打开 Show full path in title bar，关闭标题中的用户名和权限标记。接受“完整路径 - Explorer++”格式。 |
 | xplorer² 64 位 | 保持[地址栏](https://www.zabkat.com/newhelp.htm)可见。只读取可见地址控件里的唯一可识别本地路径。正在编辑但尚未提交的地址可能无法正确反映当前目录。 |
+| Files | 通过 Windows UI Automation 读取[导航工具栏](https://github.com/files-community/Files/blob/main/src/Files.App/UserControls/NavigationToolbar.xaml)中的 `CurrentPathGet`。分栏情况下如果有多个路径控件，请先用单栏。 |
+| OneCommander | 使用[作者的自动化示例](https://github.com/m1l/AutomationTest/blob/main/OCInteractionTest/OCInteractionTest/MainWindow.xaml.cs)中的 `CurrentPathGet` 读取活动面板路径。 |
+| FreeCommander XE | [工具 → 设置 → 视图](https://freecommander.com/fchelpxe/en/SettingsView.html)中将主窗口标题 Main window title 设置为 `[path]`，显示活动面板完整路径。 |
+| XYplorer | 使用[默认标题模板](https://www.xyplorer.com/download/XYplorer64Help.pdf)或将标题设为 `<path>`。不运行管理器脚本。 |
+| Double Commander | 在[设置](https://doublecmd.github.io/doc/en/configuration.html)中开启 Show current directory in the main window title bar。只识别含活动目录绝对路径的标准标题。 |
+
+新增的五项待实机验证。Files 与 OneCommander 只读取指定窗口、指定进程中的唯一目标控件，不改写地址。超时或结果有歧义时跳过本次导航。
 
 标题和控件读取受版本、主题、布局和自定义格式影响。回收站、搜索视图、压缩包、FTP、权限隔离窗口等不保证可用。可先在管理器中进入真实的本地目录，再打开系统文件对话框测试。若某项读不到目录，关闭该项即可继续使用其他来源和文件搜索。
 

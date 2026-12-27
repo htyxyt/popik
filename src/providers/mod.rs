@@ -1,5 +1,7 @@
 //! Built-in directory readers. Dialog navigation stays in the jump module.
 mod arke;
+mod automation;
+mod captions;
 mod combo;
 mod explorer;
 mod totalcmd;
@@ -12,6 +14,34 @@ use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::GetWindowTex
 
 pub(crate) trait FileManagerProvider: Sync {
     fn active_folder(&self, window: HWND) -> Option<PathBuf>;
+}
+#[test]
+fn old_settings_and_process_matching() {
+    let m: Managers = serde_json::from_str(r#"{"arke":false,"explorer":true}"#).unwrap();
+    assert!(
+        !m.arke
+            && m.explorer
+            && m.files
+            && m.freecommander
+            && m.onecommander
+            && m.xyplorer
+            && m.doublecmd
+    );
+    for (class, image, expected) in [
+        (
+            "HwndWrapper[OneCommander.exe;;1234]",
+            "OneCommander.exe",
+            "OneCommander",
+        ),
+        ("WinUIDesktopWin32WindowClass", "Files.exe", "Files"),
+        ("TfcForm", "FreeCommander.exe", "FreeCommander XE"),
+        ("ThunderRT6FormDC", "XYPLORER64.EXE", "XYplorer"),
+        ("TfrmMain", "doublecmd.exe", "Double Commander"),
+    ] {
+        let a = ADAPTERS.iter().find(|a| a.name == expected).unwrap();
+        assert!(a.accepts_class(class) && a.accepts_image(image));
+        assert!(!a.accepts_image("other.exe") && !a.accepts_class("#32770"));
+    }
 }
 
 const EXPLORER: &[&str] = &["CabinetWClass", "ExploreWClass"];
@@ -63,14 +93,18 @@ fn local_path(path: &str) -> Option<PathBuf> {
     Some(path.into())
 }
 
-fn title(hwnd: HWND, suffix: &str) -> Option<PathBuf> {
+fn window_text(hwnd: HWND) -> Option<String> {
     let mut buf = [0u16; 32768];
     // The output buffer stays alive during the bounded title read.
     let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
     if n <= 0 || n as usize >= buf.len() - 1 {
         return None;
     }
-    let text = String::from_utf16(&buf[..n as usize]).ok()?;
+    String::from_utf16(&buf[..n as usize]).ok()
+}
+
+fn title(hwnd: HWND, suffix: &str) -> Option<PathBuf> {
+    let text = window_text(hwnd)?;
     local_path(text.strip_suffix(suffix)?)
 }
 
@@ -78,7 +112,7 @@ pub(crate) struct Adapter {
     pub name: &'static str,
     pub hint: Msg,
     classes: &'static [&'static str],
-    process: &'static str,
+    processes: &'static [&'static str],
     read: fn(HWND) -> Option<PathBuf>,
     flag: fn(&mut Managers) -> &mut bool,
 }
@@ -92,6 +126,11 @@ pub(crate) struct Managers {
     pub dopus: bool,
     pub explorerpp: bool,
     pub xplorer2: bool,
+    pub files: bool,
+    pub onecommander: bool,
+    pub freecommander: bool,
+    pub xyplorer: bool,
+    pub doublecmd: bool,
 }
 impl Default for Managers {
     fn default() -> Self {
@@ -102,6 +141,11 @@ impl Default for Managers {
             dopus: true,
             explorerpp: true,
             xplorer2: true,
+            files: true,
+            onecommander: true,
+            freecommander: true,
+            xyplorer: true,
+            doublecmd: true,
         }
     }
 }
@@ -111,7 +155,7 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
         name: "Windows Explorer",
         hint: Msg::BuiltIn,
         classes: EXPLORER,
-        process: "",
+        processes: &[],
         read: |h| explorer::Explorer.active_folder(h),
         flag: |m| &mut m.explorer,
     },
@@ -119,7 +163,7 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
         name: "Arke",
         hint: Msg::ArkePath,
         classes: &["ArkeWindow"],
-        process: "arke.exe",
+        processes: &["arke.exe"],
         read: arke::active_folder,
         flag: |m| &mut m.arke,
     },
@@ -127,7 +171,7 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
         name: "Total Commander (64-bit)",
         hint: Msg::SourcePanel,
         classes: &["TTOTAL_CMD"],
-        process: "TOTALCMD64.EXE",
+        processes: &["TOTALCMD64.EXE"],
         read: totalcmd::active_folder,
         flag: |m| &mut m.totalcmd,
     },
@@ -135,7 +179,7 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
         name: "Directory Opus",
         hint: Msg::OpusPath,
         classes: &["dopus.lister"],
-        process: "dopus.exe",
+        processes: &["dopus.exe"],
         read: |h| title(h, ""),
         flag: |m| &mut m.dopus,
     },
@@ -143,7 +187,7 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
         name: "Explorer++",
         hint: Msg::TitlePath,
         classes: &["Explorer++"],
-        process: "Explorer++.exe",
+        processes: &["Explorer++.exe"],
         read: |h| title(h, " - Explorer++"),
         flag: |m| &mut m.explorerpp,
     },
@@ -151,11 +195,71 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
         name: "xplorer² (64-bit)",
         hint: Msg::ComboPath,
         classes: &["ATL:ExplorerFrame"],
-        process: "xplorer2_64.exe",
+        processes: &["xplorer2_64.exe"],
         read: combo::read,
         flag: |m| &mut m.xplorer2,
     },
+    Adapter {
+        name: "Files",
+        hint: Msg::ManagerAutomation,
+        classes: &["WinUIDesktopWin32WindowClass"],
+        processes: &["Files.exe"],
+        read: automation::read,
+        flag: |m| &mut m.files,
+    },
+    Adapter {
+        name: "OneCommander",
+        hint: Msg::ManagerAutomation,
+        classes: &["HwndWrapper[*"],
+        processes: &["OneCommander.exe"],
+        read: automation::read,
+        flag: |m| &mut m.onecommander,
+    },
+    Adapter {
+        name: "FreeCommander XE",
+        hint: Msg::FreeCommanderPath,
+        classes: &["TfcForm", "TfcFormMain", "TfcMainForm", "TMainForm"],
+        processes: &["FreeCommander.exe", "FreeCommander64.exe"],
+        read: |h| captions::free(&window_text(h)?),
+        flag: |m| &mut m.freecommander,
+    },
+    Adapter {
+        name: "XYplorer",
+        hint: Msg::XYplorerPath,
+        classes: &["ThunderRT6FormDC"],
+        processes: &[
+            "XYplorer.exe",
+            "XYplorer64.exe",
+            "XYplorerFree.exe",
+            "XYplorerPortable.exe",
+        ],
+        read: |h| captions::xy(&window_text(h)?),
+        flag: |m| &mut m.xyplorer,
+    },
+    Adapter {
+        name: "Double Commander",
+        hint: Msg::DoubleCommanderPath,
+        classes: &["TfrmMain"],
+        processes: &["doublecmd.exe"],
+        read: |h| captions::double(&window_text(h)?),
+        flag: |m| &mut m.doublecmd,
+    },
 ];
+
+impl Adapter {
+    fn accepts_class(&self, class: &str) -> bool {
+        self.classes.iter().any(|c| match c.strip_suffix('*') {
+            Some(prefix) => class.starts_with(prefix),
+            None => c.eq_ignore_ascii_case(class),
+        })
+    }
+    fn accepts_image(&self, image: &str) -> bool {
+        self.processes
+            .iter()
+            .any(|name| image.eq_ignore_ascii_case(name))
+    }
+}
+
 impl Managers {
     pub fn enabled(&self, i: usize) -> bool {
         let mut flags = *self;
@@ -175,15 +279,14 @@ impl Managers {
     // Identify disabled managers too so we cannot fall back to another window.
     pub fn identify(&self, class: &str, h: HWND) -> Option<usize> {
         ADAPTERS.iter().position(|a| {
-            if !a.classes.iter().any(|c| c.eq_ignore_ascii_case(class)) {
+            if !a.accepts_class(class) {
                 return false;
             }
             #[cfg(test)]
             if class == "Explorer++" && owner(h) == Some(std::process::id()) {
                 return true;
             }
-            a.process.is_empty()
-                || process_name(h).is_some_and(|p| p.eq_ignore_ascii_case(a.process))
+            a.processes.is_empty() || process_name(h).is_some_and(|p| a.accepts_image(&p))
         })
     }
     pub fn resolve(&self, class: &str, h: HWND) -> Option<PathBuf> {
