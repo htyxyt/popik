@@ -4,22 +4,37 @@ pub const WAKE: usize = 0;
 pub const LOCATE: usize = 1;
 pub const STAR: usize = 2;
 pub const OPTIONS: usize = 3;
-pub const LABELS: [crate::i18n::Msg; 4] = [
+pub const RENAME: usize = 4;
+pub const COPY_PATH: usize = 5;
+pub const LABELS: [crate::i18n::Msg; 6] = [
     crate::i18n::Msg::ToggleSearch,
     crate::i18n::Msg::Locate,
     crate::i18n::Msg::ToggleStar,
     crate::i18n::Msg::ShowSettings,
+    crate::i18n::Msg::Rename,
+    crate::i18n::Msg::CopyPath,
 ];
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Chord(pub u32, pub u16);
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<Chord>")]
-pub struct Keys(pub [Chord; 4]);
+pub struct Keys(pub [Chord; LABELS.len()]);
 impl TryFrom<Vec<Chord>> for Keys {
     type Error = &'static str;
     fn try_from(mut keys: Vec<Chord>) -> Result<Self, Self::Error> {
         if keys.len() == 5 {
             keys.pop();
+        }
+        // Legacy lists had four bindings and optionally a rebuild shortcut.
+        // Preserve any user binding that already uses a new action's default.
+        if keys.len() == RENAME {
+            for &key in &Self::default().0[RENAME..] {
+                keys.push(if keys.contains(&key) {
+                    Chord(0, 0)
+                } else {
+                    key
+                });
+            }
         }
         keys.try_into()
             .map(Self)
@@ -39,10 +54,12 @@ fn old_shortcuts_keep_four_custom_keys() {
 impl Default for Keys {
     fn default() -> Self {
         Self([
-            Chord(MOD_CONTROL | MOD_ALT, VK_SPACE),
+            Chord(MOD_ALT, VK_OEM_3),
             Chord(MOD_CONTROL, VK_RETURN),
             Chord(MOD_CONTROL, VK_D),
             Chord(MOD_CONTROL, VK_OEM_COMMA),
+            Chord(0, VK_F2),
+            Chord(MOD_CONTROL | MOD_SHIFT, VK_C),
         ])
     }
 }
@@ -59,6 +76,8 @@ impl Chord {
             }
         }
         parts.push(match self.1 {
+            0 => "—".into(),
+            VK_OEM_3 => "`".into(),
             VK_SPACE => "Space".into(),
             VK_RETURN => "Enter".into(),
             VK_OEM_COMMA => ",".into(),
@@ -72,7 +91,8 @@ impl Chord {
 }
 impl Keys {
     pub fn assign(&mut self, i: usize, c: Chord) -> Result<(), &'static str> {
-        if c.0 & !(MOD_CONTROL | MOD_ALT | MOD_SHIFT) != 0
+        if c.1 == 0
+            || c.0 & !(MOD_CONTROL | MOD_ALT | MOD_SHIFT) != 0
             || c.label().contains('?')
             || c.0 & (MOD_CONTROL | MOD_ALT) == 0 && !(VK_F1..=VK_F11).contains(&c.1)
         {
@@ -94,9 +114,24 @@ impl Keys {
         self.0
             .into_iter()
             .enumerate()
-            .all(|(i, c)| self.assign(i, c).is_ok())
+            .all(|(i, c)| (i >= RENAME && c == Chord(0, 0)) || self.assign(i, c).is_ok())
     }
 }
+#[test]
+fn single_press_keys_and_legacy_conflicts() {
+    let mut keys = Keys::default();
+    assert_eq!(keys.0[WAKE].label(), "Alt + `");
+    keys.assign(WAKE, Chord(MOD_CONTROL, VK_OEM_3)).unwrap();
+    assert_eq!(keys.0[WAKE].label(), "Ctrl + `");
+    for k in [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN] {
+        assert!(keys.assign(WAKE, Chord(MOD_CONTROL, k)).is_err());
+    }
+    let old: Keys = serde_json::from_str("[[3,32],[2,13],[6,67],[0,113]]").unwrap();
+    assert!(old.valid());
+    assert_eq!(old.0[WAKE], Chord(MOD_CONTROL | MOD_ALT, VK_SPACE));
+    assert_eq!(&old.0[RENAME..], &[Chord(0, 0); 2]);
+}
+
 #[test]
 fn shortcut_validation() {
     let mut keys = Keys::default();

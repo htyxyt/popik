@@ -73,6 +73,15 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
         .as_ptr(),
     );
     AppendMenuW(menu, MF_SEPARATOR, 0, null_mut());
+    let label = |id: usize| {
+        let key = binding(id);
+        let name = keys::LABELS[id].text();
+        if key.1 == 0 {
+            wide(name)
+        } else {
+            wide(&format!("{}\t{}", name, key.label()))
+        }
+    };
     if path.kind() != Kind::Command {
         let root = path.path().file_name().is_none();
         let locked = if root { MF_GRAYED } else { 0 };
@@ -88,9 +97,19 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
                 wide_msg!(PasteParent)
             },
         );
-        AppendMenuW(menu, locked, actions::RENAME as usize, wide_msg!(Rename));
+        AppendMenuW(
+            menu,
+            locked,
+            actions::RENAME as usize,
+            label(keys::RENAME).as_ptr(),
+        );
     }
-    AppendMenuW(menu, 0, actions::PATH as usize, wide_msg!(CopyPath));
+    AppendMenuW(
+        menu,
+        0,
+        actions::PATH as usize,
+        label(keys::COPY_PATH).as_ptr(),
+    );
     let filter = SetWindowsHookExW(
         WH_MSGFILTER,
         Some(menu_filter),

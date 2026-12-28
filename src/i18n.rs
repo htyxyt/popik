@@ -91,6 +91,8 @@ catalog! {
     Locate => "打开所在文件夹", "Open containing folder";
     ToggleStar => "收藏或取消收藏", "Toggle favorite";
     ShowSettings => "打开设置", "Open settings";
+    Rename => "重命名", "Rename";
+    CopyPath => "复制路径", "Copy path";
     KeyRule => "请使用 Ctrl 或 Alt 组合键，或 F1–F11", "Use Ctrl or Alt with a key, or F1–F11";
     Reserved => "该组合用于系统或文本编辑，请换一个", "Reserved for Windows or text editing";
     KeyUsed => "这个快捷键已分配给其他操作", "Shortcut already in use";
@@ -224,8 +226,6 @@ macro_rules! wide_msg {
     (Copy)=>{localized!(w!("复制"),w!("Copy"))};
     (PasteFolder)=>{localized!(w!("粘贴到此文件夹"),w!("Paste into this folder"))};
     (PasteParent)=>{localized!(w!("粘贴到所在文件夹"),w!("Paste into containing folder"))};
-    (Rename)=>{localized!(w!("重命名"),w!("Rename"))};
-    (CopyPath)=>{localized!(w!("复制路径"),w!("Copy path"))};
     (OpenError)=>{localized!(w!("无法打开此项目，请检查路径或刷新索引。"),w!("Could not open this item. Check the path or refresh the index."))};
     (Placeholder)=>{localized!(w!("搜索文件、文件夹和应用"),w!("Search files, folders and apps"))};
     (PrefsTitle)=>{localized!(w!("Popik 设置"),w!("Popik settings"))};

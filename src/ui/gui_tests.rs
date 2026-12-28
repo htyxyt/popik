@@ -19,6 +19,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         38 => ui(|u| u.pending) as isize,
         39 => ui(|u| u.busy) as isize,
         40 => key(h, VK_F5, 0) as isize,
+        47 => ui(|u| u.renaming.is_some()) as isize,
         42 => ui(|u| u.draft().scroll_y as isize),
         46 => {
             ui(|u| u.dock.is_some() && u.current_hit().is_some_and(|p| p.size().is_some())) as isize
@@ -677,6 +678,10 @@ fn search_window() {
                 star();
                 snap(1);
                 arrows(h, edit);
+                PostMessageW(edit, WM_KEYDOWN, VK_F2 as usize, 1);
+                wait(|| get(47) == 1);
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(47) == 0);
                 SendMessageW(
                     edit,
                     WM_SETTEXT,

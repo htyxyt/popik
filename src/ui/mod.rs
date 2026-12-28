@@ -869,6 +869,15 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
         Some(keys::LOCATE) => activate(h, true),
         Some(keys::STAR) => shelf::toggle(h, ui(|u| u.current_hit())),
         Some(keys::OPTIONS) => show(h, true),
+        Some(i @ (keys::RENAME | keys::COPY_PATH)) => {
+            if let Some(hit) = ui(|u| u.current_hit()) {
+                if i == keys::COPY_PATH {
+                    actions::apply(h, hit, actions::PATH);
+                } else if hit.kind() != Kind::Command && hit.path().file_name().is_some() {
+                    actions::apply(h, hit, actions::RENAME);
+                }
+            }
+        }
         _ => match k {
             VK_ESCAPE if ui(|u| u.dock.is_some()) => companion::escape(h),
             VK_ESCAPE => hide(h),
