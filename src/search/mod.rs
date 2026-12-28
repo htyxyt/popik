@@ -108,6 +108,9 @@ impl Matcher {
             _ => None,
         };
         let (parent, residual) = expr.split_parent();
+        // A wide prefix can still leave hundreds of thousands of candidates.
+        // Divide cached IDs in their existing order just like a full scan.
+        const BATCH: usize = 512;
         let part = |range: std::ops::Range<usize>| {
             let mut groups = std::collections::BTreeMap::<(u32, u32), Vec<usize>>::new();
             let mut visit = |id: usize, e: record::Record<&Block>| {
@@ -134,7 +137,9 @@ impl Matcher {
                 groups.entry(key).or_default().push(id);
             };
             if prefix {
-                for slice in self.candidates.chunks(512) {
+                let ids = &self.candidates
+                    [range.start * BATCH..(range.end * BATCH).min(self.candidates.len())];
+                for slice in ids.chunks(BATCH) {
                     if cancelled() {
                         return None;
                     }
@@ -147,8 +152,12 @@ impl Matcher {
             }
             Some(groups)
         };
-        let runs = entries.partitions();
-        let n = if prefix { 1 } else { workers.min(runs) };
+        let (runs, n) = if prefix {
+            let len = self.candidates.len();
+            (len.div_ceil(BATCH), workers.min(len / 50_000))
+        } else {
+            (entries.partitions(), workers.min(entries.partitions()))
+        };
         let groups = if n <= 1 {
             part(0..runs)?
         } else {
@@ -204,7 +213,7 @@ impl Matcher {
             return None;
         }
         if let Some((col, desc)) = q.order() {
-            ids.sort_unstable_by(|a, b| {
+            let compare = |a: &usize, b: &usize| {
                 let (x, y) = (entries.view(*a), entries.view(*b));
                 let ord = match col {
                     Column::Name => x.lower().cmp(y.lower()),
@@ -215,10 +224,49 @@ impl Matcher {
                 (if desc { ord.reverse() } else { ord })
                     .then_with(|| x.lower().cmp(y.lower()))
                     .then(a.cmp(b))
-            })
+            };
+            sort_rows(&mut ids, &compare, cancelled, workers)?;
         }
         Some(ids)
     }
+}
+
+// Partition large column sorts in place. A total order (including the row ID)
+// makes the sorted halves final, with no merge buffer or partial publication.
+fn sort_rows(
+    rows: &mut [usize],
+    compare: &(impl Fn(&usize, &usize) -> std::cmp::Ordering + Sync),
+    cancelled: &(impl Fn() -> bool + Sync),
+    workers: usize,
+) -> Option<()> {
+    if cancelled() {
+        return None;
+    }
+    if rows.len() <= 32768 {
+        rows.sort_unstable_by(compare);
+    } else if !rows.is_sorted_by(|a, b| !compare(a, b).is_gt()) {
+        let mid = rows.len() / 2;
+        rows.select_nth_unstable_by(mid, compare);
+        let (left, right) = rows.split_at_mut(mid);
+        let parallel = if workers > 1 {
+            thread::scope(|scope| {
+                let task = thread::Builder::new()
+                    .spawn_scoped(scope, || sort_rows(left, compare, cancelled, workers / 2))
+                    .ok()?;
+                let result = sort_rows(right, compare, cancelled, workers - workers / 2);
+                Some(task.join().unwrap().and(result))
+            })
+        } else {
+            None
+        };
+        if let Some(done) = parallel {
+            done?;
+        } else {
+            sort_rows(left, compare, cancelled, 1)?;
+            sort_rows(right, compare, cancelled, 1)?;
+        }
+    }
+    (!cancelled()).then_some(())
 }
 
 // The UI owns one immutable snapshot and row numbers. Only visible rows and
@@ -1129,6 +1177,60 @@ mod tests {
                 .is_none()
         );
         assert!(!matcher.rank(&table, &q, &|| false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn parallel_sort_is_total_and_cancellable() {
+        let cmp = |a: &usize, b: &usize| (a % 97).cmp(&(b % 97)).then(a.cmp(b));
+        let input: Vec<_> = (0..150_013).rev().collect();
+        let mut expected = input.clone();
+        expected.sort_unstable_by(cmp);
+        for n in [1, 2, 4] {
+            let mut ids = input.clone();
+            sort_rows(&mut ids, &cmp, &|| false, n).unwrap();
+            assert_eq!(ids, expected);
+        }
+        let mut ids = input;
+        let checks = std::sync::atomic::AtomicUsize::new(0);
+        assert!(
+            sort_rows(
+                &mut ids,
+                &cmp,
+                &|| checks.fetch_add(1, Ordering::Relaxed) > 1,
+                4
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn wide_prefix_preserves_order_across_gaps() {
+        let mut table = Table::default();
+        let mut block = Block::default();
+        for i in 0..310_017 {
+            let name = match i % 6 {
+                0 => "logA",
+                3 => "logB",
+                _ => "item",
+            };
+            block.push_name(&mut table, Path::new(r"D:\data"), name, false, i, i % 27);
+        }
+        block.finish(&mut table);
+        table.retain(|row| !row.modified().is_multiple_of(701));
+        let mut m = Matcher::default();
+        let mut q = Query {
+            term: "log".into(),
+            sort: Some((Column::Size, true)),
+            ..Default::default()
+        };
+        m.rank_with(&table, &q, &|| false, 4).unwrap();
+        assert!(m.candidates.len() > 100_000 && m.candidates.is_sorted());
+        q.term.push('a');
+        q.sort = None;
+        let expected = Matcher::default()
+            .rank_with(&table, &q, &|| false, 1)
+            .unwrap();
+        assert_eq!(m.rank_with(&table, &q, &|| false, 4).unwrap(), expected);
     }
 
     #[test]

@@ -2,6 +2,38 @@
 use super::*;
 use std::io::{self, Read, Write};
 
+// Hash the buffered transfers, not each tiny field. The four-byte checksum
+// itself is outside the stream in both supported snapshot formats.
+struct Checked<T> {
+    inner: T,
+    crc: crc32fast::Hasher,
+}
+impl<T> Checked<T> {
+    fn new(inner: T) -> Self {
+        Self {
+            inner,
+            crc: crc32fast::Hasher::new(),
+        }
+    }
+}
+impl<T: Read> Read for Checked<T> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.crc.update(&buf[..n]);
+        Ok(n)
+    }
+}
+impl<T: Write> Write for Checked<T> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.crc.update(&buf[..n]);
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 const MAGIC: &[u8] = b"LITIDX02";
 const LEGACY: &[u8] = b"LITIDX01";
 
@@ -59,6 +91,14 @@ impl Scope {
         let p = key(p);
         self.excluded.iter().any(|dir| p.starts_with(dir))
     }
+    // Call only after validating the parent itself. Its immediate children
+    // can be excluded only by rules whose parent is this directory.
+    pub fn has_excluded_child(&self, parent: &Path) -> bool {
+        !self.excluded.is_empty() && {
+            let dir = key(parent);
+            self.excluded.iter().any(|p| p.parent() == Some(&dir))
+        }
+    }
     pub fn own_file(&self, p: &Path) -> bool {
         if !p
             .extension()
@@ -77,13 +117,9 @@ impl Scope {
     pub fn load(&self) -> Option<Table> {
         let file = fs::File::open(self.file.as_ref()?).ok()?;
         let size = file.metadata().ok()?.len();
-        let mut input = io::BufReader::with_capacity(128 * 1024, file);
-        let mut crc = crc32fast::Hasher::new();
-        let mut read = |dest: &mut [u8]| -> Option<()> {
-            input.read_exact(dest).ok()?;
-            crc.update(dest);
-            Some(())
-        };
+        let body = file.take(size.checked_sub(4)?);
+        let mut input = io::BufReader::with_capacity(128 * 1024, Checked::new(body));
+        let mut read = |dest: &mut [u8]| input.read_exact(dest).ok();
         let header = self.header().ok()?;
         let mut buf = vec![0; header.len()];
         read(&mut buf)?;
@@ -102,6 +138,7 @@ impl Scope {
         }
         let mut records = Table::default();
         let mut block = Block::default();
+        let mut name = Vec::new();
         let mut left = count;
         while left != 0 {
             if !legacy {
@@ -127,7 +164,7 @@ impl Scope {
                 {
                     return None;
                 }
-                let mut name = Vec::new();
+                let check_children = self.has_excluded_child(parent);
                 for _ in 0..n {
                     let mut meta = [0u8; 18];
                     read(&mut meta)?;
@@ -148,7 +185,7 @@ impl Scope {
                     }
                     let modified = u64::from_le_bytes(meta[2..10].try_into().ok()?);
                     let size = u64::from_le_bytes(meta[10..].try_into().ok()?);
-                    if !self.excluded.is_empty()
+                    if check_children
                         || name.as_bytes().last_chunk::<4>().is_some_and(|ext| {
                             ext.eq_ignore_ascii_case(b".bin") || ext.eq_ignore_ascii_case(b".tmp")
                         })
@@ -194,9 +231,14 @@ impl Scope {
             block.push(&mut records, path, size == u64::MAX, modified, size);
         }
         block.finish(&mut records);
+        if !input.buffer().is_empty() || input.get_ref().inner.limit() != 0 {
+            return None;
+        }
+        let checked = input.into_inner();
+        let mut file = checked.inner.into_inner();
         let mut expected = [0; 4];
-        input.read_exact(&mut expected).ok()?;
-        (crc.finalize().to_le_bytes() == expected && input.read(&mut num).ok()? == 0)
+        file.read_exact(&mut expected).ok()?;
+        (checked.crc.finalize().to_le_bytes() == expected && file.read(&mut num).ok()? == 0)
             .then_some(records)
     }
 
@@ -208,12 +250,9 @@ impl Scope {
             fs::create_dir_all(dir)?;
         }
         let result = (|| {
-            let mut f = io::BufWriter::with_capacity(128 * 1024, fs::File::create(tmp)?);
-            let mut crc = crc32fast::Hasher::new();
-            let mut write = |bytes: &[u8]| -> io::Result<()> {
-                crc.update(bytes);
-                f.write_all(bytes)
-            };
+            let mut f =
+                io::BufWriter::with_capacity(128 * 1024, Checked::new(fs::File::create(tmp)?));
+            let mut write = |bytes: &[u8]| f.write_all(bytes);
             write(&self.header()?)?;
             write(&(hits.len() as u64).to_le_bytes())?;
             let mut remaining = hits.iter();
@@ -238,10 +277,11 @@ impl Scope {
                     write(name)?;
                 }
             }
-            f.write_all(&crc.finalize().to_le_bytes())?;
-            f.flush()?;
-            f.get_ref().sync_all()?;
-            drop(f);
+            let checked = f.into_inner().map_err(|e| e.into_error())?;
+            let mut file_body = checked.inner;
+            file_body.write_all(&checked.crc.finalize().to_le_bytes())?;
+            file_body.sync_all()?;
+            drop(file_body);
             fs::rename(tmp, file)
         })();
         if result.is_err() {
@@ -319,6 +359,23 @@ mod tests {
                 .is_none()
         );
         let mut buf = fs::read(&file).unwrap();
+        let mut extended = buf[..buf.len() - 4].to_vec();
+        extended.push(1);
+        extended.extend(crc32fast::hash(&extended).to_le_bytes());
+        fs::write(&file, extended).unwrap();
+        assert!(
+            scope.load().is_none(),
+            "unexpected bytes before a valid checksum"
+        );
+        scope
+            .save(&Table::from_hits(&[Entry::new(
+                folder.join("TeMp"),
+                true,
+                0,
+                0,
+            )]))
+            .unwrap();
+        assert!(scope.load().is_none(), "excluded leaf");
         let n = buf.len();
         buf[n - 6] ^= 1;
         fs::write(&file, &buf).unwrap();

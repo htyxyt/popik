@@ -351,22 +351,29 @@ impl Scan<'_> {
                 .map(|id| rows.view(id))
                 .peekable();
             let mut lookup = HashMap::new();
-            for item in iter.flatten() {
+            let check_children = self.scope.has_excluded_child(&dir);
+            for item in iter {
                 if self.revision != self.active.load(Ordering::Relaxed) {
                     return false;
                 }
-                let Ok(meta) = item.metadata() else { continue };
+                let Ok((item, meta)) =
+                    item.and_then(|item| item.metadata().map(|meta| (item, meta)))
+                else {
+                    update.partial = true;
+                    failed.insert(dir.clone());
+                    continue;
+                };
                 let raw_name = item.file_name();
                 let name = raw_name.to_string_lossy();
                 let leaf = Path::new(&raw_name);
                 if !keep(leaf, &meta) {
                     continue;
                 }
+                if check_children && self.scope.excluded(&dir.join(&raw_name)) {
+                    continue;
+                }
                 if meta.is_dir() {
                     let child = dir.join(&raw_name);
-                    if self.scope.excluded(&child) {
-                        continue;
-                    }
                     if !self.scope.roots.contains(&child) {
                         dirs.push_back(child);
                     }
@@ -410,9 +417,11 @@ impl Scan<'_> {
                     }
                 }
             }
-            update
-                .removed
-                .extend(ordered.chain(lookup.into_values()).map(|h| h.path()));
+            if !failed.contains(&dir) {
+                update
+                    .removed
+                    .extend(ordered.chain(lookup.into_values()).map(|h| h.path()));
+            }
         }
         drop(openers);
         block.finish(&mut update.entries);

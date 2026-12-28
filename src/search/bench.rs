@@ -111,6 +111,94 @@ fn directory_queries() {
 }
 
 #[test]
+#[ignore = "one million in-memory rows, one disposable snapshot"]
+fn snapshot_and_typing() {
+    let base = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("snap-{}", std::process::id()));
+    let mut fixtures = Fixtures::default();
+    fixtures.dir(&base);
+    let file = base.join("index.bin");
+    fixtures
+        .files
+        .extend([file.clone(), file.with_extension("bin.tmp")]);
+    let root = PathBuf::from(r"D:\bench");
+    let scope = cache::Scope::new(
+        std::slice::from_ref(&root),
+        &Settings {
+            excluded: vec![root.join("skip")],
+            ..Default::default()
+        },
+        Some(file.clone()),
+    );
+    let mut table = Table::default();
+    let mut block = Block::default();
+    for d in 0..10000 {
+        let parent = root.join(format!("run-{d}"));
+        for j in 0..100 {
+            let i = d * 100 + j;
+            let name = if j % 4 == 0 {
+                format!("实验数据-{i:06}.xlsx")
+            } else {
+                format!("report-{i:06}.pdf")
+            };
+            block.push_name(&mut table, &parent, &name, false, i, i * 7919 % 999983);
+        }
+    }
+    block.finish(&mut table);
+    memory("ready");
+    let mut times = [vec![], vec![], vec![], vec![]];
+    let mut crc = None;
+    for pass in 0..6 {
+        let start = Instant::now();
+        scope.save(&table).unwrap();
+        let save = start.elapsed();
+        let start = Instant::now();
+        let restored = scope.load().unwrap();
+        let load = start.elapsed();
+        assert_eq!(restored.len(), 1_000_000);
+        drop(restored);
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = fs::File::open(&file).unwrap();
+        let mut tail = [0u8; 4];
+        let bytes = f.seek(SeekFrom::End(-4)).unwrap() + 4;
+        f.read_exact(&mut tail).unwrap();
+        let sig = (bytes, u32::from_le_bytes(tail));
+        assert_eq!(*crc.get_or_insert(sig), sig);
+        let mut m = Matcher::default();
+        let mut q = Query {
+            term: "sysj".into(),
+            ..Default::default()
+        };
+        assert_eq!(m.rank(&table, &q, &|| false).unwrap().len(), 250000);
+        q.term.push_str(" 010");
+        let start = Instant::now();
+        let hits = m.rank(&table, &q, &|| false).unwrap();
+        let refine = start.elapsed();
+        assert!(!hits.is_empty());
+        q.term = "xlsx".into();
+        q.sort = Some((Column::Size, false));
+        let start = Instant::now();
+        let ids = m.rank(&table, &q, &|| false).unwrap();
+        let sort = start.elapsed();
+        assert_eq!(ids.len(), 250000);
+        assert!(ids.is_sorted_by_key(|&id| table.view(id).size()));
+        if pass > 0 {
+            for (times, elapsed) in times.iter_mut().zip([save, load, refine, sort]) {
+                times.push(elapsed.as_micros());
+            }
+        }
+    }
+    println!("snapshot={crc:?}");
+    for (name, mut values) in ["save", "load", "refine", "sort"].into_iter().zip(times) {
+        values.sort_unstable();
+        println!("{name} median={} us {values:?}", values[2]);
+    }
+    memory("after");
+}
+
+#[test]
 #[ignore = "read-only directory measurement, requires POPIK_BENCH_ROOT"]
 fn local_metadata_only() {
     let root = PathBuf::from(
