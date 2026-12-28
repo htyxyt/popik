@@ -100,8 +100,10 @@ pub struct Settings {
     pub managers: Managers,
     pub folders: Vec<PathBuf>,
     pub excluded: Vec<PathBuf>,
+    pub include_qq_group_images: bool,
     // Query preference only. Keep snapshots and watchers independent of it.
     pub search_min_bytes: u64,
+    pub priorities: crate::search::priority::Rules,
     pub schedules: Vec<(PathBuf, Plan)>,
     pub disabled_roots: Vec<PathBuf>,
     pub favorites: Vec<crate::favorites::Favorite>,
@@ -124,6 +126,7 @@ impl Settings {
     pub fn same_index(&self, other: &Self) -> bool {
         self.folders == other.folders
             && self.excluded == other.excluded
+            && self.include_qq_group_images == other.include_qq_group_images
             && self.disabled_roots == other.disabled_roots
     }
     pub fn load(p: &Path) -> Self {

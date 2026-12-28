@@ -615,7 +615,11 @@ impl Painter {
             } else if u.pending {
                 crate::i18n::Msg::Finding.text()
             } else {
-                crate::i18n::Msg::NoMatch.text()
+                if u.index.state == crate::search::CacheState::Expanding {
+                    crate::i18n::Msg::Expanding.text()
+                } else {
+                    crate::i18n::Msg::NoMatch.text()
+                }
             };
             self.center(
                 msg,

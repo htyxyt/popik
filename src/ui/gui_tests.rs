@@ -493,6 +493,7 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "more-managers",
         "more-managers-en",
         "managers-end",
+        "priorities",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -818,6 +819,9 @@ fn search_window() {
                 wait(|| get(8) == 0 && get(21) == 128);
                 assert_eq!(get(22), 1);
                 snap(5);
+                click(523, 132);
+                snap(28);
+                click(240, 132);
                 language_menu();
                 choose(1);
                 assert_eq!(get(37), 1);

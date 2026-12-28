@@ -79,7 +79,15 @@ catalog! {
     Keys => "快捷键", "Shortcuts";
     Commands => "快捷指令", "Commands";
     Index => "索引管理", "Indexing";
-    SearchMinimum => "搜索最小文件大小", "Min. size in search";
+    SearchMinimum => "最小大小", "Min. size";
+    Priorities => "结果优先级", "Priority";
+    RankHigh => "高", "High";
+    RankNormal => "正常", "Normal";
+    RankLow => "低", "Low";
+    RankHide => "隐藏", "Hide";
+    PriorityHint => "仅影响搜索结果，无需重建。更具体的路径优先，隐藏的项目仍在索引中。", "Search only. Specific paths win. Hidden items stay indexed.";
+    EmptyPriority => "没有规则，所有结果按正常优先级排列", "No rules. All results have normal priority.";
+    RuleFile => "+  添加文件", "+  Add file";
     NoMinimum => "不限", "Any size";
     MinimumHint => "仅筛选搜索结果，保留文件夹和应用。输入 size: 可指定大小范围。", "Filters results only. Folders and apps stay visible. Use size: for a specific range.";
     Favorites => "收藏夹", "Favorites";
@@ -111,7 +119,7 @@ catalog! {
     Restored => "已恢复索引缓存", "Index restored";
     Ready => "索引已就绪", "Index ready";
     Included => "收录目录", "Included";
-    Excluded => "排除目录", "Excluded";
+    Excluded => "索引排除", "Excluded";
     EmptyExclude => "尚未排除目录", "No excluded folders";
     EmptyIndex => "尚未添加目录", "No folders added";
     ExclusionTip => "可排除临时文件、备份等不需要搜索的目录", "Exclude folders such as backups and temporary files.";
@@ -119,6 +127,7 @@ catalog! {
     ManualFallback => "手动 · 未监听", "Manual · no watch";
     Remove => "移除", "Remove";
     ScopeSave => "保存后将按新范围重建索引。", "Save to rebuild the index with the new folders.";
+    GroupImages => "旧版 QQ 群图片目录（大量空目录）", "Legacy QQ group images (sparse folders)";
     ExcludeTip => "排除规则优先，对所选文件夹和全部子项生效。", "Exclusions apply to the entire folder and take priority.";
     PlanTip => "点击更新方式可设频率或立即更新。外接盘建议手动或定时。", "Click a schedule to update now or set a timer. Use manual or timed updates for USB.";
     General => "常规", "General";
@@ -190,6 +199,7 @@ catalog! {
     JumpParent => "跳到父目录", "Go to parent";
     Location => "打开所在位置", "Open location";
     Finding => "正在查找…", "Searching…";
+    Expanding => "正在补充索引，已有内容可搜索", "Indexing more files · Search available";
     NoMatch => "没有匹配项，试试更短的关键词", "No results. Try a shorter query.";
     WindowsError => "Windows 收藏读取失败", "Could not load Windows favorites";
     Searching => "搜索中", "Searching";
@@ -215,6 +225,7 @@ macro_rules! wide_msg {
     (ChooseApp)=>{localized!(w!("选择启动程序"),w!("Choose an application"))};
     (StarFolder)=>{localized!(w!("收藏文件夹"),w!("Add a favorite folder"))};
     (PickExclude)=>{localized!(w!("选择要排除的目录"),w!("Choose a folder to exclude"))};
+    (PickPriority)=>{localized!(w!("选择要调整搜索优先级的项目"),w!("Choose an item for search priority"))};
     (PickIndex)=>{localized!(w!("添加搜索目录"),w!("Add a search folder"))};
     (StarFile)=>{localized!(w!("收藏文件"),w!("Add a favorite file"))};
     (ActionError)=>{localized!(w!("操作未完成，请检查路径、剪贴板内容及访问权限。"),w!("Check the path, clipboard contents and access permissions."))};

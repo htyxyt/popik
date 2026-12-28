@@ -96,7 +96,18 @@ fn keep(path: &Path, meta: &fs::Metadata) -> bool {
         && !(meta.is_dir()
             && matches!(
                 path.file_name().and_then(|s| s.to_str()),
-                Some("node_modules" | "target" | ".git" | ".venv")
+                Some(
+                    "node_modules"
+                        | "target"
+                        | ".git"
+                        | ".venv"
+                        | "__pycache__"
+                        | ".cache"
+                        | "$Recycle.Bin"
+                        | "System Volume Information"
+                        | "$WINDOWS.~BT"
+                        | "$Windows.~WS"
+                )
             ))
 }
 
@@ -244,14 +255,17 @@ impl Scan<'_> {
             }
             return self.send(update);
         }
-        let initial = matches!(self.info.state, CacheState::Building | CacheState::Checking);
+        let initial = matches!(
+            self.info.state,
+            CacheState::Building | CacheState::Expanding | CacheState::Checking
+        );
         self.dirty |= update.changed();
         if initial && !update.busy {
-            self.dirty |= self.info.state == CacheState::Building;
+            self.dirty |= self.info.state != CacheState::Checking;
             if self.dirty {
                 // All rows are ready. Let the query worker search the complete
                 // snapshot while we serialize it and wait for the disk flush.
-                if self.info.state == CacheState::Building {
+                if self.info.state != CacheState::Checking {
                     self.info.state = CacheState::Saving;
                 }
                 update.busy = true;
@@ -285,19 +299,80 @@ impl Scan<'_> {
                 self.watched.contains(dir) || volume::policy(dir) == volume::Policy::Watch
             })
         {
+            if self.revision == 0 && dirs.iter().filter(|p| p.parent().is_none()).count() > 1 {
+                return self.build_drives(dirs, update);
+            }
             return thread::scope(|s| {
-                self.traverse(dirs, update, initial, open::Openers::start(s))
+                self.traverse(dirs, update, initial, open::Openers::start(s), false)
             });
         }
-        self.traverse(dirs, update, initial, open::Openers::default())
+        self.traverse(dirs, update, initial, open::Openers::default(), false)
     }
 
+    // Limit concurrency to three readers. Independent disks progress even
+    // when another disk is busy seeking. Only the coordinator saves a cache.
+    fn build_drives(&mut self, dirs: VecDeque<PathBuf>, update: Update) -> bool {
+        let roots: Vec<_> = dirs.iter().filter(|p| p.parent().is_none()).collect();
+        let mut lanes = vec![VecDeque::new(); roots.len().min(3)];
+        for dir in &dirs {
+            let lane = roots
+                .iter()
+                .position(|root| dir.starts_with(root))
+                .unwrap_or(0)
+                % lanes.len();
+            lanes[lane].push_back(dir.clone());
+        }
+        let completed = thread::scope(|s| {
+            let mut tasks = Vec::new();
+            for queue in lanes {
+                let mut worker = Scan {
+                    tx: self.tx,
+                    active: self.active,
+                    revision: self.revision,
+                    scope: self.scope.clone(),
+                    info: self.info.clone(),
+                    dirty: false,
+                    timers: vec![],
+                    watched: HashSet::new(),
+                    directories: HashSet::new(),
+                };
+                tasks.push(s.spawn(move || {
+                    worker
+                        .traverse(
+                            queue,
+                            Update::default(),
+                            true,
+                            open::Openers::default(),
+                            true,
+                        )
+                        .then_some((worker.directories, worker.info.last))
+                }));
+            }
+            for task in tasks {
+                let Some((dirs, last)) = task.join().unwrap() else {
+                    return false;
+                };
+                self.directories.extend(dirs);
+                Arc::make_mut(&mut self.info.last)
+                    .extend(last.iter().map(|(k, v)| (k.clone(), v.clone())));
+            }
+            true
+        });
+        if !completed {
+            return false;
+        }
+        for timer in &mut self.timers {
+            timer.reset(Clock::now());
+        }
+        self.emit(update)
+    }
     fn traverse(
         &mut self,
         mut dirs: VecDeque<PathBuf>,
         mut update: Update,
         initial: bool,
         mut openers: open::Openers,
+        stream: bool,
     ) -> bool {
         // Restore is already searchable. Compare directory entries off the query thread.
         // Only changed rows need new matching keys. Do not trust directory timestamps:
@@ -328,11 +403,49 @@ impl Scan<'_> {
         let mut block = Block::default();
         // Filter seeds before read-ahead. Children are filtered when enqueued.
         dirs.retain(|dir| !self.scope.excluded(dir));
+        // First use: publish common and explicitly added folders before
+        // expanding to entire drives. Explicit rebuilds remain all-or-nothing.
+        let mut drives = VecDeque::new();
+        if initial && !checking && self.revision == 0 {
+            dirs.retain(|dir| {
+                if dir.parent().is_none() {
+                    drives.push_back(dir.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        let staged = stream || !drives.is_empty();
+        let mut published = std::time::Instant::now();
         loop {
             if self.revision != self.active.load(Ordering::Acquire) {
                 return false;
             }
+            if staged && published.elapsed() >= Duration::from_millis(500) {
+                published = std::time::Instant::now();
+                block.finish(&mut update.entries);
+                if !update.entries.is_empty() {
+                    self.info.state = CacheState::Expanding;
+                    update.busy = true;
+                    if !self.emit(std::mem::take(&mut update)) {
+                        return false;
+                    }
+                }
+            }
             let Some((dir, iter)) = openers.next(&mut dirs) else {
+                if !drives.is_empty() {
+                    dirs = std::mem::take(&mut drives);
+                    block.finish(&mut update.entries);
+                    if !update.entries.is_empty() {
+                        self.info.state = CacheState::Expanding;
+                        update.busy = true;
+                        if !self.emit(std::mem::take(&mut update)) {
+                            return false;
+                        }
+                    }
+                    continue;
+                }
                 break;
             };
             if !self.directories.insert(dir.clone()) {
@@ -374,7 +487,7 @@ impl Scan<'_> {
                 }
                 if meta.is_dir() {
                     let child = dir.join(&raw_name);
-                    if !self.scope.roots.contains(&child) {
+                    if !self.scope.is_root(&child) {
                         dirs.push_back(child);
                     }
                 } else if leaf
@@ -408,7 +521,19 @@ impl Scan<'_> {
                     meta.last_write_time(),
                     meta.file_size(),
                 );
-                if initial && !checking && update.entries.len() >= 1024 {
+                if initial
+                    && !checking
+                    && update.entries.len()
+                        >= if self.info.state == CacheState::Expanding {
+                            8192
+                        } else {
+                            1024
+                        }
+                {
+                    published = std::time::Instant::now();
+                    if staged {
+                        self.info.state = CacheState::Expanding;
+                    }
                     update.busy = true;
                     if !self.emit(std::mem::take(&mut update))
                         || self.revision != self.active.load(Ordering::Acquire)
@@ -445,6 +570,10 @@ impl Scan<'_> {
                 .flat_map(|runs| runs.into_iter().flatten().map(|id| rows.view(id).path())),
         );
         drop(previous);
+        if stream {
+            self.info.state = CacheState::Expanding;
+            update.busy = true;
+        }
         self.emit(update)
     }
 
@@ -479,7 +608,7 @@ impl Scan<'_> {
             }
             update.removed.insert(p.clone());
             if let Some(m) = meta {
-                if m.is_dir() && !self.scope.roots.contains(&p) {
+                if m.is_dir() && !self.scope.is_root(&p) {
                     dirs.push_back(p.clone());
                 }
                 batch.push(
@@ -591,11 +720,38 @@ pub(super) fn start(
             if scan.info.state == CacheState::Checking {
                 dirs.retain(|p| scan.watched.contains(p));
             }
+            let full_disk = dirs.iter().any(|p| p.parent().is_none());
+            if full_disk
+                && scan.info.state == CacheState::Building
+                && !scan.send(Update {
+                    busy: true,
+                    ..Default::default()
+                })
+            {
+                continue;
+            }
             if !scan.walk(dirs.into(), update, true) {
                 continue;
             }
+            // Avoid serializing a whole drive for every burst of file events.
+            let mut checkpoint = None;
             loop {
                 let now = Clock::now();
+                let save_in = if full_disk && scan.dirty {
+                    let due = checkpoint
+                        .get_or_insert_with(|| std::time::Instant::now() + Duration::from_secs(60));
+                    if due.elapsed() > Duration::ZERO {
+                        if !scan.flush() {
+                            continue 'restart;
+                        }
+                        checkpoint = None;
+                        continue;
+                    }
+                    Some(due.saturating_duration_since(std::time::Instant::now()))
+                } else {
+                    checkpoint = None;
+                    scan.dirty.then_some(Duration::from_secs(2))
+                };
                 let due: HashSet<_> = scan
                     .timers
                     .iter()
@@ -612,14 +768,14 @@ pub(super) fn start(
                     .timers
                     .iter()
                     .filter_map(|t| t.delay(now))
-                    .chain(scan.dirty.then_some(Duration::from_secs(2)))
+                    .chain(save_in)
                     .min();
                 let first = if let Some(wait) = deadline {
                     match events.recv_timeout(wait) {
                         Ok(e) => e,
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            if scan.dirty && !scan.flush() {
+                            if !full_disk && scan.dirty && !scan.flush() {
                                 continue 'restart;
                             }
                             continue;

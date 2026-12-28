@@ -15,7 +15,7 @@ Windows x64 · Single EXE · Standard user account · Offline · English and Sim
 Download the Windows x64 ZIP from [Releases](https://github.com/htyxyt/popik/releases/latest), extract it into a writable folder and run `Popik.exe`. No installer, elevation, service or external search engine is required.
 
 1. Press `Alt + F`. Type part of a name, pinyin or initials. Select with the arrow keys and press `Enter` to open or `Ctrl + Enter` to go to the parent folder.
-2. Open **Settings → Indexing** to add work folders. The default scope includes Desktop, Documents, Downloads and Start menu program folders. The language selector is in the Settings sidebar.
+2. Start typing while Popik indexes eligible internal fixed drives. Desktop, Documents, Downloads and Start menu folders get an early pass. Adjust the scope in **Settings → Indexing**. The language selector is in the Settings sidebar.
 3. Browse to a folder, then open a standard Windows file dialog in another application. Popik tries to take the dialog there. Leave it open, switch folders in the file manager and return to the dialog to follow the new location.
 
 **Upgrading**　Exit Popik from the tray, back up `settings.json` and replace the EXE while keeping the settings and index. Restore the backup if you return to 0.2.0, as the shortcut format has changed. Your saved global shortcut takes precedence over the new default. To change the global shortcut, open **Settings → Shortcuts** from the tray, click the first row, press the new combination and save. `Alt + F` may override another app’s File menu.
@@ -74,7 +74,7 @@ Search includes the full filename and extension. Spaces mean AND. Filter keyword
 | `type:image 实验` | Images with 实验 in the name |
 | `dir:lab`, `file:report`, `app:code` | Folders, files or applications |
 
-Use **Settings → Indexing → Min. size in search** to hide small files in main and companion searches. The default is **Any size**. Saving applies the filter immediately. Small files remain indexed and updated. Folders, apps, shortcuts and the favorites shown for an empty query stay visible.
+Use **Settings → Indexing → Min. size** to hide small files in main and companion searches. The default is **Any size**. Saving applies the filter immediately. Small files remain indexed and updated. Folders, apps, shortcuts and the favorites shown for an empty query stay visible.
 
 Explicit `size:` conditions override the default minimum for the current query. Use `>`, `>=`, `<`, `<=`, `≥`, `≤`, an exact size or an inclusive range. Bare numbers count bytes. KB, MB, GB and TB use powers of 1024. Include a unit on each endpoint and separate them with `~`, `～` or `..`. Use `size:0` to find empty files or `size:any` to include all sizes.
 
@@ -100,12 +100,32 @@ With results visible, use `Ctrl + Home` / `Ctrl + End` to move to the beginning 
 
 Open Settings from the sliders icon in the top right of the search window or from the tray menu. Toggle search, locate parent, favorite, rename and copy path are configurable. Only the toggle is global. Popik registers `Ctrl + G` temporarily for supported dialogs. No double-tap gestures are used.
 
+## Search scope and ranking
+
+Open **Settings → Indexing** to adjust three independent options.
+
+| Option | Effect |
+| --- | --- |
+| Included | Toggle drives and common folders separately. Turning off a drive still allows separately enabled folders and custom roots on that drive. |
+| Excluded | Skip a folder and all descendants. Saving a scope change rebuilds the index. |
+| Priority | Set files or folders to High, Normal, Low or Hide. Toggle or remove individual rules, or restore defaults. Changes apply on save and hidden items remain indexed. |
+
+Both main and companion search rank by priority before relevance. Explicit column sorting overrides ranking and still respects Hide. Folder rules apply to descendants. The most specific path wins. For instance, give your project folder High priority and its archive Low priority.
+
+Windows, program folders, ProgramData, AppData, Windows.old and ordinary names starting with `.`, `~` or `$` default to Low. Start menu folders stay Normal. Recent is hidden. Only indexed items are affected.
+
+![Result priority settings](assets/screenshots/priorities.png)
+
 ## Portable data and indexing
 
 - `settings.json`, `index.bin` and the optional [folders.txt](config/folders.example.txt) live next to the EXE. These can contain private paths. Leave them out when sharing Popik.
 - Include or exclude folders, choose automatic, manual, interval or daily updates per folder, or rebuild from Settings. Automatic updates use local change notifications where supported. For removable drives, use manual updates and wait for active scans to finish before ejecting.
 - Startup restores a valid snapshot. Hiding search releases drawing resources and keeps the index available. Normal checks and saves allow searches. Background updates coalesce while you type. If a selection disappears, Popik asks you to select again.
-- Initial builds and forced rebuilds show progress and run the latest query once scanning finishes, while saving in the background. A full scan can use one temporary helper to open up to four directories ahead on eligible fixed drives.
+- Upgrades from 0.3.x keep your settings. The expanded scope invalidates the previous snapshot. Turn off drive roots to retain a folders-only scope. Network paths are unsupported. External or unidentified drives are omitted from automatic whole-drive discovery.
+- The walker skips unreadable directories, hidden and system entries, reparse points, recycle bins, system volume information and directories such as `node_modules`, `target`, `.git`, `.venv`, `.cache` and `__pycache__`. Readable folders can also be added directly.
+- **Excluded** includes a switch for legacy QQ group images. It skips only the `Tencent Files\numeric account\Image\Group2` tree, which can contain thousands of empty folders. Disable this exclusion and save to include those images. Received files and other image folders are unaffected.
+- First builds publish batches as they arrive, with up to three eligible drives read in parallel. Large directory trees on mechanical disks can take minutes to finish. Popik saves the complete snapshot after scanning.
+- Forced rebuilds are available only in Settings. Type during the rebuild and Popik runs the latest query as soon as scanning finishes, while saving in the background.
 
 ![Indexing progress](assets/screenshots/indexing.png)
 

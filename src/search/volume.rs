@@ -19,6 +19,16 @@ pub(super) enum Policy {
     Watch,
 }
 
+pub(super) fn fixed_roots() -> Vec<std::path::PathBuf> {
+    let mask = unsafe { GetLogicalDrives() };
+    (b'A'..=b'Z')
+        .filter(|&letter| mask & (1 << (letter - b'A')) != 0)
+        .filter(|&letter| unsafe { GetDriveTypeW([letter as u16, 58, 92, 0].as_ptr()) == 3 })
+        .map(|letter| std::path::PathBuf::from(format!("{}:\\", letter as char)))
+        .filter(|path| policy(path) == Policy::Watch)
+        .collect()
+}
+
 pub(super) fn policy(path: &Path) -> Policy {
     let Some(Component::Prefix(prefix)) = path.components().next() else {
         return Policy::Skip;

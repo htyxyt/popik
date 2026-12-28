@@ -200,6 +200,8 @@ pub enum Target {
     Manage,
     FavoriteFiles(bool),
     Excluded(bool),
+    Priorities,
+    RuleFile,
     Reindex,
     SearchMinimum,
     Schedule(usize),

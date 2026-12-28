@@ -21,6 +21,7 @@ pub(super) struct Draft {
     pub favorite_files: bool,
     pub sources: Arc<Vec<PathBuf>>,
     pub excluding: bool,
+    pub priority: bool,
     pub error: Option<&'static str>,
 }
 impl Draft {
@@ -51,6 +52,8 @@ impl Draft {
     }
     pub fn fixed(&self) -> usize {
         if self.excluding {
+            1
+        } else if self.priority {
             0
         } else {
             self.sources.len()
@@ -58,7 +61,11 @@ impl Draft {
     }
     pub fn index_path(&self, i: usize) -> &std::path::Path {
         if self.excluding {
-            &self.data.excluded[i]
+            if i == 0 {
+                std::path::Path::new(r"…\Tencent Files\*\Image\Group2")
+            } else {
+                &self.data.excluded[i - 1]
+            }
         } else if i < self.fixed() {
             &self.sources[i]
         } else {
@@ -70,8 +77,10 @@ impl Draft {
             Page::Managers => crate::providers::ADAPTERS.len(),
             Page::Favorites => self.favorites().count(),
             Page::Folders => {
-                if self.excluding {
-                    self.data.excluded.len()
+                if self.priority {
+                    self.data.priorities.0.len()
+                } else if self.excluding {
+                    self.data.excluded.len() + 1
                 } else {
                     self.fixed() + self.data.folders.len()
                 }
@@ -178,6 +187,14 @@ impl Draft {
             if self.page.collection() && (LEFT..358).contains(&x) {
                 return Target::Add;
             }
+            if self.page == Page::Folders && self.priority {
+                if (366..478).contains(&x) {
+                    return Target::RuleFile;
+                }
+                if (486..580).contains(&x) {
+                    return Target::Reset;
+                }
+            }
             if self.page == Page::Keys && (LEFT..358).contains(&x) {
                 return Target::Reset;
             }
@@ -202,11 +219,19 @@ impl Draft {
                 return match x {
                     LEFT..344 => Target::Excluded(false),
                     350..480 => Target::Excluded(true),
-                    494..RIGHT => Target::SearchMinimum,
+                    482..592 => Target::Priorities,
+                    596..RIGHT => Target::SearchMinimum,
                     _ => Target::None,
                 };
             }
             if let Some(i) = self.item_at(y) {
+                if self.priority {
+                    return match x {
+                        715.. => Target::Remove(i),
+                        657..715 => Target::Toggle(i),
+                        _ => Target::Schedule(i),
+                    };
+                }
                 if !self.excluding && (540..710).contains(&x) {
                     return Target::Schedule(i);
                 }
@@ -252,7 +277,7 @@ impl Draft {
         self.goal = self.scroll_y;
         if matches!(
             t,
-            Target::Tab(_) | Target::Excluded(_) | Target::FavoriteFiles(_)
+            Target::Tab(_) | Target::Priorities | Target::Excluded(_) | Target::FavoriteFiles(_)
         ) {
             self.goal = 0;
             self.scroll_y = 0;
@@ -284,11 +309,28 @@ impl Draft {
                 self.focus = 0;
                 self.companion = false;
             }
+            Target::Priorities => {
+                self.excluding = false;
+                self.priority = true;
+                self.focus = 0;
+            }
             Target::Excluded(excluding) => {
+                self.priority = false;
                 self.excluding = excluding;
                 self.focus = 0;
             }
+            Target::Toggle(i) if self.page == Page::Folders && self.priority => {
+                if let Some(rule) = self.data.priorities.0.get_mut(i) {
+                    rule.enabled = !rule.enabled;
+                    self.focus = i;
+                }
+            }
             Target::Toggle(i) if self.page == Page::Folders && i < self.fixed() => {
+                if self.excluding {
+                    self.data.include_qq_group_images = !self.data.include_qq_group_images;
+                    self.focus = i;
+                    return;
+                }
                 let path = &self.sources[i];
                 let list = &mut self.data.disabled_roots;
                 if let Some(n) = list.iter().position(|p| p == path) {
@@ -301,8 +343,10 @@ impl Draft {
             Target::Remove(i) if self.page == Page::Folders => {
                 let n = self.fixed();
                 if i >= n && i < self.count() {
-                    if self.excluding {
-                        self.data.excluded.remove(i);
+                    if self.priority {
+                        self.data.priorities.0.remove(i);
+                    } else if self.excluding {
+                        self.data.excluded.remove(i - 1);
                     } else {
                         let path = self.data.folders.remove(i - n);
                         self.data.set_plan(path, settings::Plan::Auto);
@@ -313,6 +357,11 @@ impl Draft {
             Target::Record(i) => {
                 self.recording = Some(i);
                 self.focus = i;
+            }
+            Target::Reset if self.page == Page::Folders && self.priority => {
+                self.data.priorities = Default::default();
+                self.focus = 0;
+                self.step(0);
             }
             Target::Reset => self.data.keys = Default::default(),
             Target::Remove(i) if self.page == Page::Commands && i < self.count() => {
@@ -361,6 +410,14 @@ impl Draft {
             if !path.is_absolute() {
                 return Err(crate::i18n::Msg::PickFolder.text());
             }
+            if self.priority {
+                self.focus = self
+                    .data
+                    .priorities
+                    .add(path.to_string_lossy().into_owned());
+                self.step(0);
+                return Ok(());
+            }
             if !self.excluding && self.sources.iter().any(same) {
                 return Err(crate::i18n::Msg::EnableFolder.text());
             }
@@ -388,19 +445,20 @@ impl Ui {
     }
 }
 
-pub(super) fn add(h: HWND) {
-    let (folders, favorite, excluding) = ui(|u| {
+pub(super) fn add(h: HWND, file_rule: bool) {
+    let (folders, favorite, excluding, priority) = ui(|u| {
         u.picking = true;
         let d = u.draft();
         let favorite = d.page == Page::Favorites;
         (
-            d.page == Page::Folders || favorite && !d.favorite_files,
+            d.page == Page::Folders && !file_rule || favorite && !d.favorite_files,
             favorite,
             d.page == Page::Folders && d.excluding,
+            d.page == Page::Folders && d.priority,
         )
     });
     // The modal picker pumps messages. Do not hold RefCell borrows across Show.
-    let result = pick(h, folders, favorite, false, excluding);
+    let result = pick(h, folders, favorite, false, excluding, priority);
     ui(|u| {
         u.picking = false;
         if let Some(d) = u.preferences.as_mut() {
@@ -419,6 +477,7 @@ fn pick(
     favorite: bool,
     program: bool,
     excluding: bool,
+    priority: bool,
 ) -> windows::core::Result<Option<PathBuf>> {
     use windows::{
         Win32::{
@@ -434,7 +493,12 @@ fn pick(
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         let mut flags =
             picker.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT | FOS_NOCHANGEDIR;
-        if program {
+        if priority {
+            if folders {
+                flags |= FOS_PICKFOLDERS;
+            }
+            picker.SetTitle(wide_msg!(PickPriority))?;
+        } else if program {
             picker.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
                 pszName: wide_msg!(Apps),
                 pszSpec: w!("*.exe"),
@@ -469,7 +533,7 @@ pub(super) unsafe fn form(h: HWND, t: Target) {
     let field = ui(|u| u.keyword);
     if t == Target::Browse {
         ui(|u| u.picking = true);
-        let result = pick(h, false, false, true, false);
+        let result = pick(h, false, false, true, false, false);
         ui(|u| {
             u.picking = false;
             let d = u.draft();
@@ -630,6 +694,16 @@ fn index_actions_keep_exclusions_separate() {
     d.data.search_min_bytes = 1024;
     assert!(saved.same_index(&d.data));
     assert_eq!(d.minimum_label(), "1 KiB");
+    click(&mut d, 520, 132);
+    assert!(d.priority && !d.excluding);
+    d.add(r"D:\Reports".into()).unwrap();
+    assert_eq!(d.at(810, 560, 188), Target::Schedule(0));
+    click(&mut d, 680, 188);
+    assert!(!d.data.priorities.0[0].enabled);
+    assert!(saved.same_index(&d.data));
+    click(&mut d, 749, 188);
+    assert_eq!(d.data.priorities, saved.priorities);
+    click(&mut d, 260, 132);
     click(&mut d, 740, 192);
     assert_eq!(d.data.disabled_roots.len(), 1);
     click(&mut d, 740, 192);
@@ -638,10 +712,14 @@ fn index_actions_keep_exclusions_separate() {
     assert!(d.add(r"d:\实验".into()).is_err());
     click(&mut d, 380, 132);
     assert!(d.excluding);
-    assert_eq!(d.count(), 0);
+    assert_eq!(d.count(), 1);
+    click(&mut d, 740, 190);
+    assert!(d.data.include_qq_group_images);
+    click(&mut d, 740, 190);
+    assert!(!d.data.include_qq_group_images);
     d.add(r"D:\实验\输出".into()).unwrap();
     assert_eq!(d.at(810, 695, 85), Target::Reindex);
-    click(&mut d, 738, 190);
+    click(&mut d, 738, 246);
     assert!(d.data.excluded.is_empty());
     click(&mut d, 260, 131);
     assert_eq!(d.count(), 2);
@@ -700,7 +778,51 @@ pub(super) unsafe fn search_minimum(h: HWND) {
 
 // Native menus inherit keyboard navigation and scale with system DPI.
 pub(super) unsafe fn schedule(h: HWND, i: usize) {
+    use search::priority::Level;
     use settings::Plan;
+    if ui(|u| u.draft().priority) {
+        let Some(current) = ui(|u| u.draft().data.priorities.0.get(i).map(|r| r.level)) else {
+            return;
+        };
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return;
+        }
+        for (n, level) in Level::ALL.into_iter().enumerate() {
+            AppendMenuW(
+                menu,
+                if current == level { MF_CHECKED } else { 0 },
+                n + 1,
+                wide(level.label()).as_ptr(),
+            );
+        }
+        let mut pt = POINT::default();
+        GetCursorPos(&mut pt);
+        let id = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            0,
+            h,
+            null_mut(),
+        );
+        DestroyMenu(menu);
+        if id > 0
+            && let Some(&level) = Level::ALL.get(id as usize - 1)
+        {
+            ui(|u| {
+                if let Some(d) = &mut u.preferences
+                    && let Some(rule) = d.data.priorities.0.get_mut(i)
+                {
+                    rule.level = level;
+                    rule.enabled = true;
+                    d.focus = i;
+                }
+            });
+        }
+        return;
+    }
     let Some((path, plan, can_update, last)) = ui(|u| {
         let d = u.preferences.as_ref()?;
         if d.excluding || i >= d.count() {

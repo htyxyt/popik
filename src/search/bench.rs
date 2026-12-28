@@ -30,6 +30,57 @@ pub(super) fn memory(label: &str) {
         mib(m.PeakWorkingSetSize)
     );
 }
+#[test]
+#[ignore = "Opt-in local drive benchmark, reports aggregates only"]
+fn first_use() {
+    let start = Instant::now();
+    BENCH.set(Some(usize::MAX));
+    let shared = Arc::new(RwLock::new(Arc::new(Settings::default())));
+    let engine = start_with_cache(shared, || {}, None);
+    BENCH.set(None);
+    let mut report = Duration::from_secs(10);
+    let mut first = false;
+    let mut found = false;
+    loop {
+        let r = engine.rx.recv_timeout(Duration::from_secs(120)).unwrap();
+        if start.elapsed() >= report {
+            println!("progress={} {:?}", r.count, start.elapsed());
+            report = start.elapsed() + Duration::from_secs(20);
+        }
+        if !first && r.index.state == CacheState::Expanding && r.count > 0 {
+            println!(
+                "fixed={} first={} {:?}",
+                r.index
+                    .sources
+                    .iter()
+                    .filter(|p| p.parent().is_none())
+                    .count(),
+                r.count,
+                start.elapsed()
+            );
+            first = true;
+            engine.find(Query {
+                term: "e".into(),
+                ..Default::default()
+            });
+        } else if first && !found && r.hits.as_ref().is_some_and(|h| !h.is_empty()) {
+            println!("first query {:?}", start.elapsed());
+            found = true;
+            engine.find(Query::default());
+        }
+        if !r.busy {
+            println!(
+                "done={} {:?} partial={}",
+                r.count,
+                start.elapsed(),
+                r.partial
+            );
+            memory("complete");
+            assert!(first && found);
+            break;
+        }
+    }
+}
 
 #[test]
 #[ignore = "in-memory directory selectivity and explicit column sorting"]

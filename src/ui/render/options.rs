@@ -37,6 +37,7 @@ impl Painter {
         use crate::search::CacheState;
         let (color, label) = match u.index.state {
             CacheState::Checking => (BLUE, crate::i18n::Msg::Checking.text()),
+            CacheState::Expanding => (BLUE, crate::i18n::Msg::Expanding.text()),
             CacheState::Building => (BLUE, crate::i18n::Msg::Building.text()),
             CacheState::Saving => (BLUE, crate::i18n::Msg::SavingIndex.text()),
             CacheState::Unavailable => (0xcc7827, crate::i18n::Msg::CacheError.text()),
@@ -72,11 +73,11 @@ impl Painter {
                 true,
                 350,
                 crate::i18n::Msg::Excluded.text(),
-                d.data.excluded.len(),
+                d.data.excluded.len() + usize::from(!d.data.include_qq_group_images),
             ),
         ] {
             let r = box_at(x, 117, 128, 36);
-            let on = d.excluding == ex;
+            let on = !d.priority && d.excluding == ex;
             if on || u.hover == Target::Excluded(ex) {
                 self.shape(r, 8., if on { SOFT } else { TINT }, None)
             }
@@ -87,11 +88,21 @@ impl Painter {
                 if on { BLUE } else { SUB },
             );
         }
+        let tab = box_at(482, 117, 110, 36);
+        if d.priority || u.hover == Target::Priorities {
+            self.shape(tab, 8., if d.priority { SOFT } else { TINT }, None);
+        }
+        self.center(
+            crate::i18n::Msg::Priorities.text(),
+            tab,
+            EMPH,
+            if d.priority { BLUE } else { SUB },
+        );
         let hot = u.hover == Target::SearchMinimum;
         self.right(
             crate::i18n::Msg::SearchMinimum.text(),
-            box_at(494, 117, 155, 36),
-            TEXT,
+            box_at(596, 117, 57, 36),
+            MINI,
             SUB,
         );
         self.shape(
@@ -102,6 +113,81 @@ impl Painter {
         );
         self.center(&d.minimum_label(), box_at(662, 117, 83, 36), TEXT, INK);
         self.center("\u{e70d}", box_at(742, 118, 24, 34), 6, BLUE);
+        if d.priority {
+            use crate::search::priority::Level;
+            if d.count() == 0 {
+                self.center(
+                    crate::i18n::Msg::EmptyPriority.text(),
+                    box_at(LEFT, 265, 566, 45),
+                    TEXT,
+                    SUB,
+                );
+            }
+            self.begin_list(d);
+            for i in d.visible() {
+                let rule = &d.data.priorities.0[i];
+                let y = d.row_y(i);
+                let hot = u.hover == Target::Schedule(i);
+                self.shape(
+                    box_at(LEFT, y, 566, 51),
+                    8.,
+                    if hot { TINT } else { 0xf8f9fc },
+                    (d.focus == i).then_some(0xd4e1fa),
+                );
+                let name = rule
+                    .path
+                    .rsplit('\\')
+                    .find(|s| !s.is_empty())
+                    .unwrap_or(&rule.path);
+                let color = if !rule.enabled {
+                    SUB
+                } else {
+                    match rule.level {
+                        Level::High => 0x118265,
+                        Level::Normal => BLUE,
+                        Level::Low => SUB,
+                        Level::Hide => 0xb55343,
+                    }
+                };
+                self.circle(232, y + 25, 4., color, 0.);
+                let fg = if rule.enabled { INK } else { SUB };
+                if name == rule.path {
+                    self.text(name, box_at(246, y, 290, 51), EMPH, fg);
+                } else {
+                    self.text(name, box_at(246, y + 3, 290, 23), EMPH, fg);
+                    self.text(&rule.path, box_at(246, y + 25, 290, 22), MINI, SUB);
+                }
+                self.shape(
+                    box_at(544, y + 9, 108, 33),
+                    7.,
+                    WHITE,
+                    Some(if hot { BLUE } else { LINE }),
+                );
+                self.center(rule.level.label(), box_at(545, y + 9, 80, 33), TEXT, color);
+                self.center("\u{e70d}", box_at(624, y + 9, 24, 33), 6, color);
+                self.switch(667, y + 14, rule.enabled);
+                self.center(
+                    crate::i18n::Msg::Remove.text(),
+                    box_at(715, y, 64, 51),
+                    MINI,
+                    if u.hover == Target::Remove(i) {
+                        0xc03245
+                    } else {
+                        SUB
+                    },
+                );
+            }
+            self.end_list(d);
+            if d.error.is_none() {
+                self.text(
+                    crate::i18n::Msg::PriorityHint.text(),
+                    box_at(LEFT, 446, 566, 29),
+                    MINI,
+                    SUB,
+                );
+            }
+            return;
+        }
         if d.count() == 0 {
             self.center(
                 if d.excluding {
@@ -129,7 +215,11 @@ impl Painter {
             let y = d.row_y(i);
             let path = d.index_path(i);
             let fixed = i < d.fixed();
-            let active = !fixed || !d.data.disabled_roots.iter().any(|p| p == path);
+            let active = if fixed && d.excluding {
+                !d.data.include_qq_group_images
+            } else {
+                !fixed || !d.data.disabled_roots.iter().any(|p| p == path)
+            };
             let hot = matches!(u.hover, Target::Toggle(j)|Target::Remove(j) if j==i);
             let name = path
                 .file_name()
@@ -150,7 +240,11 @@ impl Painter {
                 self.line((236, y + 26), (246, y + 26), WHITE, 1.6);
             }
             self.text(
-                &name,
+                if fixed && d.excluding {
+                    crate::i18n::Msg::GroupImages.text()
+                } else {
+                    &name
+                },
                 box_at(264, y + 3, if d.excluding { 365 } else { 266 }, 23),
                 EMPH,
                 if active { INK } else { SUB },
@@ -832,6 +926,22 @@ impl Painter {
                     }
                 };
                 button(Target::Add, label, LEFT, FOOTER, 142);
+                if page == Page::Folders && d.priority {
+                    button(
+                        Target::RuleFile,
+                        crate::i18n::Msg::RuleFile.text(),
+                        366,
+                        FOOTER,
+                        112,
+                    );
+                    button(
+                        Target::Reset,
+                        crate::i18n::Msg::Restore.text(),
+                        486,
+                        FOOTER,
+                        94,
+                    );
+                }
             } else if page == Page::Keys {
                 button(
                     Target::Reset,

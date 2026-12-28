@@ -41,11 +41,32 @@ pub(super) fn key(p: &Path) -> PathBuf {
     p.to_string_lossy().replace('/', "\\").to_lowercase().into()
 }
 
+#[derive(Clone)]
 pub(super) struct Scope {
     pub roots: Vec<PathBuf>,
     excluded: Vec<PathBuf>,
+    include_qq_group_images: bool,
     file: Option<PathBuf>,
     tmp: Option<PathBuf>,
+}
+
+// Legacy QQ preallocates a large, often empty two-level fan-out here.
+// Require the complete suffix so unrelated Image or Group2 folders stay searchable.
+fn group_images(path: &Path) -> bool {
+    let named = |p: &Path, name: &str| p.file_name().is_some_and(|s| s.eq_ignore_ascii_case(name));
+    if !named(path, "Group2") {
+        return false;
+    }
+    let Some(image) = path.parent().filter(|p| named(p, "Image")) else {
+        return false;
+    };
+    let Some(account) = image.parent() else {
+        return false;
+    };
+    account
+        .file_name()
+        .is_some_and(|s| s.as_encoded_bytes().iter().all(u8::is_ascii_digit))
+        && account.parent().is_some_and(|p| named(p, "Tencent Files"))
 }
 
 impl Scope {
@@ -58,10 +79,19 @@ impl Scope {
         let mut seen = HashSet::new();
         let mut result = Self {
             roots: Vec::new(),
+            include_qq_group_images: settings.include_qq_group_images,
             excluded: settings.excluded.iter().map(|p| key(p)).collect(),
             tmp: file.as_ref().map(|p| p.with_extension("bin.tmp")),
             file,
         };
+        // A disabled nested source must not reappear via a drive scan.
+        result.excluded.extend(
+            settings
+                .disabled_roots
+                .iter()
+                .filter(|p| p.parent().is_some())
+                .map(|p| key(p)),
+        );
         let roots = sources
             .iter()
             .filter(|p| !disabled.contains(&key(p)))
@@ -76,6 +106,11 @@ impl Scope {
         }
         result
     }
+    pub fn is_root(&self, path: &Path) -> bool {
+        self.roots
+            .iter()
+            .any(|r| r == path || r.as_os_str().eq_ignore_ascii_case(path.as_os_str()))
+    }
     // A nested source owns its subtree even when a parent is watched.
     pub fn in_roots(&self, dir: &Path, selected: &HashSet<PathBuf>) -> bool {
         self.roots
@@ -85,6 +120,9 @@ impl Scope {
             .is_some_and(|p| selected.contains(p))
     }
     pub fn excluded(&self, p: &Path) -> bool {
+        if !self.include_qq_group_images && p.ancestors().any(group_images) {
+            return true;
+        }
         if self.excluded.is_empty() {
             return false;
         }
@@ -94,6 +132,13 @@ impl Scope {
     // Call only after validating the parent itself. Its immediate children
     // can be excluded only by rules whose parent is this directory.
     pub fn has_excluded_child(&self, parent: &Path) -> bool {
+        if !self.include_qq_group_images
+            && parent
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("Image"))
+        {
+            return true;
+        }
         !self.excluded.is_empty() && {
             let dir = key(parent);
             self.excluded.iter().any(|p| p.parent() == Some(&dir))
@@ -110,7 +155,10 @@ impl Scope {
     }
     fn header(&self) -> io::Result<Vec<u8>> {
         let mut header = MAGIC.to_vec();
-        serde_json::to_writer(&mut header, &(&self.roots, &self.excluded))?;
+        serde_json::to_writer(
+            &mut header,
+            &(&self.roots, &self.excluded, self.include_qq_group_images),
+        )?;
         header.push(0);
         Ok(header)
     }
@@ -332,6 +380,42 @@ mod tests {
         fs::remove_file(file).unwrap();
     }
 
+    #[test]
+    fn sparse_group_image_directory_is_optional() {
+        let mut settings = Settings::default();
+        let path = Path::new(r"D:\Tencent Files\12345\Image\Group2");
+        let scope = Scope::new(&[], &settings, None);
+        assert!(scope.has_excluded_child(path.parent().unwrap()));
+        assert!(scope.excluded(&path.join("AB")));
+        assert!(!scope.excluded(Path::new(r"D:\Photos\12345\Image\Group2")));
+        assert!(!scope.excluded(Path::new(r"D:\Tencent Files\12345\Image\C2C")));
+        assert!(!scope.excluded(Path::new(r"D:\Tencent Files\12345\FileRecv")));
+        settings.include_qq_group_images = true;
+        let all = Scope::new(&[], &settings, None);
+        assert!(!all.excluded(path));
+        assert_ne!(scope.header().unwrap(), all.header().unwrap());
+    }
+    #[test]
+    fn disabled_children_stay_out_of_drive_scans() {
+        let settings = Settings {
+            disabled_roots: vec![r"C:\Users\Demo\Downloads".into(), r"D:\".into()],
+            folders: vec![r"D:\Keep".into()],
+            ..Default::default()
+        };
+        let scope = Scope::new(
+            &[
+                r"C:\".into(),
+                r"D:\".into(),
+                r"C:\Users\Demo\Downloads".into(),
+            ],
+            &settings,
+            None,
+        );
+        assert_eq!(scope.roots.len(), 2);
+        assert!(scope.is_root(Path::new(r"d:\keep")));
+        assert!(scope.excluded(Path::new(r"C:\Users\Demo\downloads\x")));
+        assert!(!scope.excluded(Path::new(r"C:\Users\Demo\Downloads2")));
+    }
     #[test]
     fn scope_rules_and_cache_integrity() {
         let folder = PathBuf::from(r"D:\试验");

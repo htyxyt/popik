@@ -450,8 +450,9 @@ unsafe fn close_prefs(h: HWND, save: bool) {
             }
             let aliases = d.data.language != u.shared.read().unwrap().language
                 || d.data.commands != u.shared.read().unwrap().commands;
-            let size_filter_changed =
-                d.data.search_min_bytes != u.shared.read().unwrap().search_min_bytes;
+            let filter_changed = d.data.search_min_bytes
+                != u.shared.read().unwrap().search_min_bytes
+                || d.data.priorities != u.shared.read().unwrap().priorities;
             let reschedule = d.data.schedules != u.shared.read().unwrap().schedules;
             let refresh = !d.data.same_index(&u.shared.read().unwrap());
             let m = if u.dock.is_some() {
@@ -475,7 +476,7 @@ unsafe fn close_prefs(h: HWND, save: bool) {
                 u.issue();
                 changed = true;
             } else if !refresh
-                && (size_filter_changed || (aliases && u.dock.is_none()))
+                && (filter_changed || (aliases && u.dock.is_none()))
                 && !u.query.term.trim().is_empty()
             {
                 u.issue();
@@ -656,6 +657,7 @@ unsafe fn click(h: HWND, x: i32, y: i32, double: bool) {
         Target::Behavior(_)
         | Target::LanguageMenu
         | Target::DismissLanguage
+        | Target::Priorities
         | Target::Excluded(_)
         | Target::Choice(_, _)
         | Target::Record(_)
@@ -668,7 +670,8 @@ unsafe fn click(h: HWND, x: i32, y: i32, double: bool) {
             preferences::form(h, t)
         }
         Target::Add if ui(|u| u.draft().page == Page::Commands) => preferences::form(h, t),
-        Target::Add => preferences::add(h),
+        Target::Add => preferences::add(h, false),
+        Target::RuleFile => preferences::add(h, true),
         Target::Locate(i) => {
             ui(|u| u.select(i));
             activate(h, true);
@@ -798,7 +801,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                 VK_INSERT if ui(|u| u.draft().page == Page::Commands) => {
                     preferences::form(h, Target::Add)
                 }
-                VK_INSERT if ui(|u| u.draft().page.collection()) => preferences::add(h),
+                VK_INSERT if ui(|u| u.draft().page.collection()) => preferences::add(h, false),
                 VK_LEFT | VK_RIGHT | VK_TAB | VK_SPACE | VK_UP | VK_DOWN | VK_DELETE => ui(|u| {
                     let d = u.draft();
                     match k {
@@ -824,7 +827,11 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                         VK_UP => d.step(-1),
                         VK_DOWN => d.step(1),
                         VK_LEFT | VK_RIGHT if d.page == Page::Folders => {
-                            d.action(Target::Excluded(k == VK_RIGHT))
+                            d.action(if k == VK_RIGHT && (d.excluding || d.priority) {
+                                Target::Priorities
+                            } else {
+                                Target::Excluded(k == VK_RIGHT || d.priority)
+                            })
                         }
                         VK_LEFT | VK_RIGHT if d.page == Page::Favorites => {
                             d.action(Target::FavoriteFiles(k == VK_RIGHT))
@@ -1090,10 +1097,12 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 | Target::Star
                 | Target::Manage
                 | Target::Schedule(_)
+                | Target::RuleFile
                 | Target::SearchMinimum
                 | Target::LanguageMenu
                 | Target::Language(_)
                 | Target::Reindex
+                | Target::Priorities
                 | Target::Excluded(_)
                 | Target::FavoriteFiles(_)
                 | Target::Tab(_)

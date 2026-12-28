@@ -4,6 +4,7 @@ mod cache;
 #[cfg(test)]
 mod fixtures;
 mod index;
+pub(crate) mod priority;
 mod schedule;
 mod syntax;
 mod volume;
@@ -57,11 +58,21 @@ fn query(entries: &[Entry], q: &Query) -> Vec<Hit> {
 // both queries are ordinary conjunctions and the previous text is a prefix.
 #[derive(Default)]
 struct Matcher {
+    priorities: priority::Compiled,
     term: String,
     candidates: Vec<usize>,
     min_bytes: u64,
 }
 impl Matcher {
+    fn clear(&mut self) {
+        self.term.clear();
+        self.candidates = Vec::new();
+    }
+    fn configure(&mut self, rules: &priority::Rules) {
+        if self.priorities.update(rules) {
+            self.clear();
+        }
+    }
     #[cfg(test)]
     fn run(&mut self, entries: &[Entry], q: &Query) -> Vec<Hit> {
         let table = Table::from_hits(entries);
@@ -94,7 +105,7 @@ impl Matcher {
     ) -> Option<Vec<usize>> {
         let text = syntax::normalize(q.term.trim());
         if text.is_empty() {
-            *self = Self::default();
+            self.clear();
             return Some(Vec::new());
         }
         let expr = Expr::parse(&text);
@@ -122,7 +133,10 @@ impl Matcher {
         // Divide cached IDs in their existing order just like a full scan.
         const BATCH: usize = 512;
         let part = |range: std::ops::Range<usize>| {
-            let mut groups = std::collections::BTreeMap::<(u32, u32), Vec<usize>>::new();
+            let mut groups =
+                std::collections::BTreeMap::<(priority::Level, u32, u32), Vec<usize>>::new();
+            let mut last = None;
+            let mut policy = self.priorities.group("");
             let mut visit = |id: usize, e: record::Record<&Block>| {
                 let score = if let Some(expr) = &residual {
                     let Some(score) = expr.score(&e) else { return };
@@ -138,12 +152,23 @@ impl Matcher {
                 {
                     return;
                 }
+                let dir = e.folded_parent();
+                let ptr = std::ptr::from_ref(dir);
+                if last != Some(ptr) {
+                    last = Some(ptr);
+                    policy = self.priorities.group(dir);
+                }
+                let level = policy.level(e.lower());
+                if level == priority::Level::Hide {
+                    return;
+                }
                 let key = if q.sort.is_some() {
-                    (0, 0)
+                    (priority::Level::Normal, 0, 0)
                 } else {
                     let app = boost && e.kind() == Kind::Application;
                     let exact = app && e.lower().get(..e.lower().len() - 4) == Some(text.as_str());
                     (
+                        level,
                         if exact {
                             0
                         } else {
@@ -226,7 +251,7 @@ impl Matcher {
                 self.candidates.sort_unstable();
             }
         } else {
-            *self = Self::default();
+            self.clear();
         }
         if cancelled() {
             return None;
@@ -367,7 +392,7 @@ impl From<Vec<Hit>> for Hits {
 #[cfg(test)]
 thread_local! { pub(crate) static BENCH:std::cell::Cell<Option<usize>> = const {std::cell::Cell::new(None)}; }
 fn roots() -> Vec<PathBuf> {
-    let mut list = Vec::new();
+    let mut list = volume::fixed_roots();
     for id in [
         FOLDERID_Programs,
         FOLDERID_CommonPrograms,
@@ -411,6 +436,7 @@ fn roots() -> Vec<PathBuf> {
 pub enum CacheState {
     #[default]
     Building,
+    Expanding,
     Saving,
     Checking,
     Restored,
@@ -488,7 +514,7 @@ fn start_with_cache(
     let (done, rx) = mpsc::channel();
     let generation = Arc::new(AtomicU64::new(0));
     let latest = generation.clone();
-    let scan = index::start(shared, tx.clone(), file);
+    let scan = index::start(shared.clone(), tx.clone(), file);
     thread::spawn(move || {
         let mut index = IndexInfo::default();
         let mut current = Query::default();
@@ -537,7 +563,7 @@ fn start_with_cache(
                         revision += 1;
                         index.state = CacheState::Building;
                         entries = Arc::default();
-                        matcher = Matcher::default();
+                        matcher.clear();
                         dirty = true;
                         busy = true;
                         partial = false;
@@ -563,7 +589,7 @@ fn start_with_cache(
                             index = info;
                         }
                         if patch.changed() {
-                            matcher = Matcher::default();
+                            matcher.clear();
                             dirty = true;
                             if patch.replace || entries.is_empty() {
                                 entries = Arc::new(patch.entries);
@@ -573,7 +599,7 @@ fn start_with_cache(
                         }
 
                         let ready =
-                            was_building && (!patch.busy || index.state == CacheState::Saving);
+                            was_building && (!patch.busy || index.state != CacheState::Building);
                         immediate |= ready;
                         busy = patch.busy;
                         partial |= patch.partial;
@@ -595,6 +621,7 @@ fn start_with_cache(
                 // A restored index remains searchable during ordinary checks.
                 let building = busy && index.state == CacheState::Building;
                 let hits = if dirty && !building {
+                    matcher.configure(&shared.read().unwrap().priorities);
                     let Some(ids) = matcher.rank(&entries, &current, &cancelled) else {
                         continue;
                     };
@@ -1364,6 +1391,41 @@ mod tests {
         assert_eq!(matcher.rank(&table, &q, &|| false).unwrap().len(), 2);
     }
 
+    #[test]
+    fn search_priority_is_query_only() {
+        let entries = [
+            r"D:\Work\item-long.pdf",
+            r"D:\OS\item.pdf",
+            r"D:\item-2.pdf",
+            r"D:\Work\item-1.pdf",
+        ]
+        .map(|p| Entry::new(p.into(), false, 1, 20));
+        let mut rules = priority::Rules(vec![]);
+        rules.add(r"D:\OS".into());
+        rules.0[0].level = priority::Level::Low;
+        rules.add(r"D:\Work".into());
+        rules.add(r"D:\Work\item-1.pdf".into());
+        rules.0[0].level = priority::Level::Hide;
+        let mut m = Matcher::default();
+        m.configure(&rules);
+        let mut q = Query {
+            term: "item".into(),
+            ..Default::default()
+        };
+        let hits = m.run(&entries, &q);
+        assert_eq!(hits.len(), 3);
+        assert_eq!(hits[0].title(), "item-long.pdf");
+        assert_eq!(hits[2].title(), "item.pdf");
+        q.attached = true;
+        assert_eq!(m.run(&entries, &q)[0].title(), "item-long.pdf");
+        q.sort = Some((Column::Name, false));
+        let hits = m.run(&entries, &q);
+        assert_eq!(hits.len(), 3);
+        assert_eq!(hits[0].title(), "item-2.pdf");
+        rules.0[0].enabled = false;
+        m.configure(&rules);
+        assert_eq!(m.run(&entries, &q).len(), 4);
+    }
     #[test]
     fn launch_ranking_and_picker_isolation() {
         let list = [
