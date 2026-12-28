@@ -93,7 +93,6 @@ catalog! {
     ToggleSearch => "唤起或收起搜索", "Show or hide search";
     Locate => "打开所在文件夹", "Open containing folder";
     ToggleStar => "收藏或取消收藏", "Toggle favorite";
-    ShowSettings => "打开设置", "Open settings";
     Rename => "重命名", "Rename";
     CopyPath => "复制路径", "Copy path";
     KeyRule => "请使用 Ctrl 或 Alt 组合键，或 F1–F11", "Use Ctrl or Alt with a key, or F1–F11";

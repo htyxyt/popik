@@ -761,7 +761,7 @@ impl Painter {
                                 WHITE,
                                 Some(if d.recording == Some(i) { BLUE } else { LINE }),
                             );
-                            let label = d.data.keys.0[i].label();
+                            let label = d.data.keys.bindings[i].label();
                             self.center(
                                 if d.recording == Some(i) {
                                     crate::i18n::Msg::Record.text()

@@ -14,11 +14,11 @@ Windows x64 · Single EXE · Standard user account · Offline · English and Sim
 
 Download the Windows x64 ZIP from [Releases](https://github.com/htyxyt/popik/releases/latest), extract it into a writable folder and run `Popik.exe`. No installer, elevation, service or external search engine is required.
 
-1. Press <kbd>Alt</kbd> + <kbd>&#96;</kbd> (the backtick key, usually below Esc and left of 1). Type part of a name, pinyin or initials. Select with the arrow keys and press `Enter` to open or `Ctrl + Enter` to go to the parent folder.
+1. Press `Alt + F`. Type part of a name, pinyin or initials. Select with the arrow keys and press `Enter` to open or `Ctrl + Enter` to go to the parent folder.
 2. Open **Settings → Indexing** to add work folders. The default scope includes Desktop, Documents, Downloads and Start menu program folders. The language selector is in the Settings sidebar.
 3. Browse to a folder, then open a standard Windows file dialog in another application. Popik tries to take the dialog there. Leave it open, switch folders in the file manager and return to the dialog to follow the new location.
 
-**Upgrading**　Exit Popik from the tray, keep the existing settings and index, and replace the executable. Saved shortcuts take precedence over the new defaults. To change the global shortcut, open **Settings → Shortcuts** from the tray, click the first row, press the new combination and save.
+**Upgrading**　Exit Popik from the tray, keep the existing settings and index, and replace the executable. Your saved global shortcut takes precedence over the new default. To change the global shortcut, open **Settings → Shortcuts** from the tray, click the first row, press the new combination and save.
 
 Supported sources include File Explorer, Arke, Total Commander, Directory Opus, Explorer++, xplorer², Files, OneCommander, FreeCommander XE, XYplorer, Double Commander, Q-Dir and Pulse. Each can be disabled independently. Some require changes to the title or address bar. See [file manager setup and limitations (Chinese)](FILE_MANAGERS.md).
 
@@ -80,21 +80,21 @@ Search highlights matches and prioritizes apps for ordinary main-window queries.
 
 | Keys | Action |
 | --- | --- |
-| <kbd>Alt</kbd> + <kbd>&#96;</kbd> | Toggle main search |
+| `Alt + F` | Toggle main search |
 | `Enter` / `Ctrl + Enter` | Open the item / go to its parent |
 | `↑` / `↓` | Select a result or menu command |
-| `→` / `←` | At the end of the query, open the result menu / return to results |
-| `Shift + F10` or Menu | Open the result menu |
+| `→` / `←` | Open the selected result’s context menu / close it and keep the selection |
 | `Page Up` / `Page Down` | Move one page |
-| `Ctrl + Home` / `Ctrl + End` | First / last result |
+| `Home` / `End` | First / last result, or move the caret when there are no results |
 | `Ctrl + D` | Toggle favorite |
 | `F2` | Rename the selected item |
 | `Ctrl + Shift + C` | Copy its path |
-| `Ctrl + ,` | Settings |
 | `Ctrl + G` | Choose an open folder or favorite folder in a supported file dialog |
 | `Esc` | Cancel rename, hide main search or return to the dialog |
 
-Toggle search, locate parent, favorite, settings, rename and copy path are configurable. Only the toggle is global. Popik registers `Ctrl + G` temporarily for supported dialogs. No double-tap gestures are used.
+With results visible, use `Ctrl + Home` / `Ctrl + End` to move to the beginning or end of the query. During text composition the input method handles arrow keys.
+
+Open Settings from the sliders icon in the top right of the search window or from the tray menu. Toggle search, locate parent, favorite, rename and copy path are configurable. Only the toggle is global. Popik registers `Ctrl + G` temporarily for supported dialogs. No double-tap gestures are used.
 
 ## Portable data and indexing
 

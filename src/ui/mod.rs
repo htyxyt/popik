@@ -408,7 +408,7 @@ unsafe fn show(h: HWND, prefs: bool) {
     SetFocus(if prefs { h } else { edit });
 }
 fn binding(index: usize) -> keys::Chord {
-    ui(|u| u.shared.read().unwrap().keys.0[index])
+    ui(|u| u.shared.read().unwrap().keys.bindings[index])
 }
 unsafe fn register(h: HWND, id: i32, c: keys::Chord) -> bool {
     RegisterHotKey(h, id, c.0 | MOD_NOREPEAT, c.1 as u32) != 0
@@ -417,8 +417,8 @@ unsafe fn close_prefs(h: HWND, save: bool) {
     // Register before replacing the saved binding. Keep the previous
     // registration live until both registration and disk write succeed.
     let (old, new, chord) = ui(|u| {
-        let next = u.draft().data.keys.0[keys::WAKE];
-        let different = next != u.shared.read().unwrap().keys.0[keys::WAKE];
+        let next = u.draft().data.keys.bindings[keys::WAKE];
+        let different = next != u.shared.read().unwrap().keys.bindings[keys::WAKE];
         let id = if u.hotkey_id == 1 { 2 } else { 1 };
         (
             u.hotkey_id,
@@ -736,20 +736,6 @@ unsafe fn modifiers() -> u32 {
     .filter_map(|(key, flag)| (GetKeyState(key as i32) < 0).then_some(flag))
     .fold(0, |m, f| m | f)
 }
-unsafe fn at_query_end() -> bool {
-    let (edit, available) = ui(|u| (u.edit, !u.hits.is_empty()));
-    if !available {
-        return false;
-    }
-    let (mut start, mut end) = (0u32, 0u32);
-    SendMessageW(
-        edit,
-        EM_GETSEL,
-        (&raw mut start) as usize,
-        (&raw mut end) as isize,
-    );
-    start == end && end == GetWindowTextLengthW(edit) as u32
-}
 unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
     if ui(|u| u.renaming.is_some()) {
         if matches!(k, VK_ESCAPE | VK_RETURN) {
@@ -861,20 +847,18 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
         InvalidateRect(h, null_mut(), 0);
         return true;
     }
-    let ctrl = mods & MOD_CONTROL != 0;
     let action = ui(|u| {
         u.shared
             .read()
             .unwrap()
             .keys
-            .0
+            .bindings
             .iter()
             .position(|c| *c == chord)
     });
     match action {
         Some(keys::LOCATE) => activate(h, true),
         Some(keys::STAR) => shelf::toggle(h, ui(|u| u.current_hit())),
-        Some(keys::OPTIONS) => show(h, true),
         Some(i @ (keys::RENAME | keys::COPY_PATH)) => {
             if let Some(hit) = ui(|u| u.current_hit()) {
                 if i == keys::COPY_PATH {
@@ -889,13 +873,9 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
             VK_ESCAPE => hide(h),
             VK_RETURN if mods == 0 => activate(h, false),
             VK_RETURN => {}
-            VK_RIGHT | VK_APPS | VK_F10
-                if k == VK_APPS
-                    || (k == VK_F10 && mods == MOD_SHIFT)
-                    || (k == VK_RIGHT && mods == 0 && at_query_end()) =>
-            {
-                if ui(|u| u.selection_lost) {
-                    return true;
+            VK_RIGHT | VK_APPS if mods == 0 => {
+                if ui(|u| u.selection_lost || u.hits.is_empty()) {
+                    return false;
                 }
                 let (i, y) = ui(|u| {
                     (
@@ -914,7 +894,8 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
             }
 
             VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END => {
-                if (k == VK_HOME || k == VK_END) && !ctrl {
+                // Let the edit control handle Ctrl/Shift and empty lists.
+                if matches!(k, VK_HOME | VK_END) && (mods != 0 || ui(|u| u.hits.is_empty())) {
                     return false;
                 }
                 ui(|u| {
@@ -1369,7 +1350,7 @@ unsafe fn run(config: std::path::PathBuf) {
                                 .read()
                                 .unwrap()
                                 .keys
-                                .0
+                                .bindings
                                 .contains(&keys::Chord(mods, k))
                         })))
             {

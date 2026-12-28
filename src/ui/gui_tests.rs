@@ -20,6 +20,18 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         39 => ui(|u| u.busy) as isize,
         40 => key(h, VK_F5, 0) as isize,
         47 => ui(|u| u.renaming.is_some()) as isize,
+        49 => {
+            // Exercise dispatch on the window thread without synthesizing global input.
+            assert!(!key(h, VK_OEM_COMMA, MOD_CONTROL));
+            assert!(!key(h, VK_HOME, MOD_CONTROL));
+            assert!(!key(h, VK_END, MOD_SHIFT));
+            if ui(|u| u.hits.is_empty()) {
+                assert!(!key(h, VK_HOME, 0));
+                assert!(!key(h, VK_END, 0));
+                assert!(!key(h, VK_RIGHT, 0));
+            }
+            1
+        }
         48 => ui(|u| {
             u.draft().data.search_min_bytes = l as u64;
             1
@@ -58,7 +70,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
             if !register(edit, 42, taken) {
                 return 0;
             }
-            ui(|u| u.draft().data.keys.0[0] = taken);
+            ui(|u| u.draft().data.keys.bindings[0] = taken);
             close_prefs(h, true);
             UnregisterHotKey(edit, 42);
             let retained = binding(keys::WAKE);
@@ -519,14 +531,16 @@ unsafe fn arrows(h: HWND, edit: HWND) {
             && info.flags & GUI_INMENUMODE != 0
     };
     MENU_RESULT.store(-1, Ordering::SeqCst);
-    let end = GetWindowTextLengthW(edit);
-    SendMessageW(edit, EM_SETSEL, end as usize, end as isize);
+    // Right opens the same menu even with the caret inside the query.
+    SendMessageW(edit, EM_SETSEL, 0, 0);
+    let selected = SendMessageW(h, INSPECT, 14, 0);
     post(VK_RIGHT);
     wait(in_menu);
     post(VK_DOWN);
     post(VK_UP);
     post(VK_LEFT);
     wait(|| !in_menu() && MENU_RESULT.load(Ordering::SeqCst) == 0);
+    assert_eq!(SendMessageW(h, INSPECT, 14, 0), selected);
     post(VK_RIGHT);
     wait(in_menu);
     post(VK_DOWN);
@@ -658,6 +672,7 @@ fn search_window() {
                 GetWindowRect(h, &mut rect);
                 assert!((rect.top + rect.bottom - work.rcWork.top - work.rcWork.bottom).abs() <= 1);
                 assert!((rect.left + rect.right - work.rcWork.left - work.rcWork.right).abs() <= 1);
+                assert_eq!(get(49), 1);
                 snap(0);
                 scaled_window(h);
                 // Choosing a card and cancelling must not change future invocations.
@@ -726,6 +741,12 @@ fn search_window() {
                 star();
                 SendMessageW(edit, WM_SETTEXT, 0, w!("扫描") as isize);
                 wait(|| get(2) == 110 && get(0) == 8);
+                PostMessageW(edit, WM_KEYDOWN, VK_END as usize, 1);
+                wait(|| get(14) == 109 && get(3) > 0);
+                assert_eq!(get(49), 1);
+                assert_eq!(get(14), 109);
+                PostMessageW(edit, WM_KEYDOWN, VK_HOME as usize, 1);
+                wait(|| get(14) == 0 && get(3) == 0);
                 SendMessageW(h, WM_MOUSEWHEEL, (-120i32 << 16) as usize, 0);
                 assert!(get(3) > 0);
                 SendMessageW(edit, WM_SETTEXT, 0, w!("") as isize);
@@ -939,7 +960,7 @@ fn search_window() {
             t.join().unwrap();
             let settings = settings::Settings::load(&path);
             assert_eq!(
-                settings.keys.0[0],
+                settings.keys.bindings[0],
                 keys::Chord(MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F9)
             );
             assert_eq!(

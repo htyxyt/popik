@@ -605,7 +605,7 @@ impl Painter {
                 }
             }
         }
-        let shortcuts = u.shared.read().unwrap().keys.0;
+        let shortcuts = u.shared.read().unwrap().keys.bindings;
         let locate = shortcuts[keys::LOCATE].label();
         if u.hits.is_empty() {
             let msg = if u.home() {
