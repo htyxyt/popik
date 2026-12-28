@@ -3,7 +3,9 @@ mod arke;
 mod automation;
 mod captions;
 mod combo;
+pub(crate) use combo::remember;
 mod explorer;
+mod pulse;
 mod totalcmd;
 mod transport;
 
@@ -26,6 +28,8 @@ fn old_settings_and_process_matching() {
             && m.onecommander
             && m.xyplorer
             && m.doublecmd
+            && m.qdir
+            && m.pulse
     );
     for (class, image, expected) in [
         (
@@ -36,6 +40,14 @@ fn old_settings_and_process_matching() {
         ("WinUIDesktopWin32WindowClass", "Files.exe", "Files"),
         ("TfcForm", "FreeCommander.exe", "FreeCommander XE"),
         ("ThunderRT6FormDC", "XYPLORER64.EXE", "XYplorer"),
+        ("ATL:12345", "Q-Dir.exe", "Q-Dir"),
+        ("PulseMainWindow", "pulse.exe", "Pulse"),
+        ("TTOTAL_CMD", "doublecmd.exe", "Double Commander"),
+        (
+            "FreeCommanderXE.SingleInst.1",
+            "FreeCommander.exe",
+            "FreeCommander XE",
+        ),
         ("TfrmMain", "doublecmd.exe", "Double Commander"),
     ] {
         let a = ADAPTERS.iter().find(|a| a.name == expected).unwrap();
@@ -93,6 +105,13 @@ fn local_path(path: &str) -> Option<PathBuf> {
     Some(path.into())
 }
 
+pub(crate) fn class(hwnd: HWND) -> String {
+    let mut buf = [0u16; 128];
+    let n = unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, buf.as_mut_ptr(), 128)
+    };
+    String::from_utf16_lossy(&buf[..n as usize])
+}
 fn window_text(hwnd: HWND) -> Option<String> {
     let mut buf = [0u16; 32768];
     // The output buffer stays alive during the bounded title read.
@@ -131,6 +150,8 @@ pub(crate) struct Managers {
     pub freecommander: bool,
     pub xyplorer: bool,
     pub doublecmd: bool,
+    pub qdir: bool,
+    pub pulse: bool,
 }
 impl Default for Managers {
     fn default() -> Self {
@@ -146,6 +167,8 @@ impl Default for Managers {
             freecommander: true,
             xyplorer: true,
             doublecmd: true,
+            qdir: true,
+            pulse: true,
         }
     }
 }
@@ -180,7 +203,7 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
         hint: Msg::OpusPath,
         classes: &["dopus.lister"],
         processes: &["dopus.exe"],
-        read: |h| title(h, ""),
+        read: |h| combo::opus(h).or_else(|| title(h, "")),
         flag: |m| &mut m.dopus,
     },
     Adapter {
@@ -188,7 +211,7 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
         hint: Msg::TitlePath,
         classes: &["Explorer++"],
         processes: &["Explorer++.exe"],
-        read: |h| title(h, " - Explorer++"),
+        read: |h| combo::explorerpp(h).or_else(|| title(h, " - Explorer++")),
         flag: |m| &mut m.explorerpp,
     },
     Adapter {
@@ -218,7 +241,13 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
     Adapter {
         name: "FreeCommander XE",
         hint: Msg::FreeCommanderPath,
-        classes: &["TfcForm", "TfcFormMain", "TfcMainForm", "TMainForm"],
+        classes: &[
+            "FreeCommanderXE.SingleInst.*",
+            "TfcForm",
+            "TfcFormMain",
+            "TfcMainForm",
+            "TMainForm",
+        ],
         processes: &["FreeCommander.exe", "FreeCommander64.exe"],
         read: |h| captions::free(&window_text(h)?),
         flag: |m| &mut m.freecommander,
@@ -239,10 +268,26 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
     Adapter {
         name: "Double Commander",
         hint: Msg::DoubleCommanderPath,
-        classes: &["TfrmMain"],
+        classes: &["TfrmMain", "TTOTAL_CMD"],
         processes: &["doublecmd.exe"],
         read: |h| captions::double(&window_text(h)?),
         flag: |m| &mut m.doublecmd,
+    },
+    Adapter {
+        name: "Q-Dir",
+        hint: Msg::ActivePane,
+        classes: &["ATL:*"],
+        processes: &["Q-Dir.exe", "Q-Dir_x64.exe", "Q-Dir_x32.exe"],
+        read: combo::qdir,
+        flag: |m| &mut m.qdir,
+    },
+    Adapter {
+        name: "Pulse",
+        hint: Msg::PulsePath,
+        classes: &["PulseMainWindow"],
+        processes: &["pulse.exe"],
+        read: pulse::read,
+        flag: |m| &mut m.pulse,
     },
 ];
 
@@ -261,6 +306,14 @@ impl Adapter {
 }
 
 impl Managers {
+    pub(crate) fn tracks_focus(&self, h: HWND, class: &str) -> bool {
+        if !(self.qdir && class.starts_with("ATL:") || self.dopus && class == "dopus.lister") {
+            return false;
+        }
+        self.identify(class, h).is_some_and(|i| {
+            self.enabled(i) && matches!(ADAPTERS[i].name, "Q-Dir" | "Directory Opus")
+        })
+    }
     pub fn enabled(&self, i: usize) -> bool {
         let mut flags = *self;
         *(ADAPTERS[i].flag)(&mut flags)
@@ -295,7 +348,10 @@ impl Managers {
         if !self.enabled(i) {
             return None;
         }
-        let p = (ADAPTERS[i].read)(h)?;
+        let mut p = (ADAPTERS[i].read)(h)?;
+        if p.as_os_str().as_encoded_bytes().last() == Some(&b'\\') && p.parent().is_some() {
+            p = p.components().collect();
+        }
         (owner(h) == Some(pid) && p.is_absolute()).then_some(p)
     }
 }

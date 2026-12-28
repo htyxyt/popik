@@ -2,7 +2,7 @@
 use super::*;
 
 pub(super) unsafe fn activate(h: HWND, locate: bool) {
-    let Some(p) = ui(|u| u.hits.get(u.selected)) else {
+    let Some(p) = ui(|u| u.current_hit()) else {
         return;
     };
     if ui(|u| u.dock.is_some()) {
@@ -13,7 +13,19 @@ pub(super) unsafe fn activate(h: HWND, locate: bool) {
 }
 
 // Keep the selected path stable while the native menu runs its own message loop.
-pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT) {
+unsafe extern "system" fn menu_filter(code: i32, w: usize, l: isize) -> isize {
+    // Active only in this thread's native menu loop.
+    if code == MSGF_MENU as i32 && l != 0 {
+        let msg = &*(l as *const MSG);
+        if msg.message == WM_KEYDOWN && msg.wParam == VK_LEFT as usize {
+            EndMenu();
+            return 1;
+        }
+    }
+    CallNextHookEx(null_mut(), code, w, l)
+}
+
+pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: bool) {
     let Some(path) = ui(|u| {
         let path = u.hits.get(index)?;
         u.select(index);
@@ -79,6 +91,15 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT) {
         AppendMenuW(menu, locked, actions::RENAME as usize, wide_msg!(Rename));
     }
     AppendMenuW(menu, 0, actions::PATH as usize, wide_msg!(CopyPath));
+    let filter = SetWindowsHookExW(
+        WH_MSGFILTER,
+        Some(menu_filter),
+        null_mut(),
+        windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+    );
+    if keyboard {
+        PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 1);
+    }
     let action = TrackPopupMenu(
         menu,
         TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -88,7 +109,15 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT) {
         h,
         null_mut(),
     );
+    if !filter.is_null() {
+        UnhookWindowsHookEx(filter);
+    }
     DestroyMenu(menu);
+    #[cfg(test)]
+    if keyboard {
+        super::gui_tests::MENU_RESULT.store(action, Ordering::SeqCst);
+        return;
+    }
     if (actions::CUT..=actions::PATH).contains(&action) {
         actions::apply(h, path, action);
         return;

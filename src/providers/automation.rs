@@ -72,7 +72,13 @@ unsafe fn lookup(h: HWND, pid: u32, id: &str) -> Option<PathBuf> {
     let condition = client
         .CreatePropertyCondition(UIA_AutomationIdPropertyId, &id.into())
         .ok()?;
-    let edits = root.FindAll(TreeScope_Descendants, &condition).ok()?;
+    // OneCommander exposes this on the root. Avoid traversing its entire file view.
+    let scope = if super::class(h).starts_with("HwndWrapper[") {
+        TreeScope_Children
+    } else {
+        TreeScope_Descendants
+    };
+    let edits = root.FindAll(scope, &condition).ok()?;
     // Multiple toolbars can belong to split panes. Do not guess the active one.
     if edits.Length().ok()? != 1 {
         return None;

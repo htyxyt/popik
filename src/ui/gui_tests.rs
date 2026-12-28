@@ -2,6 +2,7 @@ use super::*;
 use std::{thread, time::Duration};
 use windows_sys::Win32::System::StationsAndDesktops::*;
 pub(super) static HOST_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub(super) static MENU_RESULT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 pub const INSPECT: u32 = WM_APP + 6;
 
 pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
@@ -18,6 +19,13 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         38 => ui(|u| u.pending) as isize,
         39 => ui(|u| u.busy) as isize,
         40 => key(h, VK_F5, 0) as isize,
+        42 => ui(|u| u.draft().scroll_y as isize),
+        46 => {
+            ui(|u| u.dock.is_some() && u.current_hit().is_some_and(|p| p.size().is_some())) as isize
+        }
+        44 => dpi() as isize,
+        45 => ui(|u| u.font_height as isize),
+        43 => ui(|u| u.draft().goal as isize),
         10 => {
             crate::jump::picker::TEST_FRONT.with(|f| f.set(Some(l as usize)));
             companion::sync(h, crate::jump::picker::Picker::detect(l as HWND));
@@ -300,6 +308,7 @@ fn attached_picker() {
             assert!(arrived, "Ctrl+G favorite navigation");
             search("ＧＷＣＧＱ　＊。txt");
             assert_eq!(SendMessageW(h, INSPECT, 9, 8), 1);
+            arrows(h, edit);
             SendMessageW(h, INSPECT, 11, 0);
             assert!(check_picker(picker, &sub), "file parent failed");
             wait(|| get(0) == 0);
@@ -328,6 +337,7 @@ fn attached_picker() {
             PostMessageW(edit, WM_KEYDOWN, VK_DOWN as usize, 0);
             wait(|| get(14) == 1);
             assert_eq!(SendMessageW(h, INSPECT, 9, 9), 1);
+            arrows(h, edit);
             enter();
             wait(|| helper.try_wait().unwrap().is_some() || get(12) == 1);
             assert!(
@@ -465,6 +475,7 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "list",
         "more-managers",
         "more-managers-en",
+        "managers-end",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -474,6 +485,60 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
     Ok(())
 }
 
+unsafe fn scaled_window(h: HWND) {
+    let mut r = RECT::default();
+    assert_ne!(GetWindowRect(h, &mut r), 0);
+    let get = |i| SendMessageW(h, INSPECT, i, 0);
+    let initial = get(44) as usize;
+    for d in [120, 144, 192, initial] {
+        SendMessageW(h, WM_DPICHANGED, d | (d << 16), (&raw const r) as isize);
+        assert_eq!(get(44) as usize, d);
+        if get(4) == 0 {
+            let mut e = RECT::default();
+            assert_ne!(GetWindowRect(GetDlgItem(h, 1), &mut e), 0);
+            assert_eq!(e.bottom - e.top, (32 * d as i32 + 48) / 96);
+            assert_eq!(get(45), (21 * d as isize + 48) / 96);
+        }
+    }
+}
+unsafe fn arrows(h: HWND, edit: HWND) {
+    let post = |k: u16| {
+        assert_ne!(PostMessageW(edit, WM_KEYDOWN, k as usize, 1), 0);
+    };
+    let in_menu = || {
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as _,
+            ..Default::default()
+        };
+        GetGUIThreadInfo(GetWindowThreadProcessId(h, null_mut()), &mut info) != 0
+            && info.flags & GUI_INMENUMODE != 0
+    };
+    MENU_RESULT.store(-1, Ordering::SeqCst);
+    let end = GetWindowTextLengthW(edit);
+    SendMessageW(edit, EM_SETSEL, end as usize, end as isize);
+    post(VK_RIGHT);
+    wait(in_menu);
+    post(VK_DOWN);
+    post(VK_UP);
+    post(VK_LEFT);
+    wait(|| !in_menu() && MENU_RESULT.load(Ordering::SeqCst) == 0);
+    post(VK_RIGHT);
+    wait(in_menu);
+    post(VK_DOWN);
+    post(VK_DOWN);
+    post(VK_UP);
+    post(VK_RETURN);
+    wait(|| !in_menu());
+    wait(|| MENU_RESULT.load(Ordering::SeqCst) != 0);
+    assert_eq!(
+        MENU_RESULT.load(Ordering::SeqCst),
+        if SendMessageW(h, INSPECT, 46, 0) != 0 {
+            3
+        } else {
+            2
+        }
+    );
+}
 fn wait(mut f: impl FnMut() -> bool) {
     for _ in 0..100 {
         thread::sleep(Duration::from_millis(30));
@@ -556,6 +621,8 @@ fn search_window() {
                     SetWindowTextW(edit, w!("实验 | 报告 | 论文 | 图 | 会议"));
                     wait(|| get(8) == 0 && get(2) > 5);
                     snap(24);
+                    scaled_window(h);
+                    arrows(h, edit);
                     SetWindowTextW(edit, w!(""));
                     wait(|| get(8) == 0 && get(2) == 6);
                     click(get(6) as i32 - 135, 32);
@@ -587,6 +654,7 @@ fn search_window() {
                 assert!((rect.top + rect.bottom - work.rcWork.top - work.rcWork.bottom).abs() <= 1);
                 assert!((rect.left + rect.right - work.rcWork.left - work.rcWork.right).abs() <= 1);
                 snap(0);
+                scaled_window(h);
                 // Choosing a card and cancelling must not change future invocations.
                 SendMessageW(h, PREFS, 0, 0);
                 click(635, 140);
@@ -608,6 +676,7 @@ fn search_window() {
                 let star = || click(get(6) as i32 - 96, 34);
                 star();
                 snap(1);
+                arrows(h, edit);
                 SendMessageW(
                     edit,
                     WM_SETTEXT,
@@ -686,10 +755,18 @@ fn search_window() {
                 assert_eq!(get(19), 0);
                 tab(Page::Managers);
                 snap(4);
-                click(482, 511);
+                scaled_window(h);
+                SendMessageW(h, WM_MOUSEWHEEL, (-360i32 << 16) as usize, 0);
+                wait(|| get(42) == 360);
                 snap(25);
+                SendMessageW(h, WM_MOUSEWHEEL, (-120i32 << 16) as usize, 0);
+                wait(|| get(42) == get(43) && get(42) > 360);
+                snap(27);
+                SendMessageW(h, WM_MOUSEWHEEL, ((get(42) - 360) << 16) as usize, 0);
+                wait(|| get(42) == 360);
                 click(665, 150);
-                click(390, 511);
+                SendMessageW(h, WM_MOUSEWHEEL, (360i32 << 16) as usize, 0);
+                wait(|| get(42) == 0);
                 click(665, 150);
                 click(665, 210);
                 tab(Page::Folders);
@@ -705,7 +782,8 @@ fn search_window() {
                 snap(18);
                 tab(Page::Managers);
                 snap(19);
-                click(482, 511);
+                SendMessageW(h, WM_MOUSEWHEEL, (-360i32 << 16) as usize, 0);
+                wait(|| get(42) == 360);
                 snap(26);
                 tab(Page::Folders);
                 language_menu();

@@ -3,6 +3,13 @@
 use super::*;
 
 impl Ui {
+    pub(super) fn current_hit(&self) -> Option<search::Hit> {
+        if self.selection_lost {
+            None
+        } else {
+            self.hits.get(self.selected)
+        }
+    }
     pub(super) fn building(&self) -> bool {
         self.busy && self.index.state == search::CacheState::Building
     }
@@ -31,12 +38,14 @@ impl Ui {
                 .prepend(&self.query.term, &mut self.hits);
         }
         self.selected = 0;
+        self.selection_lost = false;
         self.offset = 0;
         self.rebuild_home();
         self.hover = Target::None;
         self.search.find(self.query.clone());
     }
     pub(super) fn select(&mut self, at: usize) {
+        self.selection_lost = false;
         self.selected = at.min(self.hits.len().saturating_sub(1));
         if self.layout.rows > 0 && !self.hits.is_empty() {
             let row = self.row(self.selected);
@@ -88,6 +97,9 @@ impl Ui {
                 && r.query == self.query
                 && !self.home()
             {
+                let previous = (!self.pending && !self.selection_lost)
+                    .then(|| self.hits.get(self.selected))
+                    .flatten();
                 self.hits = hits;
                 if self.dock.is_none() {
                     self.shared
@@ -97,6 +109,14 @@ impl Ui {
                         .prepend(&self.query.term, &mut self.hits);
                 }
                 self.pending = false;
+                if let Some(prev) = previous {
+                    if let Some(i) = self.hits.relocated(&prev, self.selected) {
+                        self.offset = i.saturating_sub(self.selected.saturating_sub(self.offset));
+                        self.selected = i;
+                    } else {
+                        self.selection_lost = true;
+                    }
+                }
                 self.selected = self.selected.min(self.hits.len().saturating_sub(1));
             }
         }

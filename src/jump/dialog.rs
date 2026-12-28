@@ -204,6 +204,57 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "switch away from each POPIK_MANAGER pane in POPIK_PANES order"]
+    fn live_panes() {
+        use crate::providers::{ADAPTERS, Managers};
+        let targets: Vec<_> =
+            std::env::split_paths(&std::env::var_os("POPIK_PANES").unwrap()).collect();
+        assert!(!targets.is_empty());
+        let mut done = 0;
+        let mut m = Managers::disabled();
+        let index = ADAPTERS
+            .iter()
+            .position(|a| a.name == std::env::var("POPIK_MANAGER").unwrap())
+            .unwrap();
+        m.toggle(index);
+        let start = std::time::Instant::now();
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+            let mut last = null_mut();
+            let mut old = null_mut();
+            while start.elapsed() < Duration::from_secs(145) && done < targets.len() {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                let h = GetForegroundWindow();
+                if h != last {
+                    let previous = last;
+                    last = h;
+                    super::super::watch_pane(h, &m);
+                    if m.identify(&class(h), h) == Some(index) {
+                        old = h;
+                        println!("manager active");
+                    } else if !old.is_null() && old == previous {
+                        sleep(Duration::from_millis(110));
+                        let p = m
+                            .resolve(&class(old), old)
+                            .expect("inactive pane unavailable");
+                        assert!(p == targets[done], "unexpected folder at pane {}", done + 1);
+                        run_sources(p, vec![(old as usize, m)]);
+                        done += 1;
+                        println!("verified pane {done}");
+                    }
+                }
+                sleep(Duration::from_millis(15));
+            }
+            super::super::stop_pane_hook();
+            CoUninitialize();
+        }
+        assert_eq!(done, targets.len());
+    }
     type Sources = Vec<(usize, crate::providers::Managers)>;
     type ReadRequest = (usize, std::sync::mpsc::Sender<Option<std::path::PathBuf>>);
 
@@ -242,8 +293,9 @@ pub(crate) mod tests {
                     .unwrap_or(0)
                     .min(b.len());
                 let v = String::from_utf16_lossy(&b[..len]);
-                found |=
-                    kind == "ToolbarWindow32" && v.ends_with(target.to_string_lossy().as_ref());
+                found |= kind == "ToolbarWindow32"
+                    && v.get(v.len().saturating_sub(target.to_string_lossy().len())..)
+                        .is_some_and(|end| end.eq_ignore_ascii_case(&target.to_string_lossy()));
                 kept |= kind == "Edit" && v == "保留文件名.txt";
             }
             if found && kept {

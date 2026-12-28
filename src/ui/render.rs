@@ -357,7 +357,7 @@ impl Painter {
                 if pinned { BLUE } else { SUB },
             );
         }
-        if let Some(hit) = u.hits.get(u.selected) {
+        if let Some(hit) = u.current_hit() {
             let area = box_at(w - 115, 14, 38, 38);
             if u.hover == Target::Star {
                 self.shape(area, 8., TINT, None);
@@ -472,7 +472,7 @@ impl Painter {
                 continue;
             };
             let item = &u.hits.get(i).expect("visible result");
-            let selected = i == u.selected;
+            let selected = !u.selection_lost && i == u.selected;
             let actions = selected || u.hover == Target::Row(i) || u.hover == Target::Locate(i);
             if actions {
                 self.shape(
@@ -649,6 +649,15 @@ impl Painter {
             },
             0.,
         );
+        if u.selection_lost && !u.hits.is_empty() {
+            self.text(
+                crate::i18n::Msg::SelectAgain.text(),
+                box_at(34, y, width - 68, FOOT),
+                MINI,
+                SUB,
+            );
+            return;
+        }
         let status = if let Some(err) = u.shelf.save_error {
             err.into()
         } else if u.home() {

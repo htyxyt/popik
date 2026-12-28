@@ -2,6 +2,28 @@ use super::*;
 use crate::ui::Draft;
 
 impl Painter {
+    fn begin_list(&self, d: &Draft) {
+        let (y, _, height) = d.viewport();
+        unsafe {
+            self.target.PushAxisAlignedClip(
+                &box_at(LEFT - 1, y, 568, height),
+                D2D1_ANTIALIAS_MODE_ALIASED,
+            );
+        }
+    }
+    fn end_list(&self, d: &Draft) {
+        unsafe {
+            self.target.PopAxisAlignedClip();
+        }
+        let (y, _, height) = d.viewport();
+        let limit = d.limit();
+        if limit > 0 {
+            let thumb = (height * height / (height + limit)).max(22);
+            let top = y + (height - thumb) * d.scroll_y / limit;
+            self.shape(box_at(RIGHT + 7, y, 4, height), 2., SOFT, None);
+            self.shape(box_at(RIGHT + 7, top, 4, thumb), 2., 0x9ab3ca, None);
+        }
+    }
     fn switch(&self, x: i32, y: i32, on: bool) {
         self.shape(
             box_at(x, y, 40, 22),
@@ -86,8 +108,9 @@ impl Painter {
                 SUB,
             );
         }
-        for i in d.top()..(d.top() + PAGE_ROWS).min(d.count()) {
-            let y = INDEX_TOP + INDEX_ROW * (i - d.top()) as i32;
+        self.begin_list(d);
+        for i in d.visible() {
+            let y = d.row_y(i);
             let path = d.index_path(i);
             let fixed = i < d.fixed();
             let active = !fixed || !d.data.disabled_roots.iter().any(|p| p == path);
@@ -154,6 +177,7 @@ impl Painter {
                 );
             }
         }
+        self.end_list(d);
         if d.error.is_none() {
             self.text(
                 if !d.data.same_index(&u.shared.read().unwrap()) {
@@ -600,13 +624,10 @@ impl Painter {
                     }
                 }
             } else if page == Page::Managers {
-                for (i, a) in crate::providers::ADAPTERS
-                    .iter()
-                    .enumerate()
-                    .skip(d.top())
-                    .take(page.rows())
-                {
-                    let y = MANAGER_TOP + (i - d.top()) as i32 * MANAGER_ROW;
+                self.begin_list(d);
+                for i in d.visible() {
+                    let a = &crate::providers::ADAPTERS[i];
+                    let y = d.row_y(i);
                     let hot = u.hover == Target::Toggle(i);
                     self.shape(
                         box_at(LEFT, y, 566, 54),
@@ -627,6 +648,7 @@ impl Painter {
                     self.text(a.hint.text(), box_at(LEFT + 14, y + 27, 465, 22), MINI, SUB);
                     self.switch(725, y + 16, d.data.managers.enabled(i));
                 }
+                self.end_list(d);
             } else if page == Page::Folders {
                 self.index_page(u, d);
                 button(
@@ -684,8 +706,9 @@ impl Painter {
                         SUB,
                     );
                 }
-                for i in d.top()..(d.top() + PAGE_ROWS).min(d.count()) {
-                    let y = LIST_TOP + (i - d.top()) as i32 * LIST_ROW;
+                self.begin_list(d);
+                for i in d.visible() {
+                    let y = d.row_y(i);
                     let hot = matches!(u.hover,Target::Edit(n)|Target::Remove(n)|Target::Record(n)|Target::Toggle(n) if n==i);
                     self.shape(
                         box_at(LEFT, y, 566, 56),
@@ -767,6 +790,7 @@ impl Painter {
                         );
                     }
                 }
+                self.end_list(d);
             }
             self.line((188, 479), (810, 479), LINE, 1.);
             if page.collection() {
@@ -788,33 +812,6 @@ impl Painter {
                     }
                 };
                 button(Target::Add, label, LEFT, FOOTER, 142);
-            }
-            if page.collection() || page == Page::Managers {
-                let rows = page.rows();
-                if d.count() > rows {
-                    self.center(
-                        "‹",
-                        box_at(370, FOOTER, 40, 38),
-                        HERO,
-                        if d.top() > 0 { BLUE } else { LINE },
-                    );
-                    self.center(
-                        &format!("{}/{}", d.top() / rows + 1, d.count().div_ceil(rows)),
-                        box_at(410, FOOTER, 50, 38),
-                        MINI,
-                        SUB,
-                    );
-                    self.center(
-                        "›",
-                        box_at(460, FOOTER, 40, 38),
-                        HERO,
-                        if d.top() + rows < d.count() {
-                            BLUE
-                        } else {
-                            LINE
-                        },
-                    );
-                }
             } else if page == Page::Keys {
                 button(
                     Target::Reset,

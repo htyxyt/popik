@@ -156,9 +156,6 @@ pub enum Page {
     Managers,
 }
 impl Page {
-    pub fn rows(self) -> usize {
-        if self == Self::Managers { 6 } else { PAGE_ROWS }
-    }
     pub fn collection(self) -> bool {
         matches!(self, Self::Folders | Self::Favorites | Self::Commands)
     }
@@ -175,7 +172,6 @@ pub const TABS: [(Page, crate::i18n::Msg); 7] = [
     (Page::Favorites, crate::i18n::Msg::Favorites),
     (Page::Managers, crate::i18n::Msg::Managers),
 ];
-pub const PAGE_ROWS: usize = 5;
 pub const INDEX_TOP: i32 = 163;
 pub const INDEX_ROW: i32 = 56;
 pub const MANAGER_TOP: i32 = 104;
@@ -214,8 +210,6 @@ pub enum Target {
     Toggle(usize),
     Remove(usize),
     Add,
-    Prev,
-    Next,
     Choice(bool, Mode),
     Record(usize),
     Reset,

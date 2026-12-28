@@ -16,6 +16,8 @@ pub(super) struct Draft {
     pub companion: bool,
     pub page: Page,
     pub focus: usize,
+    pub scroll_y: i32,
+    pub goal: i32,
     pub favorite_files: bool,
     pub sources: Arc<Vec<PathBuf>>,
     pub excluding: bool,
@@ -77,12 +79,56 @@ impl Draft {
             Page::Keys => keys::LABELS.len(),
         }
     }
-    pub fn top(&self) -> usize {
-        self.focus / self.page.rows() * self.page.rows()
+    pub fn viewport(&self) -> (i32, i32, i32) {
+        match self.page {
+            Page::Managers => (MANAGER_TOP, MANAGER_ROW, 365),
+            Page::Folders => (INDEX_TOP, INDEX_ROW, 280),
+            _ => (LIST_TOP, LIST_ROW, 316),
+        }
+    }
+    pub fn limit(&self) -> i32 {
+        let (_, row, height) = self.viewport();
+        (self.count() as i32 * row - height).max(0)
+    }
+    pub fn visible(&self) -> std::ops::Range<usize> {
+        let (_, row, h) = self.viewport();
+        self.scroll_y as usize / row as usize
+            ..self
+                .count()
+                .min(((self.scroll_y + h + row - 1) / row) as usize)
+    }
+    pub fn row_y(&self, i: usize) -> i32 {
+        let (top, row, _) = self.viewport();
+        top + i as i32 * row - self.scroll_y
+    }
+    fn item_at(&self, y: i32) -> Option<usize> {
+        let (top, row, h) = self.viewport();
+        if !(top..top + h).contains(&y) {
+            return None;
+        }
+        let offset = y - top + self.scroll_y;
+        let i = (offset / row) as usize;
+        (i < self.count() && offset % row < row - 5).then_some(i)
+    }
+    pub fn wheel(&mut self, delta: i32) -> bool {
+        if self.form.is_some() || !(self.page.collection() || self.page == Page::Managers) {
+            return false;
+        }
+        self.goal = (self.goal - delta).clamp(0, self.limit());
+        self.goal != self.scroll_y
+    }
+    pub fn animate(&mut self) -> bool {
+        let diff = self.goal - self.scroll_y;
+        self.scroll_y += if diff.abs() <= 3 { diff } else { diff / 3 };
+        self.scroll_y != self.goal
     }
     pub fn step(&mut self, by: i32) {
         self.focus =
             (self.focus as i32 + by).clamp(0, self.count().saturating_sub(1) as i32) as usize;
+        let (_, row, h) = self.viewport();
+        let y = self.focus as i32 * row;
+        self.scroll_y = self.scroll_y.clamp(y + row - h, y).clamp(0, self.limit());
+        self.goal = self.scroll_y;
     }
     pub fn at(&self, width: i32, x: i32, y: i32) -> Target {
         let (x, y) = (x * OPTIONS_W / width.max(1), y * OPTIONS_W / width.max(1));
@@ -126,16 +172,8 @@ impl Draft {
             if (590..680).contains(&x) {
                 return Target::Cancel;
             }
-            if self.page.collection() || self.page == Page::Managers {
-                if self.page.collection() && (LEFT..358).contains(&x) {
-                    return Target::Add;
-                }
-                if (370..410).contains(&x) && self.top() > 0 {
-                    return Target::Prev;
-                }
-                if (460..500).contains(&x) && self.top() + self.page.rows() < self.count() {
-                    return Target::Next;
-                }
+            if self.page.collection() && (LEFT..358).contains(&x) {
+                return Target::Add;
             }
             if self.page == Page::Keys && (LEFT..358).contains(&x) {
                 return Target::Reset;
@@ -151,15 +189,7 @@ impl Draft {
                 .map_or(Target::None, Target::Behavior);
         }
         if self.page == Page::Managers {
-            if (MANAGER_TOP..MANAGER_TOP + MANAGER_ROW * self.page.rows() as i32).contains(&y)
-                && (y - MANAGER_TOP) % MANAGER_ROW < 54
-            {
-                let i = self.top() + ((y - MANAGER_TOP) / MANAGER_ROW) as usize;
-                if i < self.count() {
-                    return Target::Toggle(i);
-                }
-            }
-            return Target::None;
+            return self.item_at(y).map_or(Target::None, Target::Toggle);
         }
         if self.page == Page::Folders {
             if (63..107).contains(&y) && x >= 650 {
@@ -172,18 +202,15 @@ impl Draft {
                     _ => Target::None,
                 };
             }
-            if (INDEX_TOP..INDEX_TOP + INDEX_ROW * PAGE_ROWS as i32).contains(&y) {
-                let i = self.top() + ((y - INDEX_TOP) / INDEX_ROW) as usize;
-                if i < self.count() {
-                    if !self.excluding && (540..710).contains(&x) {
-                        return Target::Schedule(i);
-                    }
-                    if i < self.fixed() {
-                        return Target::Toggle(i);
-                    }
-                    if x >= 715 {
-                        return Target::Remove(i);
-                    }
+            if let Some(i) = self.item_at(y) {
+                if !self.excluding && (540..710).contains(&x) {
+                    return Target::Schedule(i);
+                }
+                if i < self.fixed() {
+                    return Target::Toggle(i);
+                }
+                if x >= 715 {
+                    return Target::Remove(i);
                 }
             }
             return Target::None;
@@ -204,23 +231,28 @@ impl Draft {
                 580..RIGHT => Target::Toggle(0),
                 _ => Target::None,
             };
-        } else if (LIST_TOP..LIST_TOP + LIST_ROW * PAGE_ROWS as i32).contains(&y) {
-            let i = self.top() + ((y - LIST_TOP) / LIST_ROW) as usize;
-            if i < self.count() {
-                if self.page == Page::Keys {
-                    return Target::Record(i);
-                }
-                if (i > 0 || matches!(self.page, Page::Favorites | Page::Commands)) && x >= 715 {
-                    return Target::Remove(i);
-                }
-                if self.page == Page::Commands {
-                    return Target::Edit(i);
-                }
+        } else if let Some(i) = self.item_at(y) {
+            if self.page == Page::Keys {
+                return Target::Record(i);
+            }
+            if (i > 0 || matches!(self.page, Page::Favorites | Page::Commands)) && x >= 715 {
+                return Target::Remove(i);
+            }
+            if self.page == Page::Commands {
+                return Target::Edit(i);
             }
         }
         Target::None
     }
     pub fn action(&mut self, t: Target) {
+        self.goal = self.scroll_y;
+        if matches!(
+            t,
+            Target::Tab(_) | Target::Excluded(_) | Target::FavoriteFiles(_)
+        ) {
+            self.goal = 0;
+            self.scroll_y = 0;
+        }
         self.language_focus = None;
         if t == Target::DismissLanguage {
             return;
@@ -301,10 +333,6 @@ impl Draft {
                     self.step(0);
                 }
             }
-            Target::Next if self.top() + self.page.rows() < self.count() => {
-                self.step(self.page.rows() as i32)
-            }
-            Target::Prev if self.top() > 0 => self.step(-(self.page.rows() as i32)),
             Target::Toggle(0) if self.page == Page::Layout => {
                 self.data.companion.enabled = !self.data.companion.enabled;
             }
@@ -345,6 +373,7 @@ impl Draft {
             return Ok(());
         }
         self.focus = self.count() - 1;
+        self.step(0);
         Ok(())
     }
 }
@@ -463,6 +492,7 @@ pub(super) unsafe fn form(h: HWND, t: Target) {
                     return false;
                 }
                 d.focus = form.index.unwrap_or(d.count() - 1);
+                d.step(0);
             }
             d.form = None;
             d.error = None;
@@ -473,8 +503,7 @@ pub(super) unsafe fn form(h: HWND, t: Target) {
             SetFocus(h);
         }
     } else {
-        let (word, width) = ui(|u| {
-            let width = u.layout.width;
+        let word = ui(|u| {
             let d = u.draft();
             let index = if let Target::Edit(i) = t {
                 Some(i)
@@ -487,10 +516,9 @@ pub(super) unsafe fn form(h: HWND, t: Target) {
                 path: a.as_ref().map(|a| a.path.clone()).unwrap_or_default(),
             });
             d.error = None;
-            (a.map(|a| a.keyword).unwrap_or_default(), width)
+            a.map(|a| a.keyword).unwrap_or_default()
         });
-        let scale = |v| px(v * width / OPTIONS_W);
-        MoveWindow(field, scale(234), scale(158), scale(530), scale(32), 1);
+        scale::controls();
         SetWindowTextW(field, wide(&word).as_ptr());
         ShowWindow(field, SW_SHOW);
         SetFocus(field);
@@ -537,33 +565,33 @@ fn independent_companion_controls() {
     assert_eq!(d.data.companion.mode, Mode::Files);
 }
 #[test]
-fn manager_actions_and_directory_paging() {
+fn continuous_scrolling_and_hit_testing() {
     let mut d = Draft::default();
     let click = |d: &mut Draft, x, y| d.action(d.at(810, x, y));
     click(&mut d, 70, Page::Managers.y() + 12);
-    for i in 0..crate::providers::ADAPTERS.len() {
-        if i >= d.top() + d.page.rows() {
-            click(&mut d, 480, 510);
-        }
-        let row = i - d.top();
-        click(&mut d, 740, MANAGER_TOP + row as i32 * MANAGER_ROW + 18);
+    assert!(d.wheel(-117));
+    assert!(d.animate());
+    assert_eq!(d.scroll_y, 39);
+    assert_eq!(d.at(810, 740, MANAGER_TOP + 26), Target::Toggle(1));
+    while d.animate() {}
+    for i in 0..d.count() {
+        d.step(i as i32 - d.focus as i32);
+        let y = d.row_y(i) + 18;
+        assert_eq!(d.at(810, 740, y), Target::Toggle(i));
+        click(&mut d, 740, y);
         assert!(!d.data.managers.enabled(i));
     }
-    assert_eq!(
-        d.at(810, 740, MANAGER_TOP + 5 * MANAGER_ROW + 18),
-        Target::None
-    );
+    assert!(!d.wheel(-120));
     assert_eq!(d.at(810, 740, FOOTER + 5), Target::Done);
-    click(&mut d, 390, 510);
-    assert_eq!(d.top(), 0);
     click(&mut d, 70, Page::Folders.y() + 12);
     d.sources = Arc::new(vec![r"C:\默认目录".into()]);
     for i in 0..6 {
         d.add(PathBuf::from(format!(r"D:\素材 {i}"))).unwrap();
     }
-    assert_eq!(d.top(), PAGE_ROWS);
-    click(&mut d, 390, 510);
-    assert_eq!(d.top(), 0);
+    assert_eq!(d.scroll_y, d.limit());
+    assert!(d.wheel(500));
+    while d.animate() {}
+    assert_eq!(d.scroll_y, 0);
     click(&mut d, 740, 238);
     assert_eq!(d.data.folders[0], PathBuf::from(r"D:\素材 1"));
 }

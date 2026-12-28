@@ -20,11 +20,7 @@ use windows_sys::Win32::{
     UI::{Accessibility::*, WindowsAndMessaging::*},
 };
 
-fn class(hwnd: HWND) -> String {
-    let mut buf = [0u16; 128];
-    let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), 128) };
-    String::from_utf16_lossy(&buf[..n as usize])
-}
+use crate::providers::class;
 
 // Some hosts reactivate a disabled owner while a modal file picker is still open.
 // Never follow a popup from another process or an unrelated window.
@@ -80,6 +76,60 @@ fn source(last: usize, managers: &Managers) -> Option<(HWND, String)> {
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 static EVENTS: OnceLock<mpsc::Sender<usize>> = OnceLock::new();
 
+thread_local! {
+    static PANE_SETTINGS: std::cell::OnceCell<Shared>=const{std::cell::OnceCell::new()};
+    static PANE_HOOK: std::cell::Cell<(usize,usize)>=const{std::cell::Cell::new((0,0))};
+}
+unsafe extern "system" fn pane_focus(
+    _: HWINEVENTHOOK,
+    _: u32,
+    h: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    let (root, _) = PANE_HOOK.get();
+    if root != 0 && !h.is_null() && GetAncestor(h, GA_ROOT) == root as HWND {
+        crate::providers::remember(root as HWND, h);
+    }
+}
+pub(crate) unsafe fn stop_pane_hook() {
+    let (_, hook) = PANE_HOOK.replace((0, 0));
+    if hook != 0 {
+        UnhookWinEvent(hook as HWINEVENTHOOK);
+    }
+}
+unsafe fn watch_pane(window: HWND, managers: &Managers) {
+    stop_pane_hook();
+    let c = class(window);
+    if !managers.tracks_focus(window, &c) {
+        return;
+    }
+    let mut pid = 0;
+    let tid = GetWindowThreadProcessId(window, &mut pid);
+    if tid == 0 || pid == 0 {
+        return;
+    }
+    let hook = SetWinEventHook(
+        EVENT_OBJECT_FOCUS,
+        EVENT_OBJECT_FOCUS,
+        null_mut(),
+        Some(pane_focus),
+        pid,
+        tid,
+        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+    );
+    PANE_HOOK.set((window as usize, hook as usize));
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as _,
+        ..Default::default()
+    };
+    if GetGUIThreadInfo(tid, &mut info) != 0 {
+        crate::providers::remember(window, info.hwndFocus);
+    }
+}
+
 unsafe extern "system" fn on_focus(
     _: HWINEVENTHOOK,
     _: u32,
@@ -92,6 +142,10 @@ unsafe extern "system" fn on_focus(
     if !h.is_null()
         && let Some(tx) = EVENTS.get()
     {
+        if let Some(settings) = PANE_SETTINGS.with(|s| s.get().cloned()) {
+            let m = settings.read().unwrap().managers;
+            watch_pane(h, &m);
+        }
         let _ = tx.send(h as usize);
     }
 }
@@ -162,6 +216,10 @@ pub fn listen(
 ) -> HWINEVENTHOOK {
     let (tx, rx) = mpsc::channel();
     let _ = EVENTS.set(tx);
+    unsafe {
+        let _ = PANE_SETTINGS.with(|s| s.set(settings.clone()));
+        watch_pane(GetForegroundWindow(), &settings.read().unwrap().managers);
+    }
     std::thread::spawn(move || unsafe {
         use windows::Win32::System::Com::*;
         let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();

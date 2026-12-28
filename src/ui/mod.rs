@@ -9,7 +9,9 @@ mod preferences;
 use preferences::Draft;
 mod render;
 mod results;
+mod scale;
 mod session;
+use scale::{dip, dpi, px};
 mod shelf;
 use layout::*;
 use render::Painter;
@@ -38,6 +40,7 @@ const RESULTS: u32 = WM_APP + 1;
 const TRAY: u32 = WM_APP + 2;
 const OPEN: u32 = WM_APP + 3;
 const PREFS: u32 = WM_APP + 4;
+const SCROLL_SETTINGS: usize = 76;
 const INK: u32 = 0x3b2418;
 struct Ui {
     edit: HWND,
@@ -45,12 +48,14 @@ struct Ui {
     renaming: Option<std::path::PathBuf>,
     hotkey_id: i32,
     font: HFONT,
+    font_height: i32,
     search: search::Search,
     shelf: shelf::Shelf,
     hits: search::Hits,
     mode: Mode,
     query: Query,
     selected: usize,
+    selection_lost: bool,
     offset: usize,
     count: usize,
     index: search::IndexInfo,
@@ -137,15 +142,6 @@ fn ui<T>(f: impl FnOnce(&mut Ui) -> T) -> T {
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
-fn dpi() -> i32 {
-    unsafe { GetDpiForSystem() as i32 }
-}
-fn px(x: i32) -> i32 {
-    (x * dpi() + 48) / 96
-}
-fn dip(x: i32) -> i32 {
-    (x * 96 + dpi() / 2) / dpi()
-}
 fn coords(l: isize) -> (i32, i32) {
     (dip(l as i16 as i32), dip((l >> 16) as i16 as i32))
 }
@@ -214,6 +210,10 @@ unsafe extern "system" fn edit_proc(
 }
 
 unsafe fn place(h: HWND, center: bool) {
+    layout_window(h, center, None)
+}
+
+unsafe fn layout_window(h: HWND, center: bool, suggested: Option<RECT>) {
     if let Some(p) = ui(|u| {
         u.dock
             .as_ref()
@@ -240,17 +240,24 @@ unsafe fn place(h: HWND, center: bool) {
     if let Some([x, y]) = saved {
         p = POINT { x, y };
     }
-    let monitor = if center {
+    let monitor = if let Some(r) = suggested {
+        MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST)
+    } else if center {
         MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST)
     } else {
         MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)
     };
-    GetMonitorInfoW(monitor, &mut mi);
+    if GetMonitorInfoW(monitor, &mut mi) == 0 {
+        return;
+    }
     let r = mi.rcWork;
+    if center {
+        scale::apply(scale::target(h, monitor, r));
+    }
     let (layout, edit, prefs, changed) = ui(|u| {
         let aw = dip(r.right - r.left) - 12;
         let ah = dip(r.bottom - r.top) - 12;
-        u.available = (aw.max(440), ah.max(300));
+        u.available = (aw.max(1), ah.max(1));
         let layout = Layout::measure(
             u.mode,
             u.query.term.trim().is_empty(),
@@ -269,7 +276,7 @@ unsafe fn place(h: HWND, center: bool) {
     if prefs {
         ShowWindow(edit, SW_HIDE);
     }
-    if center || changed {
+    if center || changed || suggested.is_some() {
         let (width, height) = (px(layout.width) + 2, px(layout.height) + 2);
         let mut old = RECT::default();
         GetWindowRect(h, &mut old);
@@ -279,7 +286,8 @@ unsafe fn place(h: HWND, center: bool) {
                 r.top + (r.bottom - r.top - height) / 2,
             ])
         } else {
-            [old.left, old.top]
+            let anchor = suggested.unwrap_or(old);
+            [anchor.left, anchor.top]
         };
         SetWindowPos(
             h,
@@ -290,14 +298,7 @@ unsafe fn place(h: HWND, center: bool) {
             height,
             SWP_NOACTIVATE,
         );
-        MoveWindow(
-            edit,
-            px(57),
-            px(19),
-            px(layout.width - if layout.files && !prefs { 216 } else { 176 }),
-            px(32),
-            1,
-        );
+        scale::controls();
     }
     if !prefs && IsWindowVisible(edit) == 0 {
         ShowWindow(edit, SW_SHOWNOACTIVATE);
@@ -389,6 +390,7 @@ unsafe fn show(h: HWND, prefs: bool) {
         u.hover = Target::None;
         if !prefs {
             u.selected = 0;
+            u.selection_lost = false;
             u.offset = 0;
         }
         u.edit
@@ -431,8 +433,7 @@ unsafe fn close_prefs(h: HWND, save: bool) {
     if old != new && !register(h, new, chord) {
         ui(|u| {
             let d = u.draft();
-            d.page = Page::Keys;
-            d.focus = 0;
+            d.action(Target::Tab(Page::Keys));
             d.error = Some(crate::i18n::Msg::GlobalKeyError.text());
         });
         InvalidateRect(h, null_mut(), 0);
@@ -630,7 +631,7 @@ unsafe fn click(h: HWND, x: i32, y: i32, double: bool) {
         }
         Target::Star => {
             if !double {
-                shelf::toggle(h, ui(|u| u.hits.get(u.selected)));
+                shelf::toggle(h, ui(|u| u.current_hit()));
             }
         }
         Target::Manage => {
@@ -656,9 +657,7 @@ unsafe fn click(h: HWND, x: i32, y: i32, double: bool) {
         | Target::Tab(_)
         | Target::FavoriteFiles(_)
         | Target::Remove(_)
-        | Target::Toggle(_)
-        | Target::Next
-        | Target::Prev => ui(|u| u.draft().action(t)),
+        | Target::Toggle(_) => ui(|u| u.draft().action(t)),
         Target::Edit(_) | Target::Back | Target::Confirm | Target::Browse => {
             preferences::form(h, t)
         }
@@ -670,7 +669,7 @@ unsafe fn click(h: HWND, x: i32, y: i32, double: bool) {
         }
         Target::Row(i) => {
             let quick = ui(|u| {
-                u.selected = i;
+                u.select(i);
                 !u.layout.files && u.dock.is_none()
             });
             if ui(|u| u.dock.is_some()) {
@@ -730,6 +729,20 @@ unsafe fn modifiers() -> u32 {
     .into_iter()
     .filter_map(|(key, flag)| (GetKeyState(key as i32) < 0).then_some(flag))
     .fold(0, |m, f| m | f)
+}
+unsafe fn at_query_end() -> bool {
+    let (edit, available) = ui(|u| (u.edit, !u.hits.is_empty()));
+    if !available {
+        return false;
+    }
+    let (mut start, mut end) = (0u32, 0u32);
+    SendMessageW(
+        edit,
+        EM_GETSEL,
+        (&raw mut start) as usize,
+        (&raw mut end) as isize,
+    );
+    start == end && end == GetWindowTextLengthW(edit) as u32
 }
 unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
     if ui(|u| u.renaming.is_some()) {
@@ -854,14 +867,21 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
     });
     match action {
         Some(keys::LOCATE) => activate(h, true),
-        Some(keys::STAR) => shelf::toggle(h, ui(|u| u.hits.get(u.selected))),
+        Some(keys::STAR) => shelf::toggle(h, ui(|u| u.current_hit())),
         Some(keys::OPTIONS) => show(h, true),
         _ => match k {
             VK_ESCAPE if ui(|u| u.dock.is_some()) => companion::escape(h),
             VK_ESCAPE => hide(h),
             VK_RETURN if mods == 0 => activate(h, false),
             VK_RETURN => {}
-            VK_APPS | VK_F10 if k == VK_APPS || GetKeyState(VK_SHIFT as i32) < 0 => {
+            VK_RIGHT | VK_APPS | VK_F10
+                if k == VK_APPS
+                    || (k == VK_F10 && mods == MOD_SHIFT)
+                    || (k == VK_RIGHT && mods == 0 && at_query_end()) =>
+            {
+                if ui(|u| u.selection_lost) {
+                    return true;
+                }
                 let (i, y) = ui(|u| {
                     (
                         u.selected,
@@ -875,7 +895,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                     y: px(y),
                 };
                 ClientToScreen(h, &mut at);
-                result_menu(h, i, at);
+                result_menu(h, i, at, true);
             }
 
             VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END => {
@@ -884,6 +904,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                 }
                 ui(|u| {
                     let i = match k {
+                        VK_UP | VK_DOWN if u.selection_lost => u.selected,
                         VK_UP => u.selected.saturating_sub(1),
                         VK_DOWN => u.selected + 1,
                         VK_PRIOR => u.selected.saturating_sub(u.layout.rows),
@@ -920,7 +941,32 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         manual::READY => manual::show(h),
         WM_HOTKEY if w == manual::HOTKEY => manual::request(h),
         companion::FINISHED => companion::finish(h, w, l != 0),
+        WM_TIMER if w == SCROLL_SETTINGS => {
+            let more = ui(|u| u.preferences.as_mut().is_some_and(Draft::animate));
+            if !more {
+                KillTimer(h, SCROLL_SETTINGS);
+            }
+            InvalidateRect(h, null_mut(), 0);
+        }
         WM_TIMER if w == companion::TIMER => companion::sync(h, None),
+        WM_DPICHANGED => {
+            let next = (w & 0xffff) as i32;
+            // A move we initiated was already laid out at the destination DPI.
+            if next > 0 && next != dpi() && l != 0 {
+                let rect = *(l as *const RECT);
+                scale::apply(next);
+                layout_window(h, false, Some(rect));
+            }
+        }
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE
+            if msg == WM_DISPLAYCHANGE || w == SPI_SETWORKAREA as usize =>
+        {
+            let mut rect = RECT::default();
+            if IsWindowVisible(h) != 0 && GetWindowRect(h, &mut rect) != 0 {
+                layout_window(h, false, Some(rect));
+            }
+            return DefWindowProcW(h, msg, w, l);
+        }
         WM_EXITSIZEMOVE => remember_drag(h),
         WM_CLOSE if !cfg!(test) && ui(|u| u.preferences.is_some()) => close_prefs(h, false),
         WM_HOTKEY | OPEN if ui(|u| u.preferences.is_some()) => show(h, true),
@@ -999,10 +1045,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                     if d.language_focus.is_some() {
                         d.step_language(if (w >> 16) as i16 > 0 { -1 } else { 1 });
                         u.hover = Target::None;
-                    } else if (w >> 16) as i16 > 0 {
-                        d.action(Target::Prev);
-                    } else {
-                        d.action(Target::Next);
+                    } else if d.wheel((w >> 16) as i16 as i32) {
+                        u.hover = Target::None;
+                        SetTimer(h, SCROLL_SETTINGS, 15, None);
                     }
                 } else {
                     u.wheel += (w >> 16) as i16 as i32;
@@ -1059,8 +1104,6 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 | Target::Add
                 | Target::Toggle(_)
                 | Target::Remove(_)
-                | Target::Next
-                | Target::Prev
                 | Target::Done
                 | Target::Cancel
                 | Target::Choice(_, _)
@@ -1091,7 +1134,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             if let Target::Row(i) | Target::Locate(i) = ui(|u| u.hit(x, y)) {
                 let mut p = POINT::default();
                 GetCursorPos(&mut p);
-                result_menu(h, i, p);
+                result_menu(h, i, p, false);
             }
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
@@ -1131,7 +1174,9 @@ unsafe fn icon() -> HICON {
 }
 
 unsafe fn run(config: std::path::PathBuf) {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+    if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
     let name = w!("Popik.Popup.v1");
     let existing = FindWindowW(name, null_mut());
     if !existing.is_null() {
@@ -1167,6 +1212,7 @@ unsafe fn run(config: std::path::PathBuf) {
     if h.is_null() {
         return;
     }
+    scale::initialize(h);
     DwmSetWindowAttribute(
         h,
         DWMWA_WINDOW_CORNER_PREFERENCE as u32,
@@ -1187,22 +1233,7 @@ unsafe fn run(config: std::path::PathBuf) {
         instance,
         null_mut(),
     );
-    let font = CreateFontW(
-        -px(21),
-        0,
-        0,
-        0,
-        400,
-        0,
-        0,
-        0,
-        DEFAULT_CHARSET as u32,
-        0,
-        0,
-        CLEARTYPE_QUALITY as u32,
-        0,
-        w!("Microsoft YaHei UI"),
-    );
+    let font = scale::font(px(21));
     SendMessageW(edit, WM_SETFONT, font as usize, 1);
     SetWindowSubclass(edit, Some(edit_proc), 1, 0);
     SendMessageW(edit, EM_SETLIMITTEXT, 510, 0);
@@ -1242,6 +1273,7 @@ unsafe fn run(config: std::path::PathBuf) {
         hotkey_id: 1,
         edit,
         font,
+        font_height: px(21),
         config,
         search: {
             let hwnd = h as usize;
@@ -1254,6 +1286,7 @@ unsafe fn run(config: std::path::PathBuf) {
         mode,
         query: Query::default(),
         selected: 0,
+        selection_lost: false,
         offset: 0,
         count: 0,
         index: Default::default(),
@@ -1336,6 +1369,7 @@ unsafe fn run(config: std::path::PathBuf) {
     if !hook.is_null() {
         UnhookWinEvent(hook);
     }
+    jump::stop_pane_hook();
     UnregisterHotKey(h, manual::HOTKEY as i32);
     UnregisterHotKey(h, ui(|u| u.hotkey_id));
     if let Some(u) = UI.with(|c| c.take()) {

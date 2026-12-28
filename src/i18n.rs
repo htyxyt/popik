@@ -158,11 +158,14 @@ catalog! {
     ManagerTip => "选择允许跟随的文件管理器。关闭后，该管理器也会从 Ctrl + G 中隐藏。", "Choose which file managers to follow and include in Ctrl + G.";
     ArkePath => "读取活动标签页和当前分栏", "Use the active tab and pane";
     SourcePanel => "跟随当前源面板", "Use the source panel";
-    OpusPath => "需将自定义窗口标题设为 %P", "Set the custom window title to %P";
-    TitlePath => "需在标题栏显示完整路径，不显示用户名或权限", "Show the full path without user name or privilege level";
+    OpusPath => "读取活动文件面板，或使用 %P 标题", "Read the active file display or the %P title";
+    TitlePath => "读取地址栏或完整路径标题", "Read the address bar or full path title";
     ManagerAutomation => "通过系统辅助功能读取活动目录", "Read the active folder via Windows UI Automation";
     FreeCommanderPath => "在“视图”中将主窗口标题设为 [path]", "Set the main window title to [path] in View";
     XYplorerPath => "使用默认标题或将标题设为 <path>", "Use the default window title or set it to <path>";
+    ActivePane => "读取当前活动窗格的地址栏", "Use the active pane’s address bar";
+    SelectAgain => "结果已更新，请用 ↑ ↓ 重新选择", "Results changed. Use ↑ ↓ to select again.";
+    PulsePath => "读取活动窗口发布的当前目录", "Read the active window’s current folder";
     DoubleCommanderPath => "在标题栏中显示当前目录", "Show the current directory in the window title bar";
     ComboPath => "需显示地址栏", "Keep the address bar visible";
     IndexWait => "正在建立文件索引，完成后将自动搜索", "Indexing files… Search will start automatically.";

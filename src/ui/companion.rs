@@ -52,7 +52,7 @@ fn geometry(
             room.max(px(HEAD + FOOT + ITEM)),
         )
     };
-    let available = (dip(width.min(max_w)), dip(height.min(max_h)));
+    let available = (scale::fit(width.min(max_w)), scale::fit(height.min(max_h)));
     let mut l = Layout::measure(mode, empty, hits, false, available, available);
     if !side {
         l.width = available.0;
@@ -87,13 +87,11 @@ pub(super) unsafe fn place_attached(h: HWND, p: Picker) {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    if GetMonitorInfoW(
-        MonitorFromWindow(p.hwnd(), MONITOR_DEFAULTTONEAREST),
-        &mut mi,
-    ) == 0
-    {
+    let monitor = MonitorFromWindow(p.hwnd(), MONITOR_DEFAULTTONEAREST);
+    if GetMonitorInfoW(monitor, &mut mi) == 0 {
         return;
     }
+    scale::apply(scale::target(h, monitor, mi.rcWork));
     let (l, x, y, edit) = ui(|u| {
         let (l, x, y) = geometry(
             host,
@@ -116,7 +114,7 @@ pub(super) unsafe fn place_attached(h: HWND, p: Picker) {
         px(l.height) + 2,
         SWP_NOACTIVATE,
     );
-    MoveWindow(edit, px(57), px(19), px(l.width - 176), px(32), 1);
+    scale::controls();
     ShowWindow(edit, SW_SHOWNOACTIVATE);
     InvalidateRect(h, null_mut(), 0);
 }
@@ -301,7 +299,7 @@ pub(super) unsafe fn finish(h: HWND, id: usize, success: bool) {
 
 #[cfg(test)]
 #[test]
-fn fits_work_area_and_keeps_buttons_clear() {
+pub(super) fn fits_work_area_and_keeps_buttons_clear() {
     let work = RECT {
         left: px(-1600),
         top: 0,

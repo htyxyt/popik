@@ -189,14 +189,13 @@ pub unsafe fn apply(h: HWND, hit: search::Hit, action: i32) {
     let mut path = hit.path();
     if action == RENAME {
         let Some(name) = path.file_name() else { return };
-        let (field, y, w) = ui(|u| {
-            let y = u.layout.top + u.row(u.selected).saturating_sub(u.offset) as i32 * u.layout.row;
+        let field = ui(|u| {
             u.renaming = Some(path.clone());
-            (u.keyword, y, u.layout.width)
+            u.keyword
         });
         SendMessageW(field, EM_SETLIMITTEXT, 255, 0);
         SetWindowTextW(field, encoded(Path::new(name)).as_ptr());
-        MoveWindow(field, px(55), px(y + 2), px(w - 85), px(27), 1);
+        super::scale::controls();
         ShowWindow(field, SW_SHOW);
         SetFocus(field);
         let end = if hit.size().is_some() {

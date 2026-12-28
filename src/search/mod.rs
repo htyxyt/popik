@@ -240,6 +240,27 @@ impl Hits {
             .cloned()
             .chain(self.ids.iter().map(|&id| self.snapshot.hit(id)))
     }
+    // Inspect only a bounded neighborhood on the UI thread. A large reorder
+    // requires a new selection instead of walking millions of rows synchronously.
+    pub fn relocated(&self, previous: &Hit, at: usize) -> Option<usize> {
+        let matches = |i: usize| {
+            if i < self.extra.len() {
+                return self.extra[i].kind() == previous.kind()
+                    && self.extra[i].path() == previous.path();
+            }
+            let Some(&id) = self.ids.get(i - self.extra.len()) else {
+                return false;
+            };
+            let item = self.snapshot.view(id);
+            item.name() == previous.name()
+                && item.parent() == previous.parent()
+                && item.kind() == previous.kind()
+        };
+        if matches(at) {
+            return Some(at);
+        }
+        (at.saturating_sub(256)..self.len().min(at.saturating_add(257))).find(|i| matches(*i))
+    }
     pub fn command(&mut self, alias: Hit) {
         let path = alias.path();
         self.ids.retain(|&id| {
@@ -401,17 +422,39 @@ fn start_with_cache(
         let mut partial = false;
         let mut revision = 0;
         let mut next = std::time::Instant::now();
-        while let Ok(first) = jobs.recv() {
-            let mut publish = false;
-            for job in std::iter::once(first).chain(jobs.try_iter().take(64)) {
+        // Only background re-ranking waits for a brief pause in typing. New
+        // queries always see the latest table, even during a burst of updates.
+        let mut quiet_until = next;
+        let mut deferred = false;
+        loop {
+            let first = if deferred {
+                match jobs
+                    .recv_timeout(quiet_until.saturating_duration_since(std::time::Instant::now()))
+                {
+                    Ok(job) => Some(job),
+                    Err(mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(_) => break,
+                }
+            } else if let Ok(job) = jobs.recv() {
+                Some(job)
+            } else {
+                break;
+            };
+            let mut publish = deferred && std::time::Instant::now() >= quiet_until;
+            let mut immediate = false;
+            for job in first.into_iter().chain(jobs.try_iter().take(64)) {
                 match job {
                     Request::Find(q, seq) => {
+                        immediate = true;
+                        quiet_until =
+                            std::time::Instant::now() + std::time::Duration::from_millis(220);
                         requested = seq;
                         current = q;
                         dirty = true;
                         publish = true;
                     }
                     Request::Refresh => {
+                        immediate = true;
                         revision += 1;
                         index.state = CacheState::Building;
                         entries = Arc::default();
@@ -435,6 +478,7 @@ fn start_with_cache(
                         if patch.revision != revision {
                             continue;
                         }
+                        let was_building = busy && index.state == CacheState::Building;
                         if let Some(info) = patch.index.take() {
                             publish |= info.state == CacheState::Checking;
                             index = info;
@@ -449,6 +493,7 @@ fn start_with_cache(
                             }
                         }
 
+                        immediate |= was_building && !patch.busy;
                         busy = patch.busy;
                         partial |= patch.partial;
                         publish |= !busy || std::time::Instant::now() >= next;
@@ -456,6 +501,14 @@ fn start_with_cache(
                 }
             }
             if publish {
+                deferred = dirty
+                    && !immediate
+                    && !current.term.trim().is_empty()
+                    && !(busy && index.state == CacheState::Building)
+                    && std::time::Instant::now() < quiet_until;
+                if deferred {
+                    continue;
+                }
                 let cancelled = || latest.load(Ordering::Relaxed) != requested;
                 // Retain only the newest query while a full build streams batches.
                 // A restored index remains searchable during ordinary checks.
@@ -1072,6 +1125,66 @@ mod tests {
         let second = capture(1).unwrap();
         assert!(!Arc::ptr_eq(&first, &second));
         assert_eq!(first.len(), second.len());
+    }
+
+    #[test]
+    fn background_changes_settle_and_new_input_uses_latest_table() {
+        use std::time::Duration;
+        BENCH.set(Some(0));
+        let engine = start_with_cache(Default::default(), || {}, None);
+        BENCH.set(None);
+        let recv = || engine.rx.recv_timeout(Duration::from_secs(4)).unwrap();
+        while recv().busy {}
+        let find = |term: &str| {
+            engine.find(Query {
+                term: term.into(),
+                ..Default::default()
+            })
+        };
+        let patch = |path: &str| {
+            engine
+                .tx
+                .send(Request::Update(index::Update {
+                    entries: Table::from_hits(&[Hit::new(path.into(), false, 0, 1)]),
+                    replace: true,
+                    ..Default::default()
+                }))
+                .unwrap()
+        };
+        find("first");
+        assert!(recv().hits.unwrap().is_empty());
+        patch(r"D:\first.txt");
+        assert_eq!(recv().hits.unwrap().len(), 1);
+        find("empty");
+        assert!(recv().hits.unwrap().is_empty());
+        patch(r"D:\second.txt");
+        find("second");
+        loop {
+            let r = recv();
+            if engine.current(&r) {
+                assert_eq!(r.query.term, "second");
+                assert_eq!(r.hits.unwrap().get(0).unwrap().name(), "second.txt");
+                break;
+            }
+        }
+    }
+    #[test]
+    fn keep_selected_path_across_insertions() {
+        let f = |p: &str| Hit::new(p.into(), false, 0, 0);
+        let a = f(r"D:\a\x");
+        let b = f(r"D:\b\x");
+        let items = vec![b.clone(), a.clone()];
+        let snapshot = Arc::new(Table::from_hits(&items));
+        let mut ids = Vec::new();
+        snapshot.groups(|_, range| ids.extend(range));
+        let hits = Hits {
+            snapshot,
+            ids,
+            extra: vec![],
+        };
+        assert_eq!(hits.relocated(&a, 0), Some(1));
+        assert_eq!(hits.relocated(&b, 1), Some(0));
+        assert_eq!(hits.relocated(&f(r"D:\c\x"), 1), None);
     }
 
     #[test]

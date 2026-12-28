@@ -127,8 +127,13 @@ pub unsafe fn show(h: HWND) {
     }
     // A local menu owner also works when the search companion is disabled.
     // Never use a foreign HWND as the owner of a popup menu.
-    let x = rect.left + px(40);
-    let y = rect.top + px(64);
+    let d = scale::target(
+        h,
+        MonitorFromWindow(p.hwnd(), MONITOR_DEFAULTTONEAREST),
+        rect,
+    );
+    let x = rect.left + 40 * d / 96;
+    let y = rect.top + 64 * d / 96;
     ui(|u| u.picking = true);
     let owner = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
