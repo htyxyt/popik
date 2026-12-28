@@ -131,15 +131,15 @@ Windows, program folders, ProgramData, AppData, Windows.old and ordinary names s
 
 ## Performance sample
 
-Popik 0.3.0, Windows x64 Release, one million synthetic entries with caching enabled. On an isolated desktop we measured 30 runs after two warm-ups, from window message to application readiness, excluding display refresh. P95 is the 95th percentile.
+Popik 0.4.0, Windows x64 Release, one million synthetic entries with caching enabled. On an isolated desktop we measured 30 runs after two warm-ups, from window message to application readiness, excluding display refresh. P95 is the 95th percentile.
 
 | Operation | Median | P95 |
 | --- | ---: | ---: |
-| Show main search | 7.10 ms | 8.24 ms |
-| `sysj`, 100,000 results | 14.73 ms | 15.46 ms |
-| `report 010`, 2,691 results | 9.80 ms | 11.78 ms |
+| Show main search | 6.99 ms | 8.55 ms |
+| `sysj`, 100,000 results | 15.88 ms | 18.16 ms |
+| `report 010`, 2,691 results | 10.24 ms | 11.86 ms |
 
-After ten seconds hidden, the test process used 71.29 MiB of private committed memory and an 83.35 MiB working set. The disk snapshot was 37.10 MiB. In a separate engine test, a single-hit query had a P95 of 2.13 ms during incremental updates and 2.06 ms while saving. Hardware, paths, names, sort order and result counts affect timings. These figures do not measure a cold disk scan.
+After ten seconds hidden, the test process used 70.59 MiB of private committed memory and an 83.14 MiB working set. The disk snapshot was 37.10 MiB. In a separate engine test, a single-hit query had a P95 of 2.51 ms during incremental updates and 2.50 ms while saving. Hardware, paths, names, sort order and result counts affect timings. These figures do not measure a cold disk scan.
 
 See [window tests](src/ui/gui_tests.rs), [cache and typing tests](src/search/bench.rs) and [concurrent updates](src/search/index/latency.rs).
 
