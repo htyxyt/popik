@@ -18,7 +18,7 @@ Download the Windows x64 ZIP from [Releases](https://github.com/htyxyt/popik/rel
 2. Open **Settings → Indexing** to add work folders. The default scope includes Desktop, Documents, Downloads and Start menu program folders. The language selector is in the Settings sidebar.
 3. Browse to a folder, then open a standard Windows file dialog in another application. Popik tries to take the dialog there. Leave it open, switch folders in the file manager and return to the dialog to follow the new location.
 
-**Upgrading**　Exit Popik from the tray, keep the existing settings and index, and replace the executable. Your saved global shortcut takes precedence over the new default. To change the global shortcut, open **Settings → Shortcuts** from the tray, click the first row, press the new combination and save.
+**Upgrading**　Exit Popik from the tray, back up `settings.json` and replace the EXE while keeping the settings and index. Restore the backup if you return to 0.2.0, as the shortcut format has changed. Your saved global shortcut takes precedence over the new default. To change the global shortcut, open **Settings → Shortcuts** from the tray, click the first row, press the new combination and save. `Alt + F` may override another app’s File menu.
 
 Supported sources include File Explorer, Arke, Total Commander, Directory Opus, Explorer++, xplorer², Files, OneCommander, FreeCommander XE, XYplorer, Double Commander, Q-Dir and Pulse. Each can be disabled independently. Some require changes to the title or address bar. See [file manager setup and limitations (Chinese)](FILE_MANAGERS.md).
 
@@ -55,7 +55,7 @@ In a companion, `Enter` enters a folder or submits the selected file to the host
 
 ## Search syntax
 
-Search includes the full filename and extension. Spaces mean AND. Common full-width punctuation and operators are supported.
+Search includes the full filename and extension. Spaces mean AND. Filter keywords are English only and case-insensitive. Letters, digits, punctuation and operators can be full-width or half-width.
 
 | Query | Matches |
 | --- | --- |
@@ -68,11 +68,13 @@ Search includes the full filename and extension. Spaces mean AND. Common full-wi
 | `report size:>10MB` | Files larger than 10 MiB with report in the name |
 | `size:1MB..5MB` or `size:1MB~5MB` | Between 1 and 5 MiB, inclusive |
 | `size:<=10KB ext:txt` | TXT files up to 10 KiB |
+| `类型：图片` | The literal text 类型：图片 in a filename |
+| `type:image 实验` | Images with 实验 in the name |
 | `dir:lab`, `file:report`, `app:code` | Folders, files or applications |
 
 Use **Settings → Indexing → Min. size in search** to hide small files in main and companion searches. The default is **Any size**. Saving applies the filter immediately. Small files remain indexed and updated. Folders, apps, shortcuts and the favorites shown for an empty query stay visible.
 
-Explicit `size:` or `大小：` conditions override the default minimum for the current query. Use `>`, `>=`, `<`, `<=`, `≥`, `≤`, an exact size or an inclusive range. Bare numbers count bytes. KB, MB, GB and TB use powers of 1024. Include a unit on each endpoint. Use `size:0` to find empty files or `size:any` to include all sizes.
+Explicit `size:` conditions override the default minimum for the current query. Use `>`, `>=`, `<`, `<=`, `≥`, `≤`, an exact size or an inclusive range. Bare numbers count bytes. KB, MB, GB and TB use powers of 1024. Include a unit on each endpoint and separate them with `~`, `～` or `..`. Use `size:0` to find empty files or `size:any` to include all sizes.
 
 Search highlights matches and prioritizes apps for ordinary main-window queries. Local commands can be customized. The result menu supports navigation, favorites, copying paths, cut, copy, paste and rename. Favorites separate files from folders and distinguish optional Windows favorites from Popik's own.
 
@@ -107,15 +109,15 @@ Open Settings from the sliders icon in the top right of the search window or fro
 
 ## Performance sample
 
-Popik 0.2.0, Windows x64 Release, one million synthetic entries with caching enabled. On an isolated desktop we measured 30 runs after two warm-ups, from window message to application readiness, excluding display refresh. P95 is the 95th percentile.
+Popik 0.3.0, Windows x64 Release, one million synthetic entries with caching enabled. On an isolated desktop we measured 30 runs after two warm-ups, from window message to application readiness, excluding display refresh. P95 is the 95th percentile.
 
 | Operation | Median | P95 |
 | --- | ---: | ---: |
-| Show main search | 6.58 ms | 7.88 ms |
-| `sysj`, 100,000 results | 14.54 ms | 15.81 ms |
-| `report 010`, 2,691 results | 10.22 ms | 11.77 ms |
+| Show main search | 7.10 ms | 8.24 ms |
+| `sysj`, 100,000 results | 14.73 ms | 15.46 ms |
+| `report 010`, 2,691 results | 9.80 ms | 11.78 ms |
 
-After ten seconds hidden, the test process used 71.58 MiB of private committed memory and an 83.68 MiB working set. The disk snapshot was 37.10 MiB. In a separate engine test, a single-hit query had a P95 of 1.78 ms during incremental updates and 1.87 ms while saving. Hardware, paths, names, sort order and result counts affect timings. These figures do not measure a cold disk scan.
+After ten seconds hidden, the test process used 71.29 MiB of private committed memory and an 83.35 MiB working set. The disk snapshot was 37.10 MiB. In a separate engine test, a single-hit query had a P95 of 2.13 ms during incremental updates and 2.06 ms while saving. Hardware, paths, names, sort order and result counts affect timings. These figures do not measure a cold disk scan.
 
 See [window tests](src/ui/gui_tests.rs), [cache and typing tests](src/search/bench.rs) and [concurrent updates](src/search/index/latency.rs).
 
