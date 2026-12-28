@@ -17,39 +17,99 @@ fn unique_match(
     found.next().is_none().then_some(item)
 }
 
-fn active_path(bytes: &[u8], hwnd: usize) -> Option<PathBuf> {
-    let root: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    if root["v"] != 1 {
-        return None;
-    }
-    // Arke returns all windows. Bind the result to the window we observed.
-    let mut item = unique_match(&root["windows"], |w| {
-        w["hwnd"]
-            .as_str()
-            .and_then(|s| s.strip_prefix("0x"))
-            .and_then(|hex| usize::from_str_radix(hex, 16).ok())
-            == Some(hwnd)
-    })?;
-    for key in ["tabs", "panes"] {
-        item = unique_match(&item[key], |i| i["active"] == true)?;
-    }
-    let loc = &item["location"];
+type Json = serde_json::Value;
+pub(super) struct Snapshot(Json);
+
+fn window_id(w: &Json) -> Option<usize> {
+    usize::from_str_radix(w["hwnd"].as_str()?.strip_prefix("0x")?, 16).ok()
+}
+
+fn folder(pane: &Json) -> Option<PathBuf> {
+    let loc = &pane["location"];
     if loc["kind"] != "folder" {
         return None;
     }
-    let path = PathBuf::from(loc["path"].as_str()?);
-    (path.is_absolute()
-        && !path
-            .as_os_str()
-            .to_string_lossy()
-            .chars()
-            .any(char::is_control))
-    .then_some(path)
+    let text = loc["path"].as_str()?;
+    let path = PathBuf::from(text);
+    (path.is_absolute() && !text.chars().any(char::is_control)).then_some(path)
+}
+
+impl Snapshot {
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let root: Json = serde_json::from_slice(bytes).ok()?;
+        (root["v"] == 1 && root["windows"].is_array()).then_some(Self(root))
+    }
+    pub(super) fn read(window: HWND) -> Option<Self> {
+        match transport::query(window, TAG, TAG, REQUEST, 1048576) {
+            Some(bytes) => Self::parse(&bytes),
+            None => state_via_cli(window),
+        }
+    }
+    fn window(&self, hwnd: usize) -> Option<&Json> {
+        unique_match(&self.0["windows"], |w| window_id(w) == Some(hwnd))
+    }
+    // Auto-follow must never fall back to a neighboring pane or another tab.
+    fn active(&self, hwnd: usize) -> Option<PathBuf> {
+        let window = self.window(hwnd)?;
+        let tab = unique_match(&window["tabs"], |t| t["active"] == true)?;
+        folder(unique_match(&tab["panes"], |p| p["active"] == true)?)
+    }
+    // Manual navigation includes background tabs and both split-view layouts.
+    // Keep the original tab and pane numbers when moving active entries first.
+    pub(super) fn choices(&self, hwnd: usize) -> Vec<(String, PathBuf)> {
+        let Some(window) = self.window(hwnd) else {
+            return vec![];
+        };
+        let windows = self.0["windows"].as_array().unwrap();
+        let source = if windows.len() > 1 {
+            let index = windows
+                .iter()
+                .position(|w| window_id(w) == Some(hwnd))
+                .unwrap();
+            format!("Arke {}", index + 1)
+        } else {
+            "Arke".to_owned()
+        };
+        let mut rows = Vec::new();
+        for (tab_id, tab) in window["tabs"].as_array().into_iter().flatten().enumerate() {
+            let Some(panes) = tab["panes"].as_array() else {
+                continue;
+            };
+            for (pane_id, pane) in panes.iter().enumerate() {
+                let Some(path) = folder(pane) else {
+                    continue;
+                };
+                let mut label = msg_format!(ArkeTab, source, tab_id + 1);
+                if panes.len() > 1 {
+                    label.push_str(&msg_format!(ArkePane, pane_id + 1));
+                }
+                let rank = if tab["active"] == true {
+                    0
+                } else if tab["beside"] == true {
+                    1
+                } else {
+                    2
+                };
+                let inactive = pane["active"] != true;
+                if rank == 0 && !inactive {
+                    label.push_str(" ●");
+                }
+                rows.push(((rank, tab_id, inactive), (label, path)));
+            }
+        }
+        rows.sort_by_key(|r| r.0);
+        rows.into_iter().map(|(_, item)| item).collect()
+    }
+}
+
+#[cfg(test)]
+fn active_path(bytes: &[u8], hwnd: usize) -> Option<PathBuf> {
+    Snapshot::parse(bytes)?.active(hwnd)
 }
 
 // Use the documented CLI only for a known local installation of the current
 // Arke process. No executable path or arguments come from a window title.
-fn state_via_cli(window: HWND) -> Option<PathBuf> {
+fn state_via_cli(window: HWND) -> Option<Snapshot> {
     use std::{
         io::Read,
         os::windows::process::CommandExt,
@@ -107,7 +167,7 @@ fn state_via_cli(window: HWND) -> Option<PathBuf> {
             if !status.success() {
                 return None;
             }
-            return active_path(&bytes.ok()?, window as usize);
+            return Snapshot::parse(&bytes.ok()?);
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -117,10 +177,7 @@ fn state_via_cli(window: HWND) -> Option<PathBuf> {
 }
 
 pub(super) fn active_folder(window: HWND) -> Option<PathBuf> {
-    match transport::query(window, TAG, TAG, REQUEST, 1048576) {
-        Some(bytes) => active_path(&bytes, window as usize),
-        None => state_via_cli(window),
-    }
+    Snapshot::read(window)?.active(window as usize)
 }
 
 #[cfg(test)]
@@ -173,7 +230,80 @@ fn skips_invalid_or_ambiguous_locations() {
 fn live_arke_cli() {
     let h = unsafe { FindWindowW(w!("ArkeWindow"), null_mut()) };
     assert!(!h.is_null());
-    let result = state_via_cli(h);
+    let result = state_via_cli(h).and_then(|s| s.active(h as usize));
     assert!(result.as_ref().is_some_and(|p| p.is_dir()));
     assert!(active_folder(h) == result);
+}
+#[test]
+fn all_tabs_for_manual_jump_only_active_pane_for_auto() {
+    let pane = |path: &str, active: bool| serde_json::json!({"active":active,"location":{"kind":"folder","path":path}});
+    let mut state = serde_json::json!({"v":1,"windows":[
+        {"hwnd":"0xAA","tabs":[
+            {"active":false,"panes":[pane(r"D:\A",true)]},
+            {"active":true,"panes":[pane(r"D:\B",false),pane(r"D:\C",true)]},
+            {"active":false,"beside":true,"panes":[pane(r"D:\D",true)]},
+            {"active":false,"panes":[{"active":true,"location":{"kind":"archive","path":"D:\\a.zip"}}]},
+            {"active":false,"panes":[pane("relative",true),pane("D:\\foo\nbar",false)]}
+        ]},
+        {"hwnd":"0xBB","tabs":[{"active":true,"panes":[pane(r"D:\E",true)]}]}
+    ]});
+    let parse = |s: &Json| Snapshot::parse(&serde_json::to_vec(s).unwrap()).unwrap();
+    let snapshot = parse(&state);
+    assert_eq!(snapshot.active(170), Some(r"D:\C".into()));
+    let labels = snapshot.choices(170);
+    assert!(labels[0].0.ends_with('●'));
+    assert_eq!(
+        labels.into_iter().map(|(_, p)| p).collect::<Vec<_>>(),
+        [r"D:\C", r"D:\B", r"D:\D", r"D:\A"].map(PathBuf::from)
+    );
+    assert_eq!(snapshot.choices(187).len(), 1);
+    assert!(snapshot.choices(199).is_empty());
+    let tabs = &mut state["windows"][0]["tabs"];
+    tabs[1]["active"] = false.into();
+    tabs[0]["active"] = true.into();
+    assert_eq!(parse(&state).active(170), Some(r"D:\A".into()));
+    state["windows"][0]["tabs"][0]["panes"][0]["location"]["kind"] = "home".into();
+    assert_eq!(parse(&state).active(170), None);
+    assert_eq!(parse(&state).choices(170).len(), 3);
+}
+
+#[cfg(test)]
+pub(crate) fn switch_test_tab(window: HWND) -> Option<PathBuf> {
+    let state = Snapshot::read(window)?;
+    let tabs = state.window(window as usize)?["tabs"].as_array()?;
+    // Touch only the dedicated two-tab fixture created by the integration test.
+    let root = std::env::current_dir().ok()?;
+    let before = state.active(window as usize)?;
+    let after = if before == root.join("src") {
+        root.join("assets")
+    } else {
+        root.join("src")
+    };
+    let choices = state.choices(window as usize);
+    if tabs.len() != 2
+        || choices.len() != 2
+        || ![root.join("src"), root.join("assets")]
+            .iter()
+            .all(|p| choices.iter().any(|(_, path)| path == p))
+    {
+        return None;
+    }
+    let bytes = transport::query(
+        window,
+        TAG,
+        TAG,
+        br#"{"v":1,"cmd":"run","id":"next_tab"}"#,
+        1048576,
+    )?;
+    let result: Json = serde_json::from_slice(&bytes).ok()?;
+    if result["ok"] != true {
+        return None;
+    }
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        if active_folder(window) == Some(after.clone()) {
+            return Some(after);
+        }
+    }
+    None
 }

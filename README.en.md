@@ -98,6 +98,8 @@ Search highlights matches and prioritizes apps for ordinary main-window queries.
 
 With results visible, use `Ctrl + Home` / `Ctrl + End` to move to the beginning or end of the query. During text composition the input method handles arrow keys.
 
+**Arke tabs**　Switch tabs or panes in Arke, then return to the Open or Save As dialog to follow the active folder. Use `Ctrl + G` in the dialog to choose a folder from another tab or pane. `●` marks the active folder in each window. Duplicate paths appear once.
+
 Open Settings from the sliders icon in the top right of the search window or from the tray menu. Toggle search, locate parent, favorite, rename and copy path are configurable. Only the toggle is global. Popik registers `Ctrl + G` temporarily for supported dialogs. No double-tap gestures are used.
 
 ## Search scope and ranking

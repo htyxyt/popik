@@ -1,5 +1,7 @@
 //! Built-in directory readers. Dialog navigation stays in the jump module.
 mod arke;
+#[cfg(test)]
+pub(crate) use arke::switch_test_tab;
 mod automation;
 mod captions;
 mod combo;
@@ -305,6 +307,52 @@ impl Adapter {
     }
 }
 
+// One Ctrl+G invocation owns this cache. All Arke windows of a process
+// are in one state reply; the next invocation starts from a fresh snapshot.
+#[derive(Default)]
+pub(crate) struct OpenFolders {
+    arke: std::collections::HashMap<u32, Option<arke::Snapshot>>,
+}
+impl OpenFolders {
+    pub fn read(&mut self, managers: &Managers, class: &str, h: HWND) -> Vec<(String, PathBuf)> {
+        let Some(pid) = owner(h) else { return vec![] };
+        let Some(i) = managers.identify(class, h).filter(|&i| managers.enabled(i)) else {
+            return vec![];
+        };
+        let rows = if class == "ArkeWindow" {
+            let state = self
+                .arke
+                .entry(pid)
+                .or_insert_with(|| arke::Snapshot::read(h));
+            state
+                .as_ref()
+                .map(|s| s.choices(h as usize))
+                .unwrap_or_default()
+        } else {
+            let label = if i == 0 {
+                Msg::ExplorerShort.text()
+            } else {
+                ADAPTERS[i].name
+            };
+            (ADAPTERS[i].read)(h)
+                .map(|p| vec![(label.to_owned(), p)])
+                .unwrap_or_default()
+        };
+        if owner(h) != Some(pid) {
+            return vec![];
+        }
+        rows.into_iter()
+            .filter_map(|(label, path)| normalize_folder(path).map(|p| (label, p)))
+            .collect()
+    }
+}
+fn normalize_folder(mut p: PathBuf) -> Option<PathBuf> {
+    if p.as_os_str().as_encoded_bytes().last() == Some(&b'\\') && p.parent().is_some() {
+        p = p.components().collect();
+    }
+    p.is_absolute().then_some(p)
+}
+
 impl Managers {
     pub(crate) fn tracks_focus(&self, h: HWND, class: &str) -> bool {
         if !(self.qdir && class.starts_with("ATL:") || self.dopus && class == "dopus.lister") {
@@ -348,11 +396,8 @@ impl Managers {
         if !self.enabled(i) {
             return None;
         }
-        let mut p = (ADAPTERS[i].read)(h)?;
-        if p.as_os_str().as_encoded_bytes().last() == Some(&b'\\') && p.parent().is_some() {
-            p = p.components().collect();
-        }
-        (owner(h) == Some(pid) && p.is_absolute()).then_some(p)
+        let p = normalize_folder((ADAPTERS[i].read)(h)?)?;
+        (owner(h) == Some(pid)).then_some(p)
     }
 }
 #[test]

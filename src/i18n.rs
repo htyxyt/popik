@@ -252,6 +252,8 @@ macro_rules! wide_msg {
 }
 // Let Rust validate both sets of format parameters at compile time.
 macro_rules! msg_format {
+    (ArkeTab $(,$arg:expr)* $(,)?)=>{localized!(format!("{} · 标签 {}" $(,$arg)*),format!("{} · Tab {}" $(,$arg)*))};
+    (ArkePane $(,$arg:expr)* $(,)?)=>{localized!(format!(" · 栏 {}" $(,$arg)*),format!(" · Pane {}" $(,$arg)*))};
     (LastScan $(,$arg:expr)* $(,)?)=>{localized!(format!("本次运行上次扫描  {}" $(,$arg)*),format!("Last scan this session  {}" $(,$arg)*))};
     (Hours $(,$arg:expr)* $(,)?)=>{localized!(format!("每 {} 小时" $(,$arg)*),format!("Every {} h" $(,$arg)*))};
     (Minutes $(,$arg:expr)* $(,)?)=>{localized!(format!("每 {} 分钟" $(,$arg)*),format!("Every {} min" $(,$arg)*))};

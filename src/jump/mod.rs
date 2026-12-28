@@ -155,7 +155,7 @@ struct Visits {
     manager: usize,
     manager_pid: Option<u32>,
     visits: u64,
-    seen: std::collections::HashMap<usize, u64>,
+    seen: std::collections::HashMap<usize, (u64, std::path::PathBuf)>,
 }
 impl Visits {
     fn dispatch(&mut self, h: HWND, managers: &Managers, current: impl Fn() -> bool) -> bool {
@@ -191,11 +191,26 @@ impl Visits {
                 return false;
             }
             if let Some(band) = dialog::address(h) {
-                if !self.should_jump(h as usize) {
+                let id = h as usize;
+                // A tab switch need not produce a new top-level foreground event.
+                // Re-read on picker activation, without polling or taking focus
+                // from the manager while the user is choosing a tab.
+                if self
+                    .seen
+                    .get(&id)
+                    .is_some_and(|(visit, _)| *visit == self.visits)
+                    && (self.manager == 0 || class(self.manager as HWND) != "ArkeWindow")
+                {
                     return false;
                 }
-                return read(self.manager)
-                    .is_some_and(|path| dialog::navigate(h, band, &path, current));
+                let Some(path) = read(self.manager) else {
+                    return false;
+                };
+                if !self.should_jump(id, &path) || !dialog::navigate(h, band, &path, current) {
+                    return false;
+                }
+                self.seen.insert(id, (self.visits, path));
+                return true;
             }
         }
         false
@@ -205,8 +220,10 @@ impl Visits {
         self.manager_pid = crate::providers::owner(h as HWND);
         self.visits += 1;
     }
-    fn should_jump(&mut self, h: usize) -> bool {
-        self.seen.insert(h, self.visits) != Some(self.visits)
+    fn should_jump(&self, h: usize, path: &std::path::Path) -> bool {
+        self.seen
+            .get(&h)
+            .is_none_or(|(visit, previous)| *visit != self.visits || previous != path)
     }
 }
 
@@ -281,12 +298,13 @@ pub fn listen(
     }
 }
 
-// Collect one active directory per visible manager window, in Z order.
+// Collect selectable folders for visible manager windows in Z order.
 // Called only for an explicit Ctrl+G on a worker with its own COM apartment.
 pub fn opened(managers: &Managers) -> Vec<(String, std::path::PathBuf)> {
     let mut out = Vec::new();
+    let mut folders = crate::providers::OpenFolders::default();
     let mut seen = std::collections::HashSet::new();
-    // Only borrow top-level HWNDs. Recheck window identity in resolve().
+    // Only borrow top-level HWNDs. OpenFolders rechecks window ownership.
     unsafe {
         use windows::Win32::System::Com::*;
         let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
@@ -298,16 +316,10 @@ pub fn opened(managers: &Managers) -> Vec<(String, std::path::PathBuf)> {
             }
             if IsWindowVisible(h) != 0 {
                 let c = class(h);
-                if let Some(i) = managers.identify(&c, h)
-                    && let Some(p) = managers.resolve(&c, h)
-                    && seen.insert(p.to_string_lossy().to_lowercase())
-                {
-                    let label = if i == 0 {
-                        crate::i18n::Msg::ExplorerShort.text().into()
-                    } else {
-                        crate::providers::ADAPTERS[i].name.to_owned()
-                    };
-                    out.push((label, p));
+                for (label, p) in folders.read(managers, &c, h) {
+                    if seen.insert(p.to_string_lossy().to_lowercase()) {
+                        out.push((label, p));
+                    }
                 }
             }
             h = GetWindow(h, GW_HWNDNEXT);
@@ -326,11 +338,16 @@ mod tests {
     #[test]
     fn first_open_and_return() {
         let mut v = Visits::default();
-        assert!(v.should_jump(1));
-        assert!(!v.should_jump(1));
+        let first = std::path::Path::new(r"D:\one");
+        let second = std::path::Path::new(r"D:\two");
+        assert!(v.should_jump(1, first));
+        v.seen.insert(1, (v.visits, first.into()));
+        assert!(!v.should_jump(1, first));
+        assert!(v.should_jump(1, second));
         v.visit(9);
-        assert!(v.should_jump(1));
-        assert!(v.should_jump(2));
-        assert!(!v.should_jump(2));
+        assert!(v.should_jump(1, first));
+        assert!(v.should_jump(2, first));
+        v.seen.insert(2, (v.visits, first.into()));
+        assert!(!v.should_jump(2, first));
     }
 }

@@ -18,7 +18,7 @@
 | 管理器 | 路径来源及要求 |
 | --- | --- |
 | Windows 文件资源管理器 | 通过 Shell COM 匹配窗口句柄，优先使用[当前文件夹视图](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishellbrowser-queryactiveshellview)。无法判断活动标签且候选不唯一时跳过。 |
-| Arke | 按[官方集成协议](https://github.com/Koimsurai/Arke/blob/main/docs/integration.md)读取 state，关闭选中文件列表。只取对应窗口里唯一的活动标签及活动分栏。消息不可用时，仅对已确认路径的本机标准安装尝试 Arke 自带的命令行接口。 |
+| Arke | 按[官方集成协议](https://github.com/Koimsurai/Arke/blob/main/docs/integration.md)读取 state，关闭选中文件列表。自动跳转取对应窗口的活动标签和活动分栏。Ctrl + G 展开各窗口里的全部标签与分栏。消息不可用时，仅对已确认路径的本机标准安装尝试 Arke 自带的命令行接口。 |
 | Total Commander 64 位 | 使用[窗口消息](https://www.ghisler.ch/wiki/index.php?title=List_of_changes_%28version_7.56a_-_8.0%29)的 GW 请求和 SP 命令，读取当前源面板的 Unicode 路径。 |
 | Directory Opus | 默认读取活动文件面板的目录。自定义布局可在[标题选项](https://docs.dopus.com/doku.php?id=preferences:preferences_categories:file_displays:title_bar)中将 Custom title 设为 `%P` 作为备用来源。 |
 | Explorer++ | 优先读取可见地址栏。可在 [Options → Window](https://explorerplusplus.readthedocs.io/en/latest/menus/tools/options/window.html) 打开 Show full path in title bar，关闭标题中的用户名和权限标记，作为备用来源。 |
@@ -30,6 +30,13 @@
 | Double Commander | 在[设置](https://doublecmd.github.io/doc/en/configuration.html)的 Configuration → Options → Miscellaneous 中开启 Show current directory in the main window title bar。只识别含活动目录绝对路径的标准标题。 |
 | Q-Dir | 保持各窗格地址栏可见。在需要的窗格内单击文件列表或用 Tab 切换，然后切回系统对话框。记录焦点控件并核对窗格归属，不根据鼠标位置猜测。 |
 | Pulse | 读取 [Pulse v1 的当前目录共享数据](https://github.com/jimmgreen/pulse/blob/v1.0.64/src/common/picker_places_snapshot.h)和[来源窗口标识](https://github.com/jimmgreen/pulse/blob/v1.0.64/src/common/picker_selection_shared.h)。要求活动标签指向本地目录。设置页、过期或其他窗口的数据会被跳过。 |
+
+### Arke 多标签
+
+- 切换标签或分栏后，打开或切回系统文件对话框。Popik 会重新读取对应窗口的活动目录，即使窗口句柄没变。浏览 Arke 时不会抢回焦点或定时轮询。
+- 在对话框按 `Ctrl + G`，可直接选择后台标签或另一分栏的目录。每个窗口先列活动目录，`●` 标记当前分栏。多窗口时，Arke 后的编号是本次查询中的窗口顺序，标签和分栏编号沿用接口返回的顺序。重复路径只显示一次。
+- 仅使用接口返回的文件夹。主页、搜索结果、压缩包和远程协议页面会跳过。当前标签没有有效目录时，自动跳转不会改用其他标签。
+- 用 Arke 0.15.2 的独立双标签窗口测试了“打开”和“另存为”对话框。通过同一窗口切换两次标签，核对自动导航目标和原文件名，同时核对手动跳转列表中的两个目录。
 
 ### 多栏与兼容性
 
@@ -48,6 +55,6 @@ Files 与 OneCommander 只读取指定窗口、指定进程中的唯一目标控
 
 ## 开发边界
 
-[src/providers](src/providers/mod.rs) 中每个适配器只负责识别来源和读取活动路径。注册表描述窗口类、进程、读取函数、说明和开关。新增来源时实现内部读取函数、添加配置开关和双语说明，测试禁用、超时、歧义路径和多窗口切换。Windows 对话框检测、去重和导航统一由 [src/jump](src/jump/mod.rs) 处理。适配器随主程序编译，运行时不扫描外部代码。
+[src/providers](src/providers/mod.rs) 中每个适配器负责识别来源、读取活动路径和提供可选目录。注册表描述窗口类、进程、读取函数、说明和开关。新增来源时实现内部读取函数、添加配置开关和双语说明，测试禁用、超时、歧义路径和多窗口切换。Windows 对话框检测、去重和导航统一由 [src/jump](src/jump/mod.rs) 处理。适配器随主程序编译，运行时不扫描外部代码。
 
 [返回项目首页](README.md)

@@ -234,6 +234,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "requires a dedicated Arke window with tabs at src and assets"]
+    fn arke_tab_switch() {
+        use crate::providers::Managers;
+        let id = std::env::var("POPIK_TEST_ARKE_HWND")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        let h = id as HWND;
+        let mut m = Managers::disabled();
+        assert!(super::super::opened(&m).is_empty());
+        m.arke = true;
+        let target = m.resolve(&class(h), h).expect("Arke not available");
+        let root = std::env::current_dir().unwrap();
+        let rows = super::super::opened(&m);
+        assert!(
+            [root.join("src"), root.join("assets")].iter().all(|p| rows
+                .iter()
+                .filter(|(_, path)| path == p)
+                .count()
+                == 1)
+        );
+        println!(
+            "Ctrl+G includes both test folders, {} distinct paths",
+            rows.len()
+        );
+        run_sources(target.clone(), vec![(id, m), (id, m)]);
+        assert!(m.resolve(&class(h), h) == Some(target));
+    }
+
+    #[test]
     #[ignore = "requires real Arke and Explorer windows at two distinct filesystem locations"]
     fn both_managers_to_pickers() {
         use crate::providers::Managers;
@@ -316,7 +346,11 @@ pub(crate) mod tests {
         assert_eq!(done, targets.len());
     }
     type Sources = Vec<(usize, crate::providers::Managers)>;
-    type ReadRequest = (usize, std::sync::mpsc::Sender<Option<std::path::PathBuf>>);
+    type ReadRequest = (
+        usize,
+        bool,
+        std::sync::mpsc::Sender<Option<std::path::PathBuf>>,
+    );
 
     fn run_sources(target: std::path::PathBuf, sources: Sources) {
         // WM_COPYDATA replies must be received on Arke's desktop. Keep COM and
@@ -324,13 +358,19 @@ pub(crate) mod tests {
         let (tx, rx) = std::sync::mpsc::channel::<ReadRequest>();
         let allowed = sources.clone();
         let test = std::thread::spawn(move || exercise_picker(target, sources, Some(tx)));
-        for (id, reply) in rx {
+        for (id, switch, reply) in rx {
             let folder = allowed
                 .iter()
                 .find(|(hwnd, _)| *hwnd == id)
                 .and_then(|(_, m)| {
                     let (window, name) = super::super::source(id, m)?;
-                    (window as usize == id).then(|| m.resolve(&name, window))?
+                    if window as usize != id {
+                        return None;
+                    }
+                    if switch && name == "ArkeWindow" && m.arke {
+                        return crate::providers::switch_test_tab(window);
+                    }
+                    m.resolve(&name, window)
                 });
             let _ = reply.send(folder);
         }
@@ -484,16 +524,22 @@ pub(crate) mod tests {
                         sent && !repeated
                     } else {
                         let mut visits = super::super::Visits::default();
-                        let read = |id| {
+                        let request = |id, switch| {
                             let (tx, rx) = std::sync::mpsc::channel();
-                            reader.as_ref()?.send((id, tx)).ok()?;
+                            reader.as_ref()?.send((id, switch, tx)).ok()?;
                             rx.recv_timeout(Duration::from_secs(2)).ok()?
                         };
-                        sources.iter().all(|(id, m)| {
+                        let read = |id| request(id, false);
+                        sources.iter().enumerate().all(|(n, (id, m))| {
                             let manager = *id as HWND;
                             let name = class(manager);
-                            visits.dispatch(manager, m, || true);
-                            let Some(expected) = read(*id) else {
+                            // Repeated Arke HWNDs exercise a real tab change without
+                            // fabricating another foreground event between reads.
+                            let switch = n > 0 && sources[n - 1].0 == *id && name == "ArkeWindow";
+                            if !switch {
+                                visits.dispatch(manager, m, || true);
+                            }
+                            let Some(expected) = request(*id, switch) else {
                                 return false;
                             };
                             if std::env::var_os("POPIK_BENCH_JUMP").is_some() {
