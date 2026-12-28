@@ -17,6 +17,7 @@ index.bin.tmp
 /docs/
 *.md
 !/README.md
+!/README.en.md
 !/FILE_MANAGERS.md
 
 # Local editor settings and credentials
