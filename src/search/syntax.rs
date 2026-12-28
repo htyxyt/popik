@@ -59,7 +59,7 @@ fn bytes(s: &str) -> Option<(u64, u64)> {
             .unwrap_or(s.len()),
     );
     let scale: u64 = match unit {
-        "" | "b" | "字节" => 1,
+        "" | "b" => 1,
         "k" | "kb" | "kib" => 1 << 10,
         "m" | "mb" | "mib" => 1 << 20,
         "g" | "gb" | "gib" => 1 << 30,
@@ -107,7 +107,7 @@ impl<'a> Expr<'a> {
     }
 
     fn size_filter(s: &str) -> Option<Self> {
-        if matches!(s, "any" | "all" | "不限") {
+        if matches!(s, "any" | "all") {
             return Some(Self::AnySize);
         }
         let (min, max) = if let Some((lo, hi)) = s.split_once("..").or_else(|| s.split_once('~')) {
@@ -174,6 +174,8 @@ impl<'a> Expr<'a> {
                             word
                         }
                     };
+                    // Only English names introduce filters. Chinese text, including
+                    // labels followed by a full-width colon, belongs to the filename.
                     match word {
                         "and" => continue,
                         "or" => {
@@ -187,7 +189,7 @@ impl<'a> Expr<'a> {
                             negate = !negate;
                             continue;
                         }
-                        _ if word.starts_with("path:") || word.starts_with("路径:") => {
+                        _ if word.starts_with("path:") => {
                             let mut p = word.split_once(':')?.1;
                             if p.is_empty()
                                 && let Some(after) = rest.trim_start().strip_prefix('"')
@@ -200,24 +202,19 @@ impl<'a> Expr<'a> {
                             Self::Parent(p.replace('/', "\\"))
                         }
                         _ if word.contains(['\\', '/']) => Self::Full(word.replace('/', "\\")),
-                        _ if word.starts_with("size:") || word.starts_with("大小:") => {
+                        _ if word.starts_with("size:") => {
                             Self::size_filter(word.split_once(':')?.1).unwrap_or(Self::Empty)
                         }
-                        _ if word.starts_with("ext:") || word.starts_with("后缀:") => {
+                        _ if word.starts_with("ext:") => {
                             let ext = word.split_once(':')?.1.trim_start_matches('.');
                             if ext.is_empty() {
                                 continue;
                             }
                             Self::Extension(ext)
                         }
-                        _ if word.starts_with("type:") || word.starts_with("类型:") => {
-                            Self::Kind(word.split_once(':')?.1)
-                        }
+                        _ if word.starts_with("type:") => Self::Kind(word.split_once(':')?.1),
                         _ if word.split_once(':').is_some_and(|(k, _)| {
-                            matches!(
-                                k,
-                                "dir" | "folder" | "file" | "app" | "文件夹" | "文件" | "应用"
-                            )
+                            matches!(k, "dir" | "folder" | "file" | "app")
                         }) =>
                         {
                             let (kind, term) = word.split_once(':')?;
@@ -306,10 +303,10 @@ impl<'a> Expr<'a> {
                 let ext = entry.lower().rsplit_once('.').map_or("", |(_, e)| e);
                 let file = entry.size().is_some();
                 match *s {
-                    "dir" | "folder" | "文件夹" => !file,
-                    "file" | "文件" => file,
-                    "app" | "应用" => entry.kind() == super::Kind::Application,
-                    "image" | "pic" | "图片" => {
+                    "dir" | "folder" => !file,
+                    "file" => file,
+                    "app" => entry.kind() == super::Kind::Application,
+                    "image" | "pic" => {
                         file && matches!(
                             ext,
                             "png"
@@ -325,7 +322,7 @@ impl<'a> Expr<'a> {
                                 | "avif"
                         )
                     }
-                    "doc" | "document" | "文档" => {
+                    "doc" | "document" => {
                         file && matches!(
                             ext,
                             "doc"
@@ -342,19 +339,19 @@ impl<'a> Expr<'a> {
                                 | "odt"
                         )
                     }
-                    "video" | "视频" => {
+                    "video" => {
                         file && matches!(
                             ext,
                             "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v"
                         )
                     }
-                    "audio" | "音频" => {
+                    "audio" => {
                         file && matches!(
                             ext,
                             "mp3" | "flac" | "wav" | "m4a" | "aac" | "ogg" | "opus"
                         )
                     }
-                    "archive" | "压缩包" => {
+                    "archive" => {
                         file && matches!(ext, "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "bz2")
                     }
                     _ => false,

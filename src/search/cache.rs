@@ -572,7 +572,7 @@ mod tests {
         let live = root.join("实时.txt");
         fs::write(&live, b"live").unwrap();
         engine.find(Query {
-            term: "实时 大小：≤４Ｂ".into(),
+            term: "实时 size：≤４Ｂ".into(),
             min_bytes: 1024,
             ..Default::default()
         });

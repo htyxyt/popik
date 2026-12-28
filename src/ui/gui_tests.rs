@@ -323,7 +323,7 @@ fn attached_picker() {
                 PostMessageW(owner, WM_CANCELMODE, 0, 0);
             }
             assert!(arrived, "Ctrl+G favorite navigation");
-            search("ＧＷＣＧＱ　＊。txt　大小：＜１ＫＢ");
+            search("ＧＷＣＧＱ　＊。txt　size：＜１０ＫＢ");
             assert_eq!(SendMessageW(h, INSPECT, 9, 8), 1);
             arrows(h, edit);
             SendMessageW(h, INSPECT, 11, 0);
@@ -692,7 +692,7 @@ fn search_window() {
                 SendMessageW(h, INSPECT, 48, 10240);
                 click(730, 513);
                 wait(|| get(8) == 0 && get(2) == 4 && get(21) == 128);
-                SetWindowTextW(edit, w!("实验 大小：１ＫＢ～１０ＫＢ"));
+                SetWindowTextW(edit, w!("实验 size：１ＫＢ～１０ＫＢ"));
                 wait(|| get(8) == 0 && get(2) == 2);
                 SetWindowTextW(edit, w!("实验"));
                 wait(|| get(8) == 0 && get(2) == 4);

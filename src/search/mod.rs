@@ -692,10 +692,10 @@ mod tests {
             assert_eq!(matcher.run(&items, &q).len(), 3);
             for (term, n) in [
                 ("lab size:any", 6),
-                ("lab 大小：不限", 6),
+                ("lab ＳＩＺＥ：ＡＮＹ", 6),
                 ("lab size:0", 1),
                 ("lab size:<1kb", 4),
-                ("lab 大小：＜１ＫＢ 后缀：ＭＤ", 1),
+                ("lab size：＜１ＫＢ ＥＸＴ：ＭＤ", 1),
                 ("lab (size:0 OR ext:pdf)", 2),
                 ("lab NOT size:>=1kb", 5),
                 ("lab size:0..1kb", 5),
@@ -715,18 +715,18 @@ mod tests {
         .map(|size| Entry::new(format!(r"D:\lab\data{size}.pdf").into(), false, 0, size))
         .collect();
         for (term, n) in [
-            ("大小：＞＝１０ＫＢ", 4),
-            ("大小：≥１０ＫＢ", 4),
+            ("size：＞＝１０ＫＢ", 4),
+            ("size：≥１０ＫＢ", 4),
             ("ＳＩＺＥ：＜＝１ＫｉＢ", 4),
-            ("大小：≤１ＫＢ", 4),
-            ("大小：１ＭＢ。。５ＭＢ", 2),
-            ("大小：１ＭＢ～５ＭＢ", 2),
+            ("size：≤１ＫＢ", 4),
+            ("size：１ＭＢ。。５ＭＢ", 2),
+            ("size：１ＭＢ～５ＭＢ", 2),
             ("size:1mb..5mb", 2),
             ("size:1.5KB", 1),
             ("size:1.1kb", 0),
             ("size:<1.1kb", 5),
             ("size:>=1.1kb", 6),
-            ("size:1字节", 1),
+            ("size:1B", 1),
             ("data path:lab ext:pdf size:>1kb size:<1mb", 4),
             ("size:1kb..0", 0),
             ("size:wrong", 0),
@@ -1226,10 +1226,10 @@ mod tests {
         table.retain(|row| !row.modified().is_multiple_of(79));
         let mut matcher = Matcher::default();
         for term in [
-            r#"路径：“ＬＡＢ ０１”"#,
-            r#"路径："LAB 01/数据""#,
+            r#"ＰＡＴＨ：“ＬＡＢ ０１”"#,
+            r#"ＰＡＴＨ："LAB 01/数据""#,
             "path:lab",
-            "gwcgq 路径：数据",
+            "gwcgq ＰＡＴＨ：数据",
             "path:lab gaowen ext:png",
             "path:数据 path:02 !报告",
             "path:lab (传感器 | type:folder)",
@@ -1784,6 +1784,70 @@ mod tests {
 }
 
 #[test]
+fn chinese_labels_are_filename_text_even_before_a_colon() {
+    let labels = [
+        "大小：1MB～5MB",
+        "路径：论文",
+        "类型：图片",
+        "后缀：png",
+        "文件：报告",
+        "文件夹：归档",
+        "应用：示例",
+        "大小：不限",
+    ];
+    let mut items: Vec<_> = labels
+        .iter()
+        .map(|name| Entry::new(format!(r"D:\data\{name}.txt").into(), false, 0, 42))
+        .collect();
+    items.push(Entry::new(r"D:\论文\报告.png".into(), false, 0, 2 << 20));
+    for (i, label) in labels.iter().enumerate() {
+        for term in [
+            label.to_string(),
+            label.replace('：', ":"),
+            format!("{label} ext：txt"),
+        ] {
+            let hits = query(
+                &items,
+                &Query {
+                    term: term.clone(),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(hits.len(), 1, "{term}");
+            assert_eq!(hits[0].path(), items[i].path());
+        }
+    }
+    for term in ["type:图片", "type:文件", "size:不限", "size:42字节"] {
+        assert!(
+            query(
+                &items,
+                &Query {
+                    term: term.into(),
+                    ..Default::default()
+                }
+            )
+            .is_empty(),
+            "{term}"
+        );
+    }
+    let q = Query {
+        term: "大小：不限".into(),
+        min_bytes: 1024,
+        ..Default::default()
+    };
+    assert!(query(&items, &q).is_empty());
+    let q = Query {
+        term: "大小：不限 size:any".into(),
+        ..q
+    };
+    assert_eq!(query(&items, &q).len(), 1);
+    assert_eq!(
+        highlights("类型：图片", "类型：图片.txt", false),
+        vec![(0, 5)]
+    );
+}
+
+#[test]
 fn filters_path_type_and_extension() {
     let items = [
         Entry::new(r"D:\高温\科研 资料\实验数据.docx".into(), false, 0, 1),
@@ -1795,7 +1859,7 @@ fn filters_path_type_and_extension() {
         (r#"path:"科研 资料" doc"#, 0),
         ("path：高温 sysj", 0),
         ("dir: 实验", 2),
-        ("类型：图片 实验", 1),
+        ("ＴＹＰＥ：ＩＭＡＧＥ 实验", 1),
         ("type:doc", 0),
         ("file: ext:png;jpg", 1),
         ("app:demo", 3),
