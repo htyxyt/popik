@@ -1,6 +1,7 @@
-//! Disk activity is confined to this thread. Querying an index never opens a file.
+//! Only the scanner and its temporary directory helper touch the filesystem.
 #[cfg(test)]
 mod latency;
+mod open;
 use super::schedule::{Clock, Timer};
 use super::*;
 use crate::settings::{Plan, Settings};
@@ -248,7 +249,11 @@ impl Scan<'_> {
         if initial && !update.busy {
             self.dirty |= self.info.state == CacheState::Building;
             if self.dirty {
-                // Apply the final batch before requesting a complete snapshot.
+                // All rows are ready. Let the query worker search the complete
+                // snapshot while we serialize it and wait for the disk flush.
+                if self.info.state == CacheState::Building {
+                    self.info.state = CacheState::Saving;
+                }
                 update.busy = true;
                 return self.send(update) && self.flush();
             }
@@ -271,7 +276,29 @@ impl Scan<'_> {
         self.send(Update::default())
     }
 
-    fn walk(&mut self, mut dirs: VecDeque<PathBuf>, mut update: Update, initial: bool) -> bool {
+    fn walk(&mut self, dirs: VecDeque<PathBuf>, update: Update, initial: bool) -> bool {
+        // No extra directory handles during live checks, or on external drives.
+        if initial
+            && self.info.state == CacheState::Building
+            && !dirs.is_empty()
+            && dirs.iter().all(|dir| {
+                self.watched.contains(dir) || volume::policy(dir) == volume::Policy::Watch
+            })
+        {
+            return thread::scope(|s| {
+                self.traverse(dirs, update, initial, open::Openers::start(s))
+            });
+        }
+        self.traverse(dirs, update, initial, open::Openers::default())
+    }
+
+    fn traverse(
+        &mut self,
+        mut dirs: VecDeque<PathBuf>,
+        mut update: Update,
+        initial: bool,
+        mut openers: open::Openers,
+    ) -> bool {
         // Restore is already searchable. Compare directory entries off the query thread.
         // Only changed rows need new matching keys. Do not trust directory timestamps:
         // modifying a file in place need not update its parent directory.
@@ -299,14 +326,19 @@ impl Scan<'_> {
         });
         let mut failed = HashSet::new();
         let mut block = Block::default();
-        while let Some(dir) = dirs.pop_front() {
+        // Filter seeds before read-ahead. Children are filtered when enqueued.
+        dirs.retain(|dir| !self.scope.excluded(dir));
+        loop {
             if self.revision != self.active.load(Ordering::Acquire) {
                 return false;
             }
-            if self.scope.excluded(&dir) || !self.directories.insert(dir.clone()) {
+            let Some((dir, iter)) = openers.next(&mut dirs) else {
+                break;
+            };
+            if !self.directories.insert(dir.clone()) {
                 continue;
             }
-            let Ok(iter) = fs::read_dir(&dir) else {
+            let Ok(iter) = iter else {
                 update.partial = true;
                 failed.insert(dir.clone());
                 continue;
@@ -382,6 +414,7 @@ impl Scan<'_> {
                 .removed
                 .extend(ordered.chain(lookup.into_values()).map(|h| h.path()));
         }
+        drop(openers);
         block.finish(&mut update.entries);
         if initial {
             let now = Clock::now();

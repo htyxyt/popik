@@ -197,6 +197,23 @@ impl<'a> Expr<'a> {
         }
     }
 
+    // Only a required, zero-score parent predicate can be evaluated once
+    // for adjacent siblings. Never move a term out of an OR or a negation.
+    pub(super) fn split_parent(self) -> (Option<String>, Option<Self>) {
+        match self {
+            Self::Parent(path) => (Some(path), None),
+            Self::All(mut terms) => {
+                if let Some(i) = terms.iter().position(|t| matches!(t, Self::Parent(_)))
+                    && let Self::Parent(path) = terms.remove(i)
+                {
+                    return (Some(path), Some(Self::conjunction(terms)));
+                }
+                (None, Some(Self::All(terms)))
+            }
+            other => (None, Some(other)),
+        }
+    }
+
     pub(super) fn score(
         &self,
         entry: &Record<impl std::ops::Deref<Target = Block>>,

@@ -38,6 +38,7 @@ impl Painter {
         let (color, label) = match u.index.state {
             CacheState::Checking => (BLUE, crate::i18n::Msg::Checking.text()),
             CacheState::Building => (BLUE, crate::i18n::Msg::Building.text()),
+            CacheState::Saving => (BLUE, crate::i18n::Msg::SavingIndex.text()),
             CacheState::Unavailable => (0xcc7827, crate::i18n::Msg::CacheError.text()),
             _ if u.partial => (0xcc7827, crate::i18n::Msg::Partial.text()),
             CacheState::Restored => (0x15906c, crate::i18n::Msg::Restored.text()),

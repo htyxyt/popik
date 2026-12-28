@@ -101,6 +101,7 @@ catalog! {
     ScopePending => "范围有未保存的修改。点击“保存”将自动重建索引。", "Save the new folder list to rebuild the index.";
     Checking => "正在核对文件变化", "Checking for changes";
     Building => "正在建立索引", "Building index";
+    SavingIndex => "索引可用，正在保存", "Index ready, saving";
     CacheError => "缓存写入失败，当前仍可搜索", "Cache write failed. Search is available.";
     Partial => "部分目录需手动刷新或不可用", "Some folders unavailable";
     Restored => "已恢复索引缓存", "Index restored";

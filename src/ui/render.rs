@@ -667,10 +667,10 @@ impl Painter {
                 msg_format!(StarCount, u.hits.len())
             }
         } else if u.busy {
-            if u.index.state == crate::search::CacheState::Checking {
-                msg_format!(CheckCount, u.count)
-            } else {
-                msg_format!(IndexCount, u.count)
+            match u.index.state {
+                crate::search::CacheState::Checking => msg_format!(CheckCount, u.count),
+                crate::search::CacheState::Saving => msg_format!(Results, u.hits.len()),
+                _ => msg_format!(IndexCount, u.count),
             }
         } else if u.pending {
             crate::i18n::Msg::Searching.text().into()

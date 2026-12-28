@@ -107,10 +107,16 @@ impl Matcher {
             }
             _ => None,
         };
+        let (parent, residual) = expr.split_parent();
         let part = |range: std::ops::Range<usize>| {
             let mut groups = std::collections::BTreeMap::<(u32, u32), Vec<usize>>::new();
             let mut visit = |id: usize, e: record::Record<&Block>| {
-                let Some(score) = expr.score(&e) else { return };
+                let score = if let Some(expr) = &residual {
+                    let Some(score) = expr.score(&e) else { return };
+                    score
+                } else {
+                    0
+                };
                 let key = if q.sort.is_some() {
                     (0, 0)
                 } else {
@@ -136,7 +142,7 @@ impl Matcher {
                         visit(id, entries.view(id))
                     }
                 }
-            } else if !entries.scan(range, word, cancelled, visit) {
+            } else if !entries.scan(range, word, parent.as_deref(), cancelled, visit) {
                 return None;
             }
             Some(groups)
@@ -183,6 +189,20 @@ impl Matcher {
         for mut group in groups {
             ids.append(&mut group)
         }
+        // Explicit column sorting starts with one bucket in snapshot order.
+        // Save narrowing candidates now so they don't need a second sort.
+        if plain && (entries.len() < 4096 || count <= entries.len() / 3) {
+            self.term = text;
+            self.candidates.clone_from(&ids);
+            if !self.candidates.is_sorted() {
+                self.candidates.sort_unstable();
+            }
+        } else {
+            *self = Self::default();
+        }
+        if cancelled() {
+            return None;
+        }
         if let Some((col, desc)) = q.order() {
             ids.sort_unstable_by(|a, b| {
                 let (x, y) = (entries.view(*a), entries.view(*b));
@@ -196,15 +216,6 @@ impl Matcher {
                     .then_with(|| x.lower().cmp(y.lower()))
                     .then(a.cmp(b))
             })
-        }
-        if plain && (entries.len() < 4096 || count <= entries.len() / 3) {
-            self.term = text;
-            self.candidates.clone_from(&ids);
-            if !self.candidates.is_sorted() {
-                self.candidates.sort_unstable();
-            }
-        } else {
-            *self = Self::default();
         }
         Some(ids)
     }
@@ -333,6 +344,7 @@ fn roots() -> Vec<PathBuf> {
 pub enum CacheState {
     #[default]
     Building,
+    Saving,
     Checking,
     Restored,
     Saved,
@@ -493,10 +505,12 @@ fn start_with_cache(
                             }
                         }
 
-                        immediate |= was_building && !patch.busy;
+                        let ready =
+                            was_building && (!patch.busy || index.state == CacheState::Saving);
+                        immediate |= ready;
                         busy = patch.busy;
                         partial |= patch.partial;
-                        publish |= !busy || std::time::Instant::now() >= next;
+                        publish |= ready || !busy || std::time::Instant::now() >= next;
                     }
                 }
             }
@@ -1036,6 +1050,88 @@ mod tests {
     }
 
     #[test]
+    fn grouped_parents_match_row_scoring_after_deletions() {
+        let mut table = Table::default();
+        let mut block = Block::default();
+        for i in 0..2600 {
+            let parent = match (i / 320) % 3 {
+                0 => r"D:\Lab 01\数据",
+                1 => r"D:\Lab 02\数据",
+                _ => r"D:\其他",
+            };
+            let name = ["高温传感器.png", "报告.txt", "实验.exe", "高温"][i % 4];
+            block.push_name(
+                &mut table,
+                Path::new(parent),
+                name,
+                i % 4 == 3,
+                i as u64,
+                (i % 9) as u64,
+            );
+        }
+        block.finish(&mut table);
+        table.retain(|row| !row.modified().is_multiple_of(79));
+        let mut matcher = Matcher::default();
+        for term in [
+            r#"路径：“ＬＡＢ ０１”"#,
+            r#"路径："LAB 01/数据""#,
+            "path:lab",
+            "gwcgq 路径：数据",
+            "path:lab gaowen ext:png",
+            "path:数据 path:02 !报告",
+            "path:lab (传感器 | type:folder)",
+            "(path:01 | path:其他) png",
+            "!path:lab",
+            "path:missing | 实验",
+            r"数据\高温",
+            "path:missing",
+        ] {
+            for sort in [
+                None,
+                Some((Column::Name, true)),
+                Some((Column::Size, false)),
+                Some((Column::Modified, true)),
+                Some((Column::Path, false)),
+            ] {
+                let q = Query {
+                    term: term.into(),
+                    sort,
+                    attached: true,
+                };
+                // An equivalent disjunction forces row-by-row evaluation.
+                let reference = Query {
+                    term: format!("({term}) | ({term})"),
+                    ..q.clone()
+                };
+                let expected = Matcher::default()
+                    .rank_with(&table, &reference, &|| false, 1)
+                    .unwrap();
+                assert_eq!(
+                    matcher.rank_with(&table, &q, &|| false, 4).unwrap(),
+                    expected,
+                    "{q:?}"
+                );
+            }
+        }
+        let q = Query {
+            term: "path:lab".into(),
+            ..Default::default()
+        };
+        let checks = std::sync::atomic::AtomicUsize::new(0);
+        assert!(
+            matcher
+                .rank_with(
+                    &table,
+                    &q,
+                    &|| checks.fetch_add(1, Ordering::Relaxed) > 1,
+                    1
+                )
+                .is_none()
+        );
+        assert!(!matcher.rank(&table, &q, &|| false).unwrap().is_empty());
+    }
+
+    #[test]
     fn cancellation_does_not_reuse_a_partial_answer() {
         let rows = names();
         let table = Table::from_hits(&rows);
@@ -1185,6 +1281,62 @@ mod tests {
         assert_eq!(hits.relocated(&a, 0), Some(1));
         assert_eq!(hits.relocated(&b, 1), Some(0));
         assert_eq!(hits.relocated(&f(r"D:\c\x"), 1), None);
+    }
+
+    #[test]
+    fn final_batch_unlocks_latest_query_before_cache_flush() {
+        BENCH.set(Some(0));
+        let engine = start_with_cache(Default::default(), || {}, None);
+        BENCH.set(None);
+        let recv = || {
+            engine
+                .rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+        };
+        while recv().busy {}
+        let send = |state, name: &str| {
+            engine
+                .tx
+                .send(Request::Update(index::Update {
+                    index: Some(IndexInfo {
+                        state,
+                        ..Default::default()
+                    }),
+                    busy: state != CacheState::Saved,
+                    entries: if name.is_empty() {
+                        Table::default()
+                    } else {
+                        Table::from_hits(&[Hit::new(name.into(), false, 0, 1)])
+                    },
+                    ..Default::default()
+                }))
+                .unwrap();
+        };
+        send(CacheState::Building, r"D:\first.txt");
+        for term in ["first", "txt"] {
+            engine.find(Query {
+                term: term.into(),
+                ..Default::default()
+            });
+            let pending = loop {
+                let r = recv();
+                if engine.current(&r) {
+                    break r;
+                }
+            };
+            assert_eq!(pending.index.state, CacheState::Building);
+            assert!(pending.hits.is_none());
+        }
+        send(CacheState::Saving, r"D:\last.txt");
+        let ready = recv();
+        assert!(ready.busy && engine.current(&ready));
+        assert_eq!(ready.index.state, CacheState::Saving);
+        assert_eq!(ready.query.term, "txt");
+        assert_eq!(ready.hits.unwrap().len(), 2);
+        send(CacheState::Saved, "");
+        let done = recv();
+        assert!(!done.busy && done.hits.is_none());
     }
 
     #[test]

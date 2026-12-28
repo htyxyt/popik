@@ -160,6 +160,19 @@ struct Run {
     block: Arc<Block>,
     slots: std::ops::Range<usize>,
 }
+impl Run {
+    fn siblings(&self) -> impl Iterator<Item = (&Parent, std::ops::Range<usize>)> {
+        let mut slot = self.slots.start;
+        self.block.rows[self.slots.clone()]
+            .chunk_by(|a, b| a.parent == b.parent)
+            .map(move |group| {
+                let start = slot;
+                slot += group.len();
+                (&self.block.parents[group[0].parent as usize], start..slot)
+            })
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct Table {
     runs: Vec<Run>,
@@ -198,14 +211,8 @@ impl Table {
     }
     pub(super) fn groups<'a>(&'a self, mut add: impl FnMut(&'a Path, std::ops::Range<usize>)) {
         for (n, r) in self.runs.iter().enumerate() {
-            let mut i = r.slots.start;
-            for group in r.block.rows[r.slots.clone()].chunk_by(|a, b| a.parent == b.parent) {
-                let start = n * WIDTH + i;
-                add(
-                    &r.block.parents[group[0].parent as usize].path,
-                    start..start + group.len(),
-                );
-                i += group.len();
+            for (parent, slots) in r.siblings() {
+                add(&parent.path, n * WIDTH + slots.start..n * WIDTH + slots.end);
             }
         }
     }
@@ -273,6 +280,7 @@ impl Table {
         &self,
         range: std::ops::Range<usize>,
         word: Option<&str>,
+        parent: Option<&str>,
         cancelled: &impl Fn() -> bool,
         mut visit: impl FnMut(usize, Record<&Block>),
     ) -> bool {
@@ -288,6 +296,14 @@ impl Table {
             let end = run.slots.end;
             let mut matches = 0;
             let mut emit = |slot| visit(n * WIDTH + slot, Record { block, slot });
+            if let Some(needle) = parent {
+                for (dir, slots) in run.siblings() {
+                    if dir.folded.contains(needle) {
+                        slots.for_each(&mut emit);
+                    }
+                }
+                continue;
+            }
             if let Some(find) = &finder {
                 let limit = block
                     .rows
@@ -342,11 +358,17 @@ fn arena_filter_matches_full_scan_with_holes_and_boundaries() {
             .collect();
         let mut actual = Vec::new();
         let table = Table::from_hits(&rows);
-        table.scan(0..table.partitions(), Some(term), &|| false, |_, h| {
-            if h.score(term).is_some() {
-                actual.push(h.modified());
-            }
-        });
+        table.scan(
+            0..table.partitions(),
+            Some(term),
+            None,
+            &|| false,
+            |_, h| {
+                if h.score(term).is_some() {
+                    actual.push(h.modified());
+                }
+            },
+        );
         let want: Vec<_> = want.into_iter().map(|i| rows[i].modified()).collect();
         assert_eq!(actual, want);
     }

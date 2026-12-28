@@ -32,6 +32,85 @@ pub(super) fn memory(label: &str) {
 }
 
 #[test]
+#[ignore = "in-memory directory selectivity and explicit column sorting"]
+fn directory_queries() {
+    for per in [100, 4, 1] {
+        let n = if per == 1 { 200_000 } else { 1_000_000 };
+        let mut table = Table::default();
+        let mut block = Block::default();
+        for d in 0..n / per {
+            let folder = PathBuf::from(format!(
+                r"D:\archive\lab{:03}\实验数据\2026\run-{d:07}",
+                d % 100
+            ));
+            for j in 0..per {
+                let i = d * per + j;
+                let name = if i % 4 == 0 {
+                    format!("高温传感器-{j:04}.png")
+                } else {
+                    format!("report-{i:07}.txt")
+                };
+                block.push_name(
+                    &mut table,
+                    &folder,
+                    &name,
+                    false,
+                    i as u64,
+                    (i as u64 * 7919) % 999983,
+                );
+            }
+        }
+        block.finish(&mut table);
+        assert_eq!(table.len(), n);
+        println!("rows={n} per={per}");
+        memory("ready");
+        for (term, count, sort) in [
+            ("path:lab042", n / 100, None),
+            (
+                "path:lab042 传感器",
+                if per == 1 { 0 } else { n / 400 },
+                None,
+            ),
+            ("path:archive", n, None),
+            ("path:missing", 0, None),
+            ("传感器", n / 4, None),
+            ("png", n / 4, Some((Column::Size, false))),
+        ] {
+            if per != 100 && sort.is_some() {
+                continue;
+            }
+            let q = Query {
+                term: term.into(),
+                sort,
+                ..Default::default()
+            };
+            let mut times = vec![];
+            let mut expected = None;
+            for pass in 0..23 {
+                let mut matcher = Matcher::default();
+                let t = Instant::now();
+                let ids = matcher.rank_with(&table, &q, &|| false, 4).unwrap();
+                let us = t.elapsed().as_micros();
+                assert_eq!(ids.len(), count);
+                let checksum = ids
+                    .iter()
+                    .fold(0u64, |h, &id| h.wrapping_mul(31).wrapping_add(id as u64));
+                assert_eq!(*expected.get_or_insert(checksum), checksum);
+                if pass >= 3 {
+                    times.push(us);
+                }
+            }
+            times.sort_unstable();
+            println!(
+                "{term} {count} {expected:x?} median={} p95={} us",
+                times[9], times[18]
+            );
+        }
+        memory("end");
+    }
+}
+
+#[test]
 #[ignore = "read-only directory measurement, requires POPIK_BENCH_ROOT"]
 fn local_metadata_only() {
     let root = PathBuf::from(
@@ -65,6 +144,85 @@ fn local_metadata_only() {
     times.sort_unstable();
     println!("read-only build median={} us, all={times:?}", times[2]);
     memory("after local scans");
+}
+
+#[test]
+#[ignore = "first query on a stable read-only POPIK_BENCH_ROOT, isolated cache"]
+fn first_search() {
+    use std::io::{Read, Seek, SeekFrom};
+    let root = PathBuf::from(std::env::var_os("POPIK_BENCH_ROOT").unwrap());
+    assert!(root.is_absolute() && root.parent().is_some() && root.is_dir());
+    let shared = Arc::new(RwLock::new(Arc::new(Settings {
+        folders: vec![root.clone()],
+        ..Default::default()
+    })));
+    let base = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("first-{}", std::process::id()));
+    assert!(!base.starts_with(&root));
+    let mut fixtures = Fixtures::default();
+    fixtures.dir(&base);
+    let file = base.join("index.bin");
+    fixtures
+        .files
+        .extend([file.clone(), file.with_extension("bin.tmp")]);
+    let mut times = [vec![], vec![], vec![]];
+    let mut expected = None;
+    for pass in 0..8 {
+        let start = Instant::now();
+        let engine = start_with_cache(shared.clone(), || {}, Some(file.clone()));
+        engine.find(Query {
+            term: "path:src".into(),
+            ..Default::default()
+        });
+        let mut result = None;
+        let count = loop {
+            let r = engine.rx.recv_timeout(Duration::from_secs(90)).unwrap();
+            assert!(!r.partial);
+            if engine.current(&r)
+                && let Some(hits) = r.hits
+            {
+                assert!(result.is_none());
+                result = Some((start.elapsed(), r.count, hits.len()));
+            }
+            if !r.busy && result.is_some() {
+                assert_eq!(r.index.state, CacheState::Saved);
+                break r.count;
+            }
+        };
+        let saved = start.elapsed();
+        let (first, seen, hits) = result.unwrap();
+        assert_eq!(seen, count);
+        drop(engine);
+        let mut f = fs::File::open(&file).unwrap();
+        let bytes = f.seek(SeekFrom::End(-4)).unwrap() + 4;
+        let mut crc = [0; 4];
+        f.read_exact(&mut crc).unwrap();
+        drop(f);
+        let sig = (count, hits, bytes, u32::from_le_bytes(crc));
+        assert_eq!(*expected.get_or_insert(sig), sig);
+        let read = Instant::now();
+        let restored = cache::Scope::new(&[], &shared.read().unwrap(), Some(file.clone()))
+            .load()
+            .unwrap();
+        let loaded = read.elapsed();
+        assert_eq!(restored.len(), count);
+        fs::remove_file(&file).unwrap();
+        if pass > 0 {
+            for (t, v) in times.iter_mut().zip([first, saved, loaded]) {
+                t.push(v.as_micros());
+            }
+        }
+        if pass == 0 {
+            println!("rows hits bytes checksum {sig:?}, first={first:?} saved={saved:?}");
+        }
+    }
+    for (label, mut values) in ["first", "saved", "load"].into_iter().zip(times) {
+        values.sort_unstable();
+        println!("{label} median={} us {values:?}", values[3]);
+    }
+    memory("finished");
 }
 
 // Never walk a directory to delete test data. Track only files we created
