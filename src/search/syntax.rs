@@ -39,6 +39,8 @@ pub(super) enum Expr<'a> {
     Word(&'a str),
     Literal(&'a str),
     Extension(&'a str),
+    Size(u64, u64),
+    AnySize,
     Parent(String),
     Full(String),
     Kind(&'a str),
@@ -46,6 +48,38 @@ pub(super) enum Expr<'a> {
     All(Vec<Self>),
     Any(Vec<Self>),
     Empty,
+}
+
+// Size comparisons use binary units and an inclusive byte interval. Parse
+// once per expression, without rounding through floating-point numbers.
+// Return floor and ceiling so "size:<1.1KB" includes a 1126-byte file.
+fn bytes(s: &str) -> Option<(u64, u64)> {
+    let (value, unit) = s.split_at(
+        s.find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(s.len()),
+    );
+    let scale: u64 = match unit {
+        "" | "b" | "字节" => 1,
+        "k" | "kb" | "kib" => 1 << 10,
+        "m" | "mb" | "mib" => 1 << 20,
+        "g" | "gb" | "gib" => 1 << 30,
+        "t" | "tb" | "tib" => 1 << 40,
+        _ => return None,
+    };
+    let Some((whole, fraction)) = value.split_once('.') else {
+        let n = value.parse::<u64>().ok()?.checked_mul(scale)?;
+        return Some((n, n));
+    };
+    if fraction.is_empty() || fraction.len() > 9 {
+        return None;
+    }
+    let part = fraction.parse::<u128>().ok()? * u128::from(scale);
+    let divisor = 10u128.pow(fraction.len() as u32);
+    let base = whole.parse::<u64>().ok()?.checked_mul(scale)?;
+    Some((
+        base.checked_add((part / divisor) as u64)?,
+        base.checked_add(part.div_ceil(divisor) as u64)?,
+    ))
 }
 
 fn delimiter(c: char) -> bool {
@@ -70,6 +104,36 @@ impl<'a> Expr<'a> {
             return Self::Word(text);
         }
         Self::group(&mut text, 0).unwrap_or(Self::Empty)
+    }
+
+    fn size_filter(s: &str) -> Option<Self> {
+        if matches!(s, "any" | "all" | "不限") {
+            return Some(Self::AnySize);
+        }
+        let (min, max) = if let Some((lo, hi)) = s.split_once("..").or_else(|| s.split_once('~')) {
+            (bytes(lo)?.1, bytes(hi)?.0)
+        } else if let Some(v) = s.strip_prefix(">=").or_else(|| s.strip_prefix('≥')) {
+            (bytes(v)?.1, u64::MAX)
+        } else if let Some(v) = s.strip_prefix("<=").or_else(|| s.strip_prefix('≤')) {
+            (0, bytes(v)?.0)
+        } else if let Some(v) = s.strip_prefix('>') {
+            (bytes(v)?.0.checked_add(1)?, u64::MAX)
+        } else if let Some(v) = s.strip_prefix('<') {
+            (0, bytes(v)?.1.checked_sub(1)?)
+        } else {
+            let (floor, ceil) = bytes(s.strip_prefix('=').unwrap_or(s))?;
+            (ceil, floor)
+        };
+        (min <= max).then_some(Self::Size(min, max))
+    }
+
+    pub(super) fn has_size(&self) -> bool {
+        match self {
+            Self::Size(..) | Self::AnySize => true,
+            Self::Not(x) => x.has_size(),
+            Self::All(v) | Self::Any(v) => v.iter().any(Self::has_size),
+            _ => false,
+        }
     }
 
     // Each group is a list of alternatives, each alternative a conjunction.
@@ -136,6 +200,9 @@ impl<'a> Expr<'a> {
                             Self::Parent(p.replace('/', "\\"))
                         }
                         _ if word.contains(['\\', '/']) => Self::Full(word.replace('/', "\\")),
+                        _ if word.starts_with("size:") || word.starts_with("大小:") => {
+                            Self::size_filter(word.split_once(':')?.1).unwrap_or(Self::Empty)
+                        }
                         _ if word.starts_with("ext:") || word.starts_with("后缀:") => {
                             let ext = word.split_once(':')?.1.trim_start_matches('.');
                             if ext.is_empty() {
@@ -233,6 +300,8 @@ impl<'a> Expr<'a> {
                         && entry.lower().starts_with(tail))
                 .then_some(0)
             }
+            Self::AnySize => Some(0),
+            Self::Size(lo, hi) => (*lo..=*hi).contains(&entry.size()?).then_some(0),
             Self::Kind(s) => {
                 let ext = entry.lower().rsplit_once('.').map_or("", |(_, e)| e);
                 let file = entry.size().is_some();

@@ -450,6 +450,8 @@ unsafe fn close_prefs(h: HWND, save: bool) {
             }
             let aliases = d.data.language != u.shared.read().unwrap().language
                 || d.data.commands != u.shared.read().unwrap().commands;
+            let size_filter_changed =
+                d.data.search_min_bytes != u.shared.read().unwrap().search_min_bytes;
             let reschedule = d.data.schedules != u.shared.read().unwrap().schedules;
             let refresh = !d.data.same_index(&u.shared.read().unwrap());
             let m = if u.dock.is_some() {
@@ -472,7 +474,10 @@ unsafe fn close_prefs(h: HWND, save: bool) {
                 u.query = Query::default();
                 u.issue();
                 changed = true;
-            } else if !refresh && aliases && u.dock.is_none() && !u.query.term.trim().is_empty() {
+            } else if !refresh
+                && (size_filter_changed || (aliases && u.dock.is_none()))
+                && !u.query.term.trim().is_empty()
+            {
                 u.issue();
             } else {
                 u.rebuild_home();
@@ -642,6 +647,7 @@ unsafe fn click(h: HWND, x: i32, y: i32, double: bool) {
         Target::Cancel => close_prefs(h, false),
         Target::Done => close_prefs(h, true),
         Target::Schedule(i) => preferences::schedule(h, i),
+        Target::SearchMinimum => preferences::search_minimum(h),
         Target::Language(_) => {
             ui(|u| u.draft().action(t));
             SetWindowTextW(h, wide_msg!(PrefsTitle));
@@ -1103,6 +1109,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 | Target::Star
                 | Target::Manage
                 | Target::Schedule(_)
+                | Target::SearchMinimum
                 | Target::LanguageMenu
                 | Target::Language(_)
                 | Target::Reindex

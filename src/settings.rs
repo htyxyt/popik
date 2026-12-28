@@ -100,6 +100,8 @@ pub struct Settings {
     pub managers: Managers,
     pub folders: Vec<PathBuf>,
     pub excluded: Vec<PathBuf>,
+    // Query preference only. Keep snapshots and watchers independent of it.
+    pub search_min_bytes: u64,
     pub schedules: Vec<(PathBuf, Plan)>,
     pub disabled_roots: Vec<PathBuf>,
     pub favorites: Vec<crate::favorites::Favorite>,
@@ -185,6 +187,8 @@ fn persisted_settings_and_migration() {
     assert_eq!(s.companion, Companion::default());
     let legacy: Settings = serde_json::from_str(r#"{"mode":"Files"}"#).unwrap();
     assert_eq!(legacy.companion.mode, Mode::Quick);
+    assert_eq!(legacy.search_min_bytes, 0);
+    s.search_min_bytes = 4096;
     assert_eq!(legacy.language, crate::i18n::Language::ZhCn);
     assert_eq!(s.file_window, FileWindow::AutoHide);
     s.file_window = FileWindow::Topmost;

@@ -20,6 +20,10 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         39 => ui(|u| u.busy) as isize,
         40 => key(h, VK_F5, 0) as isize,
         47 => ui(|u| u.renaming.is_some()) as isize,
+        48 => ui(|u| {
+            u.draft().data.search_min_bytes = l as u64;
+            1
+        }),
         42 => ui(|u| u.draft().scroll_y as isize),
         46 => {
             ui(|u| u.dock.is_some() && u.current_hit().is_some_and(|p| p.size().is_some())) as isize
@@ -307,7 +311,7 @@ fn attached_picker() {
                 PostMessageW(owner, WM_CANCELMODE, 0, 0);
             }
             assert!(arrived, "Ctrl+G favorite navigation");
-            search("ＧＷＣＧＱ　＊。txt");
+            search("ＧＷＣＧＱ　＊。txt　大小：＜１ＫＢ");
             assert_eq!(SendMessageW(h, INSPECT, 9, 8), 1);
             arrows(h, edit);
             SendMessageW(h, INSPECT, 11, 0);
@@ -667,6 +671,20 @@ fn search_window() {
                 assert_eq!(get(4), 1);
                 PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 0);
                 wait(|| get(4) == 0 && get(0) == 0);
+                SetWindowTextW(edit, w!("实验"));
+                wait(|| get(8) == 0 && get(2) == 6);
+                SendMessageW(h, PREFS, 0, 0);
+                SendMessageW(h, INSPECT, 48, 10240);
+                click(730, 513);
+                wait(|| get(8) == 0 && get(2) == 4 && get(21) == 128);
+                SetWindowTextW(edit, w!("实验 大小：１ＫＢ～１０ＫＢ"));
+                wait(|| get(8) == 0 && get(2) == 2);
+                SetWindowTextW(edit, w!("实验"));
+                wait(|| get(8) == 0 && get(2) == 4);
+                SendMessageW(h, PREFS, 0, 0);
+                SendMessageW(h, INSPECT, 48, 0);
+                click(730, 513);
+                wait(|| get(8) == 0 && get(2) == 6);
                 SetWindowTextW(edit, w!("pwsh"));
                 wait(|| get(16) == 1 && get(8) == 0 && get(0) > 0);
                 snap(14);

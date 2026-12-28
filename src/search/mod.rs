@@ -33,6 +33,7 @@ pub enum Column {
 pub struct Query {
     pub term: String,
     pub attached: bool,
+    pub min_bytes: u64,
     pub sort: Option<(Column, bool)>,
 }
 impl Query {
@@ -58,6 +59,7 @@ fn query(entries: &[Entry], q: &Query) -> Vec<Hit> {
 struct Matcher {
     term: String,
     candidates: Vec<usize>,
+    min_bytes: u64,
 }
 impl Matcher {
     #[cfg(test)]
@@ -100,7 +102,15 @@ impl Matcher {
         let boost = !q.attached && q.sort.is_none() && plain;
         // Scans and cached candidates both visit rows in snapshot order.
         // Within a (rank, length) group that is already the final tie order.
-        let prefix = plain && !self.term.is_empty() && text.starts_with(&self.term);
+        let min_bytes = if q.min_bytes != 0 && expr.has_size() {
+            0
+        } else {
+            q.min_bytes
+        };
+        let prefix = plain
+            && self.min_bytes == min_bytes
+            && !self.term.is_empty()
+            && text.starts_with(&self.term);
         let word = match &expr {
             Expr::Plain(words) if entries.len() >= 512 => {
                 words.iter().rev().find(|s| s.len() >= 2).copied()
@@ -120,6 +130,14 @@ impl Matcher {
                 } else {
                     0
                 };
+                // Apply the default only to ordinary files. Explicit size
+                // predicates use the complete index, including small shortcuts.
+                if min_bytes != 0
+                    && e.size().is_some_and(|n| n < min_bytes)
+                    && e.kind() == Kind::File
+                {
+                    return;
+                }
                 let key = if q.sort.is_some() {
                     (0, 0)
                 } else {
@@ -202,6 +220,7 @@ impl Matcher {
         // Save narrowing candidates now so they don't need a second sort.
         if plain && (entries.len() < 4096 || count <= entries.len() / 3) {
             self.term = text;
+            self.min_bytes = min_bytes;
             self.candidates.clone_from(&ids);
             if !self.candidates.is_sorted() {
                 self.candidates.sort_unstable();
@@ -641,6 +660,91 @@ mod tests {
         )
     }
     #[test]
+    fn search_minimum_is_reversible_and_applies_to_both_windows() {
+        let items: Vec<_> = [
+            ("lab.txt", 0),
+            ("lab.md", 1023),
+            ("lab.pdf", 1024),
+            ("lab.lnk", 42),
+            ("lab.exe", 300),
+            ("lab", 0),
+        ]
+        .into_iter()
+        .map(|(name, size)| Entry::new(name.into(), name == "lab", 0, size))
+        .collect();
+        for attached in [false, true] {
+            let mut matcher = Matcher::default();
+            let mut q = Query {
+                term: "lab".into(),
+                attached,
+                min_bytes: 1024,
+                ..Default::default()
+            };
+            let hits = matcher.run(&items, &q);
+            assert_eq!(hits.len(), 4);
+            assert!(
+                hits.iter()
+                    .all(|h| !matches!(h.name(), "lab.txt" | "lab.md"))
+            );
+            q.min_bytes = 0;
+            assert_eq!(matcher.run(&items, &q).len(), 6);
+            q.min_bytes = 2048;
+            assert_eq!(matcher.run(&items, &q).len(), 3);
+            for (term, n) in [
+                ("lab size:any", 6),
+                ("lab 大小：不限", 6),
+                ("lab size:0", 1),
+                ("lab size:<1kb", 4),
+                ("lab 大小：＜１ＫＢ 后缀：ＭＤ", 1),
+                ("lab (size:0 OR ext:pdf)", 2),
+                ("lab NOT size:>=1kb", 5),
+                ("lab size:0..1kb", 5),
+                ("lab size:>1kb", 0),
+            ] {
+                q.term = term.into();
+                assert_eq!(matcher.run(&items, &q).len(), n, "{term}");
+            }
+        }
+    }
+    #[test]
+    fn size_bounds_units_and_width() {
+        let items: Vec<_> = [
+            0, 1, 1023, 1024, 1126, 1127, 1536, 10240, 1048576, 5242880, 5242881,
+        ]
+        .into_iter()
+        .map(|size| Entry::new(format!(r"D:\lab\data{size}.pdf").into(), false, 0, size))
+        .collect();
+        for (term, n) in [
+            ("大小：＞＝１０ＫＢ", 4),
+            ("大小：≥１０ＫＢ", 4),
+            ("ＳＩＺＥ：＜＝１ＫｉＢ", 4),
+            ("大小：≤１ＫＢ", 4),
+            ("大小：１ＭＢ。。５ＭＢ", 2),
+            ("大小：１ＭＢ～５ＭＢ", 2),
+            ("size:1mb..5mb", 2),
+            ("size:1.5KB", 1),
+            ("size:1.1kb", 0),
+            ("size:<1.1kb", 5),
+            ("size:>=1.1kb", 6),
+            ("size:1字节", 1),
+            ("data path:lab ext:pdf size:>1kb size:<1mb", 4),
+            ("size:1kb..0", 0),
+            ("size:wrong", 0),
+            ("size:18446744073709551615tb", 0),
+            ("size:>18446744073709551615", 0),
+            ("size:<0", 0),
+        ] {
+            let q = Query {
+                term: term.into(),
+                sort: Some((Column::Size, false)),
+                ..Default::default()
+            };
+            let result = query(&items, &q);
+            assert_eq!(result.len(), n, "{term}");
+            assert!(result.is_sorted_by_key(|h| h.size()));
+        }
+    }
+    #[test]
     fn pinyin() {
         assert_eq!(find("SYSJ")[0].title(), "实验数据.xlsx");
         assert_eq!(find("weixin")[0].kind(), Kind::Application);
@@ -1049,6 +1153,7 @@ mod tests {
                     term: term.into(),
                     sort,
                     attached: true,
+                    ..Default::default()
                 };
                 let ids = Matcher::default()
                     .rank_with(&snapshot, &q, &|| false, 4)
@@ -1145,6 +1250,7 @@ mod tests {
                     term: term.into(),
                     sort,
                     attached: true,
+                    ..Default::default()
                 };
                 // An equivalent disjunction forces row-by-row evaluation.
                 let reference = Query {

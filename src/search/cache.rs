@@ -518,6 +518,7 @@ mod tests {
         let settings = Settings {
             folders: vec![root.clone()],
             excluded: vec![ignored.clone()],
+            search_min_bytes: 1024,
             ..Default::default()
         };
         let shared: Shared = Arc::new(RwLock::new(Arc::new(settings.clone())));
@@ -545,6 +546,14 @@ mod tests {
             .hits
             .unwrap()
         };
+        engine.find(Query {
+            term: "sysj".into(),
+            min_bytes: 1024,
+            ..Default::default()
+        });
+        let filtered = next(&engine, |p| p.query.min_bytes == 1024 && p.hits.is_some());
+        assert_eq!(filtered.count, 2);
+        assert!(filtered.hits.unwrap().is_empty());
         let hits = find("sysj");
         assert_eq!(hits.len(), 1);
         assert_eq!(
@@ -563,7 +572,8 @@ mod tests {
         let live = root.join("实时.txt");
         fs::write(&live, b"live").unwrap();
         engine.find(Query {
-            term: "实时".into(),
+            term: "实时 大小：≤４Ｂ".into(),
+            min_bytes: 1024,
             ..Default::default()
         });
         let p = next(&engine, |p| {

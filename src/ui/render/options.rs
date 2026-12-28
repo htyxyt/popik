@@ -87,6 +87,21 @@ impl Painter {
                 if on { BLUE } else { SUB },
             );
         }
+        let hot = u.hover == Target::SearchMinimum;
+        self.right(
+            crate::i18n::Msg::SearchMinimum.text(),
+            box_at(494, 117, 155, 36),
+            TEXT,
+            SUB,
+        );
+        self.shape(
+            box_at(660, 117, 112, 36),
+            8.,
+            if hot { TINT } else { WHITE },
+            Some(if hot { BLUE } else { LINE }),
+        );
+        self.center(&d.minimum_label(), box_at(662, 117, 83, 36), TEXT, INK);
+        self.center("\u{e70d}", box_at(742, 118, 24, 34), 6, BLUE);
         if d.count() == 0 {
             self.center(
                 if d.excluding {
@@ -183,6 +198,10 @@ impl Painter {
             self.text(
                 if !d.data.same_index(&u.shared.read().unwrap()) {
                     crate::i18n::Msg::ScopeSave.text()
+                } else if u.hover == Target::SearchMinimum
+                    || d.data.search_min_bytes != u.shared.read().unwrap().search_min_bytes
+                {
+                    crate::i18n::Msg::MinimumHint.text()
                 } else if d.excluding {
                     crate::i18n::Msg::ExcludeTip.text()
                 } else {

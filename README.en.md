@@ -65,7 +65,14 @@ Search includes the full filename and extension. Spaces mean AND. Common full-wi
 | `"lab notes"` | A phrase including spaces |
 | `sensor (hot OR cold) NOT draft` | Grouped alternatives and exclusions |
 | `path:papers report` | Parent path contains papers and filename matches report |
+| `report size:>10MB` | Files larger than 10 MiB with report in the name |
+| `size:1MB..5MB` or `size:1MB~5MB` | Between 1 and 5 MiB, inclusive |
+| `size:<=10KB ext:txt` | TXT files up to 10 KiB |
 | `dir:lab`, `file:report`, `app:code` | Folders, files or applications |
+
+Use **Settings → Indexing → Min. size in search** to hide small files in main and companion searches. The default is **Any size**. Saving applies the filter immediately. Small files remain indexed and updated. Folders, apps, shortcuts and the favorites shown for an empty query stay visible.
+
+Explicit `size:` or `大小：` conditions override the default minimum for the current query. Use `>`, `>=`, `<`, `<=`, `≥`, `≤`, an exact size or an inclusive range. Bare numbers count bytes. KB, MB, GB and TB use powers of 1024. Include a unit on each endpoint. Use `size:0` to find empty files or `size:any` to include all sizes.
 
 Search highlights matches and prioritizes apps for ordinary main-window queries. Local commands can be customized. The result menu supports navigation, favorites, copying paths, cut, copy, paste and rename. Favorites separate files from folders and distinguish optional Windows favorites from Popik's own.
 

@@ -46,6 +46,9 @@ impl Draft {
             .enumerate()
             .filter(|(_, f)| f.folder != self.favorite_files)
     }
+    pub fn minimum_label(&self) -> String {
+        minimum_label(self.data.search_min_bytes)
+    }
     pub fn fixed(&self) -> usize {
         if self.excluding {
             0
@@ -199,6 +202,7 @@ impl Draft {
                 return match x {
                     LEFT..344 => Target::Excluded(false),
                     350..480 => Target::Excluded(true),
+                    494..RIGHT => Target::SearchMinimum,
                     _ => Target::None,
                 };
             }
@@ -621,6 +625,11 @@ fn index_actions_keep_exclusions_separate() {
     };
     let click = |d: &mut Draft, x, y| d.action(d.at(810, x, y));
     assert_eq!(d.at(810, 580, 190), Target::Schedule(0));
+    assert_eq!(d.at(810, 685, 129), Target::SearchMinimum);
+    let saved = d.data.clone();
+    d.data.search_min_bytes = 1024;
+    assert!(saved.same_index(&d.data));
+    assert_eq!(d.minimum_label(), "1 KiB");
     click(&mut d, 740, 192);
     assert_eq!(d.data.disabled_roots.len(), 1);
     click(&mut d, 740, 192);
@@ -638,6 +647,55 @@ fn index_actions_keep_exclusions_separate() {
     assert_eq!(d.count(), 2);
     click(&mut d, 740, 240);
     assert_eq!(d.count(), 1);
+}
+
+fn minimum_label(n: u64) -> String {
+    match n {
+        0 => crate::i18n::Msg::NoMinimum.text().into(),
+        n if n.is_multiple_of(1 << 20) => format!("{} MiB", n >> 20),
+        n if n.is_multiple_of(1024) => format!("{} KiB", n >> 10),
+        _ => format!("{n} B"),
+    }
+}
+
+pub(super) unsafe fn search_minimum(h: HWND) {
+    const SIZES: [u64; 11] = [
+        0, 1, 512, 1024, 2048, 4096, 10240, 32768, 102400, 512000, 1048576,
+    ];
+    let current = ui(|u| u.draft().data.search_min_bytes);
+    let menu = CreatePopupMenu();
+    if menu.is_null() {
+        return;
+    }
+    for (i, &n) in SIZES.iter().enumerate() {
+        AppendMenuW(
+            menu,
+            if current == n { MF_CHECKED } else { 0 },
+            i + 1,
+            wide(&minimum_label(n)).as_ptr(),
+        );
+    }
+    let mut point = POINT::default();
+    GetCursorPos(&mut point);
+    let id = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON,
+        point.x,
+        point.y,
+        0,
+        h,
+        null_mut(),
+    );
+    DestroyMenu(menu);
+    if id > 0
+        && let Some(&n) = SIZES.get(id as usize - 1)
+    {
+        ui(|u| {
+            if let Some(d) = &mut u.preferences {
+                d.data.search_min_bytes = n;
+            }
+        });
+    }
 }
 
 // Native menus inherit keyboard navigation and scale with system DPI.

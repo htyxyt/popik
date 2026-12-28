@@ -201,6 +201,7 @@ pub enum Target {
     FavoriteFiles(bool),
     Excluded(bool),
     Reindex,
+    SearchMinimum,
     Schedule(usize),
     LanguageMenu,
     DismissLanguage,

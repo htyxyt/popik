@@ -24,6 +24,7 @@ impl Ui {
     }
     pub(super) fn issue(&mut self) {
         self.query.attached = self.dock.is_some();
+        self.query.min_bytes = self.shared.read().unwrap().search_min_bytes;
         self.pending = true;
         if let Some(d) = &mut self.dock {
             d.failed = false;

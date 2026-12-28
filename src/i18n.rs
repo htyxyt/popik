@@ -79,6 +79,9 @@ catalog! {
     Keys => "快捷键", "Shortcuts";
     Commands => "快捷指令", "Commands";
     Index => "索引管理", "Indexing";
+    SearchMinimum => "搜索最小文件大小", "Min. size in search";
+    NoMinimum => "不限", "Any size";
+    MinimumHint => "仅筛选搜索结果，保留文件夹和应用。输入 size: 可指定大小范围。", "Filters results only. Folders and apps stay visible. Use size: for a specific range.";
     Favorites => "收藏夹", "Favorites";
     Managers => "文件管理器", "File managers";
     KeywordRule => "指令请用 1–32 个字母、数字、汉字、短横线或下划线", "Use 1–32 letters, numbers, Chinese characters, hyphens or underscores";
