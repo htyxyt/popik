@@ -1,6 +1,9 @@
 use super::class;
 use std::{path::Path, ptr::null_mut, thread::sleep, time::Duration};
-use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows_sys::Win32::{
+    Foundation::*,
+    UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
+};
 
 pub(super) fn children(hwnd: HWND) -> Vec<HWND> {
     unsafe extern "system" fn visit(child: HWND, p: LPARAM) -> i32 {
@@ -53,7 +56,56 @@ pub(super) fn send(h: HWND, msg: u32, w: usize, l: isize) -> Option<usize> {
         .then_some(r)
 }
 
-// Never send system-wide keystrokes or touch the file-name edit.
+// The shell leaves keyboard focus on the address toolbar after Enter.
+// That control consumes Escape, preventing the dialog from cancelling.
+// Return focus only if our address edit has just turned back into a toolbar.
+fn restore_focus(dialog: HWND, band: HWND, edit: HWND, previous: HWND, current: impl Fn() -> bool) {
+    unsafe {
+        for _ in 0..12 {
+            sleep(Duration::from_millis(5));
+            if !current() || IsChild(dialog, band) == 0 {
+                return;
+            }
+            let focused = focus(dialog);
+            if focused == edit || focused.is_null() {
+                continue;
+            }
+            if IsChild(band, focused) == 0 || class(focused) != "ToolbarWindow32" {
+                return;
+            }
+            let usable = |c| {
+                c != band
+                    && IsChild(dialog, c) != 0
+                    && IsChild(band, c) == 0
+                    && IsWindowVisible(c) != 0
+                    && IsWindowEnabled(c) != 0
+            };
+            let target = if usable(previous) {
+                previous
+            } else if let Some(name) = children(dialog).into_iter().find(|&c| {
+                GetDlgCtrlID(c) == 1148
+                    && class(c) == "Edit"
+                    && class(GetParent(c)) == "ComboBox"
+                    && usable(c)
+            }) {
+                name
+            } else {
+                return;
+            };
+            if current()
+                && IsChild(dialog, band) != 0
+                && IsChild(band, focused) != 0
+                && focus(dialog) == focused
+                && usable(target)
+            {
+                PostMessageW(dialog, WM_NEXTDLGCTL, target as usize, 1);
+            }
+            return;
+        }
+    }
+}
+
+// Never send system-wide keystrokes or change the file-name text.
 pub(super) fn navigate(dialog: HWND, band: HWND, path: &Path, current: impl Fn() -> bool) -> bool {
     use std::os::windows::ffi::OsStrExt;
     if !path.is_absolute() || !path.is_dir() || !current() {
@@ -64,7 +116,10 @@ pub(super) fn navigate(dialog: HWND, band: HWND, path: &Path, current: impl Fn()
         if IsChild(dialog, band) == 0 || class(band) != "Address Band Root" {
             return false;
         }
-        PostMessageW(dialog, WM_SYSCHAR, b'd' as usize, 0x20000001);
+        let previous = focus(dialog);
+        if PostMessageW(dialog, WM_SYSCHAR, b'd' as usize, 0x20000001) == 0 {
+            return false;
+        }
         for attempt in 0..17 {
             sleep(Duration::from_millis(if attempt == 0 { 5 } else { 20 }));
             if !current() {
@@ -87,7 +142,11 @@ pub(super) fn navigate(dialog: HWND, band: HWND, path: &Path, current: impl Fn()
             {
                 return false;
             }
-            return PostMessageW(edit, WM_KEYDOWN, 13, 0x001c0001) != 0;
+            if PostMessageW(edit, WM_KEYDOWN, 13, 0x001c0001) == 0 {
+                return false;
+            }
+            restore_focus(dialog, band, edit, previous, current);
+            return true;
         }
     }
     false
@@ -98,6 +157,7 @@ pub(crate) mod tests {
     use super::*;
     use windows::Win32::{System::Com::*, UI::Shell::*};
     use windows_sys::Win32::System::StationsAndDesktops::*;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
     use windows_sys::core::w;
 
     #[test]
@@ -352,6 +412,7 @@ pub(crate) mod tests {
                 picker
                     .SetTitle(windows::core::w!("Popik test picker"))
                     .unwrap();
+                let test_escape = sources.is_empty();
                 let t = std::thread::spawn(move || {
                     assert_ne!(SetThreadDesktop(d as HDESK), 0);
                     let mut h = null_mut();
@@ -512,11 +573,42 @@ pub(crate) mod tests {
                         })
                     };
                     let checked = sent && (!sources.is_empty() || check_picker(h, &target));
+                    if checked && test_escape {
+                        // Deliver exactly one Escape to the host's focused child.
+                        // A stuck dialog is closed below for cleanup only.
+                        sleep(Duration::from_millis(60));
+                        let control = focus(h);
+                        if IsChild(h, control) != 0 {
+                            PostMessageW(control, WM_KEYDOWN, VK_ESCAPE as usize, 0x00010001);
+                            PostMessageW(
+                                control,
+                                WM_KEYUP,
+                                VK_ESCAPE as usize,
+                                0xc0010001u32 as isize,
+                            );
+                            for _ in 0..60 {
+                                if IsWindowVisible(h) == 0 {
+                                    return true;
+                                }
+                                sleep(Duration::from_millis(10));
+                            }
+                        }
+                        eprintln!(
+                            "Esc did not cancel the picker, focus was {}",
+                            class(control)
+                        );
+                    }
                     PostMessageW(h, WM_CLOSE, 0, 0);
-                    checked
+                    checked && !test_escape
                 });
-                let _ = picker.Show(None);
+                let result = picker.Show(None);
                 assert!(t.join().unwrap());
+                if test_escape {
+                    assert_eq!(
+                        result.unwrap_err().code(),
+                        windows::core::HRESULT::from_win32(ERROR_CANCELLED)
+                    );
+                }
             }
             CoUninitialize();
         }

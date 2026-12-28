@@ -53,6 +53,8 @@ Use a bar below the dialog or a panel beside it. Both follow the dialog as it mo
 
 In a companion, `Enter` enters a folder or submits the selected file to the host application's Open dialog. **The application may immediately send or upload the file.** Press `Ctrl + Enter` to navigate without submitting. Save As dialogs and unconfirmed dialog types only navigate.
 
+After a folder jump, press `Esc` in the focused Open or Save As dialog to cancel it. If you are typing in the companion, the first `Esc` clears the search and returns focus to the dialog.
+
 ## Search syntax
 
 Search includes the full filename and extension. Spaces mean AND. Filter keywords are English only and case-insensitive. Letters, digits, punctuation and operators can be full-width or half-width.
