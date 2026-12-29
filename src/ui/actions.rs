@@ -8,7 +8,8 @@ use windows::{
         Foundation::HWND as Owner,
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
         UI::Shell::{
-            FOF_ALLOWUNDO, FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
+            FOF_ALLOWUNDO, FOF_WANTNUKEWARNING, FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE,
+            FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
         },
     },
     core::{PCWSTR, Result},
@@ -23,6 +24,8 @@ pub const COPY: i32 = 5;
 pub const PASTE: i32 = 6;
 pub const RENAME: i32 = 7;
 pub const PATH: i32 = 8;
+pub const DELETE: i32 = 9;
+pub const PROPERTIES: i32 = 10;
 
 fn encoded(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
@@ -185,6 +188,17 @@ unsafe fn rename(h: HWND, old: &Path, name: &str) -> Result<()> {
     op.PerformOperations()
 }
 
+unsafe fn recycle(h: HWND, path: &Path) -> Result<()> {
+    let source = item(path)?;
+    let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
+    op.SetOwnerWindow(Owner(h))?;
+    op.SetOperationFlags(
+        FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_ALLOWUNDO | FOF_WANTNUKEWARNING,
+    )?;
+    op.DeleteItem(&source, None)?;
+    op.PerformOperations()
+}
+
 pub unsafe fn apply(h: HWND, hit: search::Hit, action: i32) {
     let mut path = hit.path();
     if action == RENAME {
@@ -210,10 +224,30 @@ pub unsafe fn apply(h: HWND, hit: search::Hit, action: i32) {
         path.pop();
     }
     ui(|u| u.picking = true);
-    let ok = if action == PASTE {
-        paste(h, &path)
-    } else {
-        write_clip(h, &path, action)
+    let ok = match action {
+        PASTE => paste(h, &path),
+        PROPERTIES => {
+            SHObjectProperties(h, SHOP_FILEPATH as u32, encoded(&path).as_ptr(), null_mut()) != 0
+        }
+        DELETE => {
+            let prompt = wide(&msg_format!(ConfirmDelete, path.display()));
+            if path.file_name().is_none() || hit.kind() == Kind::Command {
+                false
+            } else if MessageBoxW(
+                h,
+                prompt.as_ptr(),
+                w!("Popik"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+            ) != IDYES
+            {
+                true
+            } else {
+                let result = recycle(h, &path);
+                search::probe_missing(ui(|u| u.search.tx.clone()), path.clone());
+                result.is_ok()
+            }
+        }
+        _ => write_clip(h, &path, action),
     };
     if !ok {
         MessageBoxW(h, wide_msg!(ActionError), w!("Popik"), MB_ICONWARNING);

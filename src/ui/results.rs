@@ -1,6 +1,22 @@
 //! Dispatch result actions against the original selection and picker.
 use super::*;
 
+pub(super) struct MenuItem {
+    pub id: i32,
+    pub label: crate::i18n::Msg,
+    pub key: String,
+    pub glyph: &'static str,
+    pub disabled: bool,
+}
+
+pub(super) fn group_gap(action: i32) -> i32 {
+    if matches!(action, actions::CUT | actions::RENAME) {
+        8
+    } else {
+        0
+    }
+}
+
 pub(super) unsafe fn activate(h: HWND, locate: bool) {
     let Some(p) = ui(|u| u.current_hit()) else {
         return;
@@ -39,77 +55,118 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
         return;
     }
     let attached = ui(|u| u.dock.as_ref().map(|d| d.picker));
-    if attached.is_none() || path.size().is_none() {
-        AppendMenuW(
-            menu,
-            0,
-            1,
-            if attached.is_some() {
-                wide_msg!(EnterFolder)
-            } else {
-                wide_msg!(EnterFile)
-            },
-        );
-    }
-    AppendMenuW(
-        menu,
-        0,
-        2,
-        wide(&msg_format!(LocateItem, binding(keys::LOCATE).label())).as_ptr(),
-    );
-    AppendMenuW(
-        menu,
-        0,
-        3,
-        wide(&format!(
-            "{}\t{}",
-            if ui(|u| u.starred(&path)) {
-                crate::i18n::Msg::Unstar.text()
-            } else {
-                crate::i18n::Msg::AddStar.text()
-            },
-            binding(keys::STAR).label()
-        ))
-        .as_ptr(),
-    );
-    AppendMenuW(menu, MF_SEPARATOR, 0, null_mut());
-    let label = |id: usize| {
+    use crate::i18n::Msg;
+    let starred = ui(|u| u.starred(&path));
+    let shortcut = |id| {
         let key = binding(id);
-        let name = keys::LABELS[id].text();
         if key.1 == 0 {
-            wide(name)
+            String::new()
         } else {
-            wide(&format!("{}\t{}", name, key.label()))
+            key.label()
         }
     };
-    if path.kind() != Kind::Command {
-        let root = path.path().file_name().is_none();
-        let locked = if root { MF_GRAYED } else { 0 };
-        AppendMenuW(menu, locked, actions::CUT as usize, wide_msg!(Cut));
-        AppendMenuW(menu, 0, actions::COPY as usize, wide_msg!(Copy));
-        AppendMenuW(
-            menu,
-            0,
-            actions::PASTE as usize,
-            if path.size().is_none() {
-                wide_msg!(PasteFolder)
+    let mut items = Vec::new();
+    let mut add = |id, label, key, glyph, disabled| {
+        items.push(MenuItem {
+            id,
+            label,
+            key,
+            glyph,
+            disabled,
+        });
+    };
+    if attached.is_none() || path.size().is_none() {
+        add(
+            1,
+            if attached.is_some() {
+                Msg::EnterFolder
             } else {
-                wide_msg!(PasteParent)
+                Msg::EnterFile
             },
-        );
-        AppendMenuW(
-            menu,
-            locked,
-            actions::RENAME as usize,
-            label(keys::RENAME).as_ptr(),
+            "Enter".into(),
+            "\u{e8a7}",
+            false,
         );
     }
-    AppendMenuW(
-        menu,
-        0,
-        actions::PATH as usize,
-        label(keys::COPY_PATH).as_ptr(),
+    add(
+        2,
+        Msg::LocateItem,
+        shortcut(keys::LOCATE),
+        "\u{e8b7}",
+        false,
     );
+    add(
+        3,
+        if starred { Msg::Unstar } else { Msg::AddStar },
+        shortcut(keys::STAR),
+        if starred { "\u{e735}" } else { "\u{e734}" },
+        false,
+    );
+    let file = path.kind() != Kind::Command;
+    let root = path.path().file_name().is_none();
+    if file {
+        add(actions::CUT, Msg::Cut, String::new(), "\u{e8c6}", root);
+        add(actions::COPY, Msg::Copy, String::new(), "\u{e8c8}", false);
+        add(
+            actions::PASTE,
+            if path.size().is_none() {
+                Msg::PasteFolder
+            } else {
+                Msg::PasteParent
+            },
+            String::new(),
+            "\u{e77f}",
+            false,
+        );
+    }
+    add(
+        actions::PATH,
+        Msg::CopyPath,
+        shortcut(keys::COPY_PATH),
+        "\u{e71b}",
+        false,
+    );
+    if file {
+        add(
+            actions::RENAME,
+            Msg::Rename,
+            shortcut(keys::RENAME),
+            "\u{e8ac}",
+            root,
+        );
+        add(
+            actions::DELETE,
+            Msg::Delete,
+            String::new(),
+            "\u{e74d}",
+            root,
+        );
+        add(
+            actions::PROPERTIES,
+            Msg::Properties,
+            String::new(),
+            "\u{e946}",
+            false,
+        );
+    }
+    for item in &items {
+        let mut label = wide(item.label.text());
+        let info = MENUITEMINFOW {
+            cbSize: size_of::<MENUITEMINFOW>() as _,
+            fMask: MIIM_ID | MIIM_FTYPE | MIIM_STATE | MIIM_STRING,
+            fType: MFT_OWNERDRAW,
+            fState: if item.disabled {
+                MFS_DISABLED
+            } else {
+                MFS_ENABLED
+            },
+            wID: item.id as _,
+            dwTypeData: label.as_mut_ptr(),
+            ..Default::default()
+        };
+        InsertMenuItemW(menu, u32::MAX, 1, &info);
+    }
+    ui(|u| u.menu_items = items);
     let filter = SetWindowsHookExW(
         WH_MSGFILTER,
         Some(menu_filter),
@@ -132,12 +189,13 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
         UnhookWindowsHookEx(filter);
     }
     DestroyMenu(menu);
+    ui(|u| u.menu_items.clear());
     #[cfg(test)]
     if keyboard {
         super::gui_tests::MENU_RESULT.store(action, Ordering::SeqCst);
         return;
     }
-    if (actions::CUT..=actions::PATH).contains(&action) {
+    if (actions::CUT..=actions::PROPERTIES).contains(&action) {
         actions::apply(h, path, action);
         return;
     }
@@ -190,6 +248,7 @@ unsafe fn open_path(h: HWND, p: &std::path::Path, locate: bool) {
         open(&path)
     };
     if !ok {
+        search::probe_missing(ui(|u| u.search.tx.clone()), p.to_owned());
         MessageBoxW(h, wide_msg!(OpenError), w!("Popik"), MB_ICONWARNING);
     }
 }

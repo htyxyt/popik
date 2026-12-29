@@ -328,15 +328,23 @@ impl OpenFolders {
                 .as_ref()
                 .map(|s| s.choices(h as usize))
                 .unwrap_or_default()
+        } else if i == 0 {
+            explorer::choices(h)
+                .into_iter()
+                .map(|p| (Msg::ExplorerShort.text().to_owned(), p))
+                .collect()
         } else {
-            let label = if i == 0 {
-                Msg::ExplorerShort.text()
+            let label = ADAPTERS[i].name;
+            if matches!(label, "Files" | "OneCommander") {
+                automation::choices(h)
+                    .into_iter()
+                    .map(|p| (label.to_owned(), p))
+                    .collect()
             } else {
-                ADAPTERS[i].name
-            };
-            (ADAPTERS[i].read)(h)
-                .map(|p| vec![(label.to_owned(), p)])
-                .unwrap_or_default()
+                (ADAPTERS[i].read)(h)
+                    .map(|p| vec![(label.to_owned(), p)])
+                    .unwrap_or_default()
+            }
         };
         if owner(h) != Some(pid) {
             return vec![];

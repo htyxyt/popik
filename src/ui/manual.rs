@@ -85,6 +85,25 @@ pub unsafe fn request(h: HWND) {
     });
 }
 
+// Keep number shortcuts without putting window or item numbers in the labels.
+// The disabled header occupies position zero in this local menu.
+unsafe extern "system" fn shortcut(
+    h: HWND,
+    msg: u32,
+    w: usize,
+    l: isize,
+    _: usize,
+    count: usize,
+) -> isize {
+    if msg == WM_MENUCHAR {
+        let key = w & 0xffff;
+        if (49..=57).contains(&key) && key - 48 <= count {
+            return ((MNC_EXECUTE as isize) << 16) | (key - 48) as isize;
+        }
+    }
+    DefSubclassProc(h, msg, w, l)
+}
+
 pub unsafe fn show(h: HWND) {
     let Some((p, settings, rows)) = ui(|u| {
         let ready = u.manual.loading.as_ref()?.try_recv().ok()?;
@@ -115,15 +134,10 @@ pub unsafe fn show(h: HWND) {
         },
     );
     for (i, (label, path)) in rows.iter().enumerate() {
-        let prefix = if i < 9 {
-            format!("&{}    ", i + 1)
-        } else {
-            String::new()
-        };
-        let text = format!("{label}    {}", path.display())
+        let text = format!("{label}\t{}", path.display())
             .replace('&', "&&")
-            .replace(['\t', '\n', '\r'], " ");
-        AppendMenuW(menu, 0, i + 1, wide(&(prefix + &text)).as_ptr());
+            .replace(['\n', '\r'], " ");
+        AppendMenuW(menu, 0, i + 1, wide(&text).as_ptr());
     }
     // A local menu owner also works when the search companion is disabled.
     // Never use a foreign HWND as the owner of a popup menu.
@@ -151,6 +165,7 @@ pub unsafe fn show(h: HWND) {
     );
     let mut action = 0;
     if !owner.is_null() {
+        SetWindowSubclass(owner, Some(shortcut), 1, rows.len());
         SetForegroundWindow(owner);
         action = TrackPopupMenu(
             menu,

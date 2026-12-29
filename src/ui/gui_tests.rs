@@ -380,7 +380,17 @@ fn attached_picker() {
 unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
     let (edit, prefs) = ui(|u| (u.edit, u.preferences.is_some()));
     let mut bounds = RECT::default();
-    GetClientRect(h, &mut bounds);
+    let menu = if index == 29 {
+        let window = FindWindowW(w!("#32768"), null_mut());
+        if crate::providers::owner(window) != Some(std::process::id()) {
+            return Err(std::io::Error::other("no local menu"));
+        }
+        GetClientRect(window, &mut bounds);
+        Some(window)
+    } else {
+        GetClientRect(h, &mut bounds);
+        None
+    };
     let (w, hgt) = (bounds.right, bounds.bottom);
     let dc = GetDC(h);
     let mem = CreateCompatibleDC(dc);
@@ -401,38 +411,43 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         return Err(std::io::Error::last_os_error());
     }
     let old = SelectObject(mem, bitmap);
-    let drawn = ui(|u| {
-        // Illustrate the companion with fictitious paths, never a machine's test root.
-        let demo = matches!(index, 8 | 9).then(|| {
-            let mut entries = vec![search::Hit::new(
-                r"D:\示例\科研资料\高温传感器 实验记录.txt".into(),
-                false,
-                134426670000000000,
-                3210,
-            )];
-            if index == 9 {
-                entries = vec![
-                    search::Hit::new(r"D:\示例\科研资料".into(), true, 134426670000000000, 0),
-                    search::Hit::new(
-                        r"D:\示例\科研资料\高温传感器 实验记录.txt".into(),
-                        false,
-                        134426670000000000,
-                        3210,
-                    ),
-                ];
+    let drawn = if let Some(window) = menu {
+        SendMessageW(window, WM_PRINTCLIENT, mem as usize, PRF_CLIENT as isize);
+        true
+    } else {
+        ui(|u| {
+            // Illustrate the companion with fictitious paths, never a machine's test root.
+            let demo = matches!(index, 8 | 9).then(|| {
+                let mut entries = vec![search::Hit::new(
+                    r"D:\示例\科研资料\高温传感器 实验记录.txt".into(),
+                    false,
+                    134426670000000000,
+                    3210,
+                )];
+                if index == 9 {
+                    entries = vec![
+                        search::Hit::new(r"D:\示例\科研资料".into(), true, 134426670000000000, 0),
+                        search::Hit::new(
+                            r"D:\示例\科研资料\高温传感器 实验记录.txt".into(),
+                            false,
+                            134426670000000000,
+                            3210,
+                        ),
+                    ];
+                }
+                std::mem::replace(&mut u.hits, entries.into())
+            });
+            let ok = u
+                .painter
+                .as_ref()
+                .is_some_and(|p| p.draw(mem, w, hgt, u).is_ok());
+            if let Some(old) = demo {
+                u.hits = old;
             }
-            std::mem::replace(&mut u.hits, entries.into())
-        });
-        let ok = u
-            .painter
-            .as_ref()
-            .is_some_and(|p| p.draw(mem, w, hgt, u).is_ok());
-        if let Some(old) = demo {
-            u.hits = old;
-        }
-        ok
-    });
-    if !prefs {
+            ok
+        })
+    };
+    if !prefs && menu.is_none() {
         SetViewportOrgEx(mem, px(57), px(19), null_mut());
         SendMessageW(
             edit,
@@ -442,7 +457,7 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         );
     }
     let keyword = GetDlgItem(h, 2);
-    if prefs && IsWindowVisible(keyword) != 0 {
+    if menu.is_none() && prefs && IsWindowVisible(keyword) != 0 {
         SetViewportOrgEx(mem, px(234), px(158), null_mut());
         SendMessageW(
             keyword,
@@ -494,6 +509,7 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "more-managers-en",
         "managers-end",
         "priorities",
+        "result-menu",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -538,6 +554,9 @@ unsafe fn arrows(h: HWND, edit: HWND) {
     post(VK_RIGHT);
     wait(in_menu);
     post(VK_DOWN);
+    if SendMessageW(h, INSPECT, 13, 0) == 0 {
+        assert_eq!(SendMessageW(h, INSPECT, 9, 29), 1);
+    }
     post(VK_UP);
     post(VK_LEFT);
     wait(|| !in_menu() && MENU_RESULT.load(Ordering::SeqCst) == 0);
@@ -1055,7 +1074,7 @@ fn desktop_latency() {
             let _close = Closer(h);
             let get = |i| SendMessageW(h, INSPECT, i, 0);
             while get(8) != 0 {
-                assert!(start.elapsed().as_secs() < 90);
+                assert!(start.elapsed().as_secs() < if corpus == usize::MAX { 1800 } else { 90 });
                 thread::sleep(Duration::from_millis(5));
             }
             let count = get(21);
@@ -1066,6 +1085,7 @@ fn desktop_latency() {
             if corpus != usize::MAX {
                 assert_eq!(count, corpus as isize);
             }
+            counters("ready");
             let edit = GetDlgItem(h, 1);
             let toggle = || {
                 SendMessageW(h, WM_HOTKEY, 1, 0);
@@ -1101,6 +1121,7 @@ fn desktop_latency() {
                     }
                     if pass == 31 {
                         println!("term={term}, hits={}", get(2));
+                        counters(term);
                     }
                 }
             }
@@ -1130,6 +1151,12 @@ fn desktop_latency() {
                 wait(|| get(8) == 0 && get(2) == 2691);
             }
             counters("visible");
+            if corpus == usize::MAX {
+                SetWindowTextW(edit, w!("e"));
+                wait(|| get(8) == 0);
+                println!("common hits={}", get(2));
+                counters("common");
+            }
             toggle();
             thread::sleep(Duration::from_secs(1));
             let before = counters("hidden");

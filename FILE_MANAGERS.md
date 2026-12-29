@@ -23,7 +23,7 @@
 | Directory Opus | 默认读取活动文件面板的目录。自定义布局可在[标题选项](https://docs.dopus.com/doku.php?id=preferences:preferences_categories:file_displays:title_bar)中将 Custom title 设为 `%P` 作为备用来源。 |
 | Explorer++ | 优先读取可见地址栏。可在 [Options → Window](https://explorerplusplus.readthedocs.io/en/latest/menus/tools/options/window.html) 打开 Show full path in title bar，关闭标题中的用户名和权限标记，作为备用来源。 |
 | xplorer² 64 位 | 保持[地址栏](https://www.zabkat.com/newhelp.htm)可见。只读取可见地址控件里的唯一可识别本地路径。正在编辑但尚未提交的地址可能无法正确反映当前目录。 |
-| Files | 通过 Windows UI Automation 读取[导航工具栏](https://github.com/files-community/Files/blob/main/src/Files.App/UserControls/NavigationToolbar.xaml)中的 `CurrentPathGet`。分栏情况下如果有多个路径控件，请先用单栏。 |
+| Files | 通过 Windows UI Automation 读取[导航工具栏](https://github.com/files-community/Files/blob/main/src/Files.App/UserControls/NavigationToolbar.xaml)中的 `CurrentPathGet`。有多个路径控件时，自动跳转要求能确定唯一可见的路径控件。 |
 | OneCommander | 使用[作者的自动化示例](https://github.com/m1l/AutomationTest/blob/main/OCInteractionTest/OCInteractionTest/MainWindow.xaml.cs)中的 `CurrentPathGet` 读取活动面板路径。 |
 | FreeCommander XE | [工具 → 设置 → 查看 → 常规](https://freecommander.com/fchelpxe/en/SettingsView.html)中将主窗口标题 Main window title 设置为 `[path]`，确定后切换一次面板以刷新标题。 |
 | XYplorer | 使用[默认标题模板](https://www.xyplorer.com/download/XYplorer64Help.pdf)或将标题设为 `<path>`。不运行管理器脚本。 |
@@ -31,18 +31,19 @@
 | Q-Dir | 保持各窗格地址栏可见。在需要的窗格内单击文件列表或用 Tab 切换，然后切回系统对话框。记录焦点控件并核对窗格归属，不根据鼠标位置猜测。 |
 | Pulse | 读取 [Pulse v1 的当前目录共享数据](https://github.com/jimmgreen/pulse/blob/v1.0.64/src/common/picker_places_snapshot.h)和[来源窗口标识](https://github.com/jimmgreen/pulse/blob/v1.0.64/src/common/picker_selection_shared.h)。要求活动标签指向本地目录。设置页、过期或其他窗口的数据会被跳过。 |
 
-### Arke 多标签
+### 标签页与活动路径
 
-- 切换标签或分栏后，打开或切回系统文件对话框。Popik 会重新读取对应窗口的活动目录，即使窗口句柄没变。浏览 Arke 时不会抢回焦点或定时轮询。
-- 在对话框按 `Ctrl + G`，可直接选择后台标签或另一分栏的目录。每个窗口先列活动目录，`●` 标记当前分栏。多窗口时，Arke 后的编号是本次查询中的窗口顺序，标签和分栏编号沿用接口返回的顺序。重复路径只显示一次。
+- 切换标签或分栏后，打开或切回系统文件对话框。Popik 会重新读取对应窗口的活动目录，即使窗口句柄没变。所有启用的管理器都按这个规则处理。浏览时不会抢回焦点或定时轮询。
+- 在对话框按 `Ctrl + G`，每行仅显示来源和路径，重复目录合并，仍可按 1 至 9 选择前九项。Arke 展开所有文件夹标签和分栏。资源管理器列出 Windows Shell 公开的文件夹标签。Files 和 OneCommander 列出接口能读取的各个目录，其他管理器显示每个窗口当前可读的目录。
 - 仅使用接口返回的文件夹。主页、搜索结果、压缩包和远程协议页面会跳过。当前标签没有有效目录时，自动跳转不会改用其他标签。
 - 用 Arke 0.15.2 的独立双标签窗口测试了“打开”和“另存为”对话框。通过同一窗口切换两次标签，核对自动导航目标和原文件名，同时核对手动跳转列表中的两个目录。
+- Explorer++ 1.4 的双标签窗口也已测试在同一窗口依次切到两个目录再返回，核对了打开和另存为的目标、预填文件名和重复跳转。其余管理器尚未逐一实测多标签。
 
 ### 多栏与兼容性
 
 已分别用真实管理器窗口与标准“打开”“另存为”对话框验证。Q-Dir 12.92 测试四个不同目录，Arke、Directory Opus、FreeCommander XE、Double Commander 测试两个不同目录。后两项需要先启用完整路径标题。其他管理器已验证普通目录，尚未逐一覆盖所有分栏布局。Pulse 在切换目录后需要先发布新状态，如已启用管理器自身的自动跳转，建议只保留一处自动跟随。
 
-Files 与 OneCommander 只读取指定窗口、指定进程中的唯一目标控件，不改写地址。超时或结果有歧义时跳过本次导航。
+Files 与 OneCommander 只读取指定窗口、指定进程中的 CurrentPathGet 控件。自动跟随时，若提供多个控件，只有其中一个可见才会使用。手动列表可以展示多个路径。超时或活动路径有歧义时跳过自动导航。
 
 标题和控件读取受版本、主题、布局和自定义格式影响。回收站、搜索视图、压缩包、FTP、权限隔离窗口等不保证可用。可先在管理器中进入真实的本地目录，再打开系统文件对话框测试。若某项读不到目录，关闭该项即可继续使用其他来源和文件搜索。
 

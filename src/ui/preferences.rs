@@ -51,9 +51,7 @@ impl Draft {
         minimum_label(self.data.search_min_bytes)
     }
     pub fn fixed(&self) -> usize {
-        if self.excluding {
-            1
-        } else if self.priority {
+        if self.excluding || self.priority {
             0
         } else {
             self.sources.len()
@@ -61,11 +59,7 @@ impl Draft {
     }
     pub fn index_path(&self, i: usize) -> &std::path::Path {
         if self.excluding {
-            if i == 0 {
-                std::path::Path::new(r"…\Tencent Files\*\Image\Group2")
-            } else {
-                &self.data.excluded[i - 1]
-            }
+            &self.data.excluded[i]
         } else if i < self.fixed() {
             &self.sources[i]
         } else {
@@ -80,7 +74,7 @@ impl Draft {
                 if self.priority {
                     self.data.priorities.0.len()
                 } else if self.excluding {
-                    self.data.excluded.len() + 1
+                    self.data.excluded.len()
                 } else {
                     self.fixed() + self.data.folders.len()
                 }
@@ -326,11 +320,6 @@ impl Draft {
                 }
             }
             Target::Toggle(i) if self.page == Page::Folders && i < self.fixed() => {
-                if self.excluding {
-                    self.data.include_qq_group_images = !self.data.include_qq_group_images;
-                    self.focus = i;
-                    return;
-                }
                 let path = &self.sources[i];
                 let list = &mut self.data.disabled_roots;
                 if let Some(n) = list.iter().position(|p| p == path) {
@@ -346,7 +335,7 @@ impl Draft {
                     if self.priority {
                         self.data.priorities.0.remove(i);
                     } else if self.excluding {
-                        self.data.excluded.remove(i - 1);
+                        self.data.excluded.remove(i);
                     } else {
                         let path = self.data.folders.remove(i - n);
                         self.data.set_plan(path, settings::Plan::Auto);
@@ -712,14 +701,10 @@ fn index_actions_keep_exclusions_separate() {
     assert!(d.add(r"d:\实验".into()).is_err());
     click(&mut d, 380, 132);
     assert!(d.excluding);
-    assert_eq!(d.count(), 1);
-    click(&mut d, 740, 190);
-    assert!(d.data.include_qq_group_images);
-    click(&mut d, 740, 190);
-    assert!(!d.data.include_qq_group_images);
+    assert_eq!(d.count(), 0);
     d.add(r"D:\实验\输出".into()).unwrap();
     assert_eq!(d.at(810, 695, 85), Target::Reindex);
-    click(&mut d, 738, 246);
+    click(&mut d, 738, 190);
     assert!(d.data.excluded.is_empty());
     click(&mut d, 260, 131);
     assert_eq!(d.count(), 2);

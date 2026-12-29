@@ -13,31 +13,87 @@ pub(super) struct Explorer;
 
 impl FileManagerProvider for Explorer {
     fn active_folder(&self, h: HWND) -> Option<PathBuf> {
-        unsafe {
-            let shell: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
-            let mut candidates = Vec::new();
-            for i in 0..shell.Count().ok()? {
-                let Ok(item) = shell.Item(&VARIANT::from(i)) else {
-                    continue;
-                };
-                let Ok(browser) = item.cast::<IWebBrowser2>() else {
-                    continue;
-                };
-                if browser.HWND().is_ok_and(|w| w.0 as HWND == h) {
-                    if let Some(folder) = visible_folder(&browser, h) {
-                        return Some(folder);
-                    }
-                    candidates.push(browser);
-                }
-            }
-            // Some builds don't expose IFolderView. A URL is safe to use only
-            // when the window has exactly one candidate, never a guessed tab.
-            if let [one] = candidates.as_slice() {
-                return file_url(&one.LocationURL().ok()?.to_string());
+        let tabs = tabs(h, false)?;
+        active(&tabs).cloned()
+    }
+}
+
+struct Tab {
+    visible: bool,
+    folder: Option<PathBuf>,
+}
+
+fn active(tabs: &[Tab]) -> Option<&PathBuf> {
+    if let [one] = tabs {
+        return one.folder.as_ref();
+    }
+    let mut visible = tabs.iter().filter(|tab| tab.visible);
+    let tab = visible.next()?;
+    if visible.next().is_some() {
+        return None;
+    }
+    tab.folder.as_ref()
+}
+
+// Shell can expose several browser objects sharing one top-level window.
+// Visibility of the view, never COM enumeration order, identifies the active tab.
+fn tabs(h: HWND, manual: bool) -> Option<Vec<Tab>> {
+    unsafe {
+        let shell: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
+        let mut candidates = Vec::new();
+        for i in 0..shell.Count().ok()? {
+            let Ok(item) = shell.Item(&VARIANT::from(i)) else {
+                continue;
+            };
+            let Ok(browser) = item.cast::<IWebBrowser2>() else {
+                continue;
+            };
+            if browser.HWND().is_ok_and(|w| w.0 as HWND == h) {
+                candidates.push(browser);
             }
         }
-        None
+        let single = candidates.len() == 1;
+        Some(
+            candidates
+                .into_iter()
+                .map(|browser| {
+                    let view = shell_view(&browser, h);
+                    let visible = view.as_ref().is_some_and(|(_, v)| *v);
+                    let folder = if visible || manual || single {
+                        view.and_then(|(v, _)| folder_path(v))
+                            .or_else(|| file_url(&browser.LocationURL().ok()?.to_string()))
+                    } else {
+                        None
+                    };
+                    Tab { visible, folder }
+                })
+                .collect(),
+        )
     }
+}
+
+pub(super) fn choices(h: HWND) -> Vec<PathBuf> {
+    let mut tabs = tabs(h, true).unwrap_or_default();
+    tabs.sort_by_key(|tab| !tab.visible);
+    tabs.into_iter().filter_map(|tab| tab.folder).collect()
+}
+
+#[test]
+fn active_tab_requires_unambiguous_visibility() {
+    let tab = |visible, name: &str| Tab {
+        visible,
+        folder: Some(PathBuf::from(name)),
+    };
+    let mut pair = [tab(false, "first"), tab(true, "second")];
+    assert_eq!(active(&pair), pair[1].folder.as_ref());
+    pair[0].visible = true;
+    assert!(active(&pair).is_none());
+    pair[1].visible = false;
+    assert_eq!(active(&pair), pair[0].folder.as_ref());
+    pair[0].folder = None;
+    assert!(active(&pair).is_none());
+    pair[0].visible = false;
+    assert!(active(&pair).is_none());
 }
 
 fn file_url(url: &str) -> Option<PathBuf> {
@@ -69,15 +125,21 @@ fn folder_urls() {
     );
 }
 
-fn visible_folder(browser: &IWebBrowser2, window: HWND) -> Option<PathBuf> {
+fn shell_view(browser: &IWebBrowser2, window: HWND) -> Option<(IShellView, bool)> {
     unsafe {
         let service = browser.cast::<IServiceProvider>().ok()?;
         let shell: IShellBrowser = service.QueryService(&SID_STopLevelBrowser).ok()?;
         let view = shell.QueryActiveShellView().ok()?;
         let hwnd = view.GetWindow().ok()?.0;
-        if IsWindowVisible(hwnd) == 0 || GetAncestor(hwnd, GA_ROOT) != window {
+        if hwnd.is_null() || GetAncestor(hwnd, GA_ROOT) != window {
             return None;
         }
+        Some((view, IsWindowVisible(hwnd) != 0))
+    }
+}
+
+fn folder_path(view: IShellView) -> Option<PathBuf> {
+    unsafe {
         let folder: IPersistFolder2 = view.cast::<IFolderView>().ok()?.GetFolder().ok()?;
         let pidl = folder.GetCurFolder().ok()?;
         if pidl.is_null() {

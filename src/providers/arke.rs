@@ -55,34 +55,19 @@ impl Snapshot {
         folder(unique_match(&tab["panes"], |p| p["active"] == true)?)
     }
     // Manual navigation includes background tabs and both split-view layouts.
-    // Keep the original tab and pane numbers when moving active entries first.
     pub(super) fn choices(&self, hwnd: usize) -> Vec<(String, PathBuf)> {
         let Some(window) = self.window(hwnd) else {
             return vec![];
-        };
-        let windows = self.0["windows"].as_array().unwrap();
-        let source = if windows.len() > 1 {
-            let index = windows
-                .iter()
-                .position(|w| window_id(w) == Some(hwnd))
-                .unwrap();
-            format!("Arke {}", index + 1)
-        } else {
-            "Arke".to_owned()
         };
         let mut rows = Vec::new();
         for (tab_id, tab) in window["tabs"].as_array().into_iter().flatten().enumerate() {
             let Some(panes) = tab["panes"].as_array() else {
                 continue;
             };
-            for (pane_id, pane) in panes.iter().enumerate() {
+            for pane in panes {
                 let Some(path) = folder(pane) else {
                     continue;
                 };
-                let mut label = msg_format!(ArkeTab, source, tab_id + 1);
-                if panes.len() > 1 {
-                    label.push_str(&msg_format!(ArkePane, pane_id + 1));
-                }
                 let rank = if tab["active"] == true {
                     0
                 } else if tab["beside"] == true {
@@ -91,10 +76,7 @@ impl Snapshot {
                     2
                 };
                 let inactive = pane["active"] != true;
-                if rank == 0 && !inactive {
-                    label.push_str(" ●");
-                }
-                rows.push(((rank, tab_id, inactive), (label, path)));
+                rows.push(((rank, tab_id, inactive), ("Arke".to_owned(), path)));
             }
         }
         rows.sort_by_key(|r| r.0);
@@ -251,7 +233,7 @@ fn all_tabs_for_manual_jump_only_active_pane_for_auto() {
     let snapshot = parse(&state);
     assert_eq!(snapshot.active(170), Some(r"D:\C".into()));
     let labels = snapshot.choices(170);
-    assert!(labels[0].0.ends_with('●'));
+    assert!(labels.iter().all(|(source, _)| source == "Arke"));
     assert_eq!(
         labels.into_iter().map(|(_, p)| p).collect::<Vec<_>>(),
         [r"D:\C", r"D:\B", r"D:\D", r"D:\A"].map(PathBuf::from)

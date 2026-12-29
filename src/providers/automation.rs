@@ -14,6 +14,12 @@ use windows_sys::Win32::Foundation::HWND;
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn read(h: HWND) -> Option<PathBuf> {
+    paths(h, false)?.pop()
+}
+pub(super) fn choices(h: HWND) -> Vec<PathBuf> {
+    paths(h, true).unwrap_or_default()
+}
+fn paths(h: HWND, manual: bool) -> Option<Vec<PathBuf>> {
     let pid = super::owner(h)?;
     let id = h as usize;
     // Some out-of-process UIA providers can stall even with COM timeouts.
@@ -27,18 +33,18 @@ pub(super) fn read(h: HWND) -> Option<PathBuf> {
         // before uninitializing it. No UI handles are dereferenced locally.
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok()?;
-            let result = lookup(h, pid, "CurrentPathGet");
+            let result = lookup(h, pid, "CurrentPathGet", manual);
             CoUninitialize();
             result
         }
     })
 }
 
-fn bounded(
+fn bounded<T: Send + 'static>(
     busy: &'static AtomicBool,
     timeout: Duration,
-    run: impl FnOnce() -> Option<PathBuf> + Send + 'static,
-) -> Option<PathBuf> {
+    run: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Option<T> {
     if busy.swap(true, Ordering::AcqRel) {
         return None;
     }
@@ -58,7 +64,7 @@ fn bounded(
     rx.recv_timeout(timeout).ok().flatten()
 }
 
-unsafe fn lookup(h: HWND, pid: u32, id: &str) -> Option<PathBuf> {
+unsafe fn lookup(h: HWND, pid: u32, id: &str, manual: bool) -> Option<Vec<PathBuf>> {
     let client: IUIAutomation2 =
         CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).ok()?;
     client.SetConnectionTimeout(140).ok()?;
@@ -79,16 +85,37 @@ unsafe fn lookup(h: HWND, pid: u32, id: &str) -> Option<PathBuf> {
         TreeScope_Descendants
     };
     let edits = root.FindAll(scope, &condition).ok()?;
-    // Multiple toolbars can belong to split panes. Do not guess the active one.
-    if edits.Length().ok()? != 1 {
-        return None;
+    // A dedicated single path field may itself be hidden. For several
+    // toolbars follow only a uniquely visible one, never an arbitrary tab.
+    let count = edits.Length().ok()?;
+    let mut paths = Vec::with_capacity(2);
+    let mut visible = 0;
+    for i in 0..count {
+        let edit = edits.GetElement(i).ok()?;
+        if edit.CurrentProcessId().ok()? as u32 != pid {
+            return None;
+        }
+        if !manual && count > 1 {
+            if edit.CurrentIsOffscreen().ok()?.as_bool() {
+                continue;
+            }
+            visible += 1;
+            if visible > 1 {
+                return None;
+            }
+        }
+        let Ok(value) = edit.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+        else {
+            continue;
+        };
+        if let Ok(s) = value.CurrentValue()
+            && let Ok(text) = String::from_utf16(&s)
+            && let Some(path) = super::local_path(&text)
+        {
+            paths.push(path);
+        }
     }
-    let edit = edits.GetElement(0).ok()?;
-    if edit.CurrentProcessId().ok()? as u32 != pid {
-        return None;
-    }
-    let value: IUIAutomationValuePattern = edit.GetCurrentPatternAs(UIA_ValuePatternId).ok()?;
-    super::local_path(&String::from_utf16(&value.CurrentValue().ok()?).ok()?)
+    (!paths.is_empty()).then_some(paths)
 }
 
 #[test]
@@ -98,13 +125,13 @@ fn timeout_does_not_spawn_a_second_worker() {
     assert_eq!(
         bounded(&TEST, Duration::from_millis(10), move || {
             let _ = rx.recv();
-            None
+            None::<PathBuf>
         }),
         None
     );
     assert!(TEST.load(Ordering::Acquire));
     assert_eq!(
-        bounded(&TEST, Duration::from_secs(1), || Some("ignored".into())),
+        bounded(&TEST, Duration::from_secs(1), || Some("ignored")),
         None
     );
     tx.send(()).unwrap();
@@ -157,8 +184,8 @@ fn automation_path_control() {
     let h = rx.recv_timeout(Duration::from_secs(2)).unwrap() as HWND;
     let path = unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
-        let path = lookup(h, std::process::id(), "4221");
-        let missing = lookup(h, std::process::id(), "CurrentPathGet");
+        let path = lookup(h, std::process::id(), "4221", false).and_then(|mut p| p.pop());
+        let missing = lookup(h, std::process::id(), "CurrentPathGet", false);
         PostMessageW(h, WM_CLOSE, 0, 0);
         CoUninitialize();
         assert!(missing.is_none());

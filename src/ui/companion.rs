@@ -248,6 +248,7 @@ pub(super) unsafe fn apply(h: HWND, p: Picker, path: std::path::PathBuf, submit:
         windows_sys::Win32::System::Threading::GetCurrentThreadId(),
     ) as usize;
     let popup = h as usize;
+    let search_tx = ui(|u| u.search.tx.clone());
     // File checks and cross-process messages must never block painting. Don't
     // retarget a different picker or retry if focus is lost during the action.
     std::thread::spawn(move || {
@@ -274,6 +275,9 @@ pub(super) unsafe fn apply(h: HWND, p: Picker, path: std::path::PathBuf, submit:
             picker::active() == p.hwnd() && start.elapsed() < std::time::Duration::from_millis(1500)
         };
         let success = p.apply(&path, submit, current);
+        if !success {
+            search::probe_missing(search_tx, path);
+        }
         PostMessageW(popup as HWND, FINISHED, p.hwnd() as usize, success as isize);
     });
 }

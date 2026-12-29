@@ -646,11 +646,7 @@ impl Painter {
             23,
             y + 18,
             3.3,
-            if u.busy || u.partial {
-                0xe0a02c
-            } else {
-                0x18ab86
-            },
+            if u.busy { 0xe0a02c } else { 0x18ab86 },
             0.,
         );
         if u.selection_lost && !u.hits.is_empty() {
@@ -680,13 +676,6 @@ impl Painter {
             crate::i18n::Msg::Searching.text().into()
         } else {
             msg_format!(Results, u.hits.len())
-        };
-        let status = if u.home() || u.shelf.save_error.is_some() {
-            status
-        } else if u.partial {
-            msg_format!(PartialCount, status)
-        } else {
-            status
         };
         if u.hits.is_empty() || u.shelf.save_error.is_some() || u.home() && u.shelf.failed {
             self.text(&status, box_at(34, y, width - 68, FOOT), MINI, SUB);
@@ -734,6 +723,69 @@ impl Painter {
                     1.1,
                 );
             }
+        }
+    }
+    pub(super) fn menu_row(
+        &self,
+        draw: &windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT,
+        item: &super::results::MenuItem,
+    ) -> Result<()> {
+        use windows_sys::Win32::UI::Controls::ODS_SELECTED;
+        let r = draw.rcItem;
+        let w = super::dip(r.right - r.left);
+        let gap = super::results::group_gap(item.id);
+        let h = super::dip(r.bottom - r.top) - gap;
+        let selected = !item.disabled && draw.itemState & ODS_SELECTED != 0;
+        let delete = item.id == super::actions::DELETE;
+        let ink = if item.disabled {
+            0xaab4c6
+        } else if delete {
+            0xb52d44
+        } else if selected {
+            BLUE
+        } else {
+            INK
+        };
+        unsafe {
+            self.target.BindDC(
+                HDC(draw.hDC),
+                &RECT {
+                    left: r.left,
+                    top: r.top,
+                    right: r.right,
+                    bottom: r.bottom,
+                },
+            )?;
+            let dpi = super::dpi() as f32;
+            self.target.SetDpi(dpi, dpi);
+            self.target.BeginDraw();
+            self.target.Clear(Some(&rgb(WHITE)));
+            if gap > 0 {
+                self.line((14, gap / 2), (w - 14, gap / 2), LINE, 1.);
+            }
+            if selected {
+                self.shape(
+                    box_at(4, gap + 1, w - 8, h - 2),
+                    7.,
+                    if delete { 0xffeef0 } else { SOFT },
+                    None,
+                );
+            }
+            self.center(
+                item.glyph,
+                box_at(10, gap, 26, h),
+                6,
+                if delete || item.disabled { ink } else { BLUE },
+            );
+            let key_width = if item.key.is_empty() { 0 } else { 108 };
+            self.text(
+                item.label.text(),
+                box_at(44, gap, w - 56 - key_width, h),
+                TEXT,
+                ink,
+            );
+            self.right(&item.key, box_at(w - 122, gap, 106, h), MINI, SUB);
+            self.target.EndDraw(None, None)
         }
     }
     pub fn draw(

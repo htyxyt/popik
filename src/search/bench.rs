@@ -42,7 +42,7 @@ fn first_use() {
     let mut first = false;
     let mut found = false;
     loop {
-        let r = engine.rx.recv_timeout(Duration::from_secs(120)).unwrap();
+        let r = engine.rx.recv_timeout(Duration::from_secs(600)).unwrap();
         if start.elapsed() >= report {
             println!("progress={} {:?}", r.count, start.elapsed());
             report = start.elapsed() + Duration::from_secs(20);
@@ -680,4 +680,71 @@ fn first_page_experiment() {
             times[19]
         );
     }
+}
+
+#[test]
+#[ignore = "million synthetic rows and a move of 512 disposable files"]
+fn moved_tree_latency() {
+    const N: usize = 1_000_000;
+    let root = std::env::temp_dir().join(format!("popik-move-{}", std::process::id()));
+    let mut data = Fixtures::default();
+    data.dir(&root);
+    let from = root.join("before");
+    let to = root.join("after");
+    data.dir(&from);
+    for i in 0..32 {
+        let dir = from.join(format!("folder-{i}"));
+        data.dir(&dir);
+        for j in 0..16 {
+            data.file(dir.join(format!("popik-move-sample-{j}.txt")));
+        }
+    }
+    let shared = Arc::new(RwLock::new(Arc::new(Settings {
+        folders: vec![root.clone()],
+        ..Default::default()
+    })));
+    BENCH.set(Some(N));
+    let engine = start_with_cache(shared, || {}, None);
+    BENCH.set(None);
+    let recv = || engine.rx.recv_timeout(Duration::from_secs(15)).unwrap();
+    while recv().busy {}
+    engine.find(Query {
+        term: "popik-move-sample".into(),
+        ..Default::default()
+    });
+    let hits = loop {
+        let r = recv();
+        if engine.current(&r)
+            && let Some(h) = r.hits
+        {
+            break h;
+        }
+    };
+    assert_eq!(hits.len(), 512);
+    assert!(hits.iter().all(|h| h.path().starts_with(&from)));
+    drop(hits);
+    let t = Instant::now();
+    fs::rename(&from, &to).unwrap();
+    for p in data.files.iter_mut().chain(&mut data.dirs) {
+        if let Ok(relative) = p.strip_prefix(&from) {
+            *p = to.join(relative);
+        }
+    }
+    loop {
+        let r = recv();
+        if let Some(hits) = r.hits {
+            if hits.iter().any(|h| h.path().starts_with(&from)) {
+                continue;
+            }
+            println!("old paths gone after {:?}, new={}", t.elapsed(), hits.len());
+            if hits.len() == 512 {
+                assert!(hits.iter().all(|h| h.path().starts_with(&to)));
+                assert_eq!(r.count, N + 545);
+                break;
+            }
+        }
+    }
+    drop(engine);
+    drop(data);
+    assert!(!root.exists());
 }

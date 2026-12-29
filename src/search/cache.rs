@@ -45,28 +45,8 @@ pub(super) fn key(p: &Path) -> PathBuf {
 pub(super) struct Scope {
     pub roots: Vec<PathBuf>,
     excluded: Vec<PathBuf>,
-    include_qq_group_images: bool,
     file: Option<PathBuf>,
     tmp: Option<PathBuf>,
-}
-
-// Legacy QQ preallocates a large, often empty two-level fan-out here.
-// Require the complete suffix so unrelated Image or Group2 folders stay searchable.
-fn group_images(path: &Path) -> bool {
-    let named = |p: &Path, name: &str| p.file_name().is_some_and(|s| s.eq_ignore_ascii_case(name));
-    if !named(path, "Group2") {
-        return false;
-    }
-    let Some(image) = path.parent().filter(|p| named(p, "Image")) else {
-        return false;
-    };
-    let Some(account) = image.parent() else {
-        return false;
-    };
-    account
-        .file_name()
-        .is_some_and(|s| s.as_encoded_bytes().iter().all(u8::is_ascii_digit))
-        && account.parent().is_some_and(|p| named(p, "Tencent Files"))
 }
 
 impl Scope {
@@ -79,7 +59,6 @@ impl Scope {
         let mut seen = HashSet::new();
         let mut result = Self {
             roots: Vec::new(),
-            include_qq_group_images: settings.include_qq_group_images,
             excluded: settings.excluded.iter().map(|p| key(p)).collect(),
             tmp: file.as_ref().map(|p| p.with_extension("bin.tmp")),
             file,
@@ -120,9 +99,6 @@ impl Scope {
             .is_some_and(|p| selected.contains(p))
     }
     pub fn excluded(&self, p: &Path) -> bool {
-        if !self.include_qq_group_images && p.ancestors().any(group_images) {
-            return true;
-        }
         if self.excluded.is_empty() {
             return false;
         }
@@ -132,13 +108,6 @@ impl Scope {
     // Call only after validating the parent itself. Its immediate children
     // can be excluded only by rules whose parent is this directory.
     pub fn has_excluded_child(&self, parent: &Path) -> bool {
-        if !self.include_qq_group_images
-            && parent
-                .file_name()
-                .is_some_and(|n| n.eq_ignore_ascii_case("Image"))
-        {
-            return true;
-        }
         !self.excluded.is_empty() && {
             let dir = key(parent);
             self.excluded.iter().any(|p| p.parent() == Some(&dir))
@@ -154,15 +123,22 @@ impl Scope {
         self.file.iter().chain(&self.tmp).any(|f| key(p) == key(f))
     }
     fn header(&self) -> io::Result<Vec<u8>> {
+        self.scope_header(true)
+    }
+    fn scope_header(&self, complete: bool) -> io::Result<Vec<u8>> {
         let mut header = MAGIC.to_vec();
-        serde_json::to_writer(
-            &mut header,
-            &(&self.roots, &self.excluded, self.include_qq_group_images),
-        )?;
+        // The third field keeps snapshots made with the complete scope compatible.
+        serde_json::to_writer(&mut header, &(&self.roots, &self.excluded, complete))?;
         header.push(0);
         Ok(header)
     }
+    #[cfg(test)]
     pub fn load(&self) -> Option<Table> {
+        self.restore(false).map(|(entries, _)| entries)
+    }
+    // An older, narrower snapshot is useful while all its roots are being
+    // checked. Manual and offline roots cannot be assumed to get that check.
+    pub fn restore(&self, allow_subset: bool) -> Option<(Table, bool)> {
         let file = fs::File::open(self.file.as_ref()?).ok()?;
         let size = file.metadata().ok()?.len();
         let body = file.take(size.checked_sub(4)?);
@@ -175,8 +151,20 @@ impl Scope {
         if legacy {
             buf[..LEGACY.len()].copy_from_slice(MAGIC);
         }
-        if header != buf {
-            return None;
+        let subset = header != buf;
+        if subset {
+            if !allow_subset {
+                return None;
+            }
+            let old = self.scope_header(false).ok()?;
+            if old.len() != buf.len() + 1 {
+                return None;
+            }
+            buf.push(0);
+            read(&mut buf[header.len()..])?;
+            if buf != old {
+                return None;
+            }
         }
         let mut num = [0; 8];
         read(&mut num)?;
@@ -287,7 +275,7 @@ impl Scope {
         let mut expected = [0; 4];
         file.read_exact(&mut expected).ok()?;
         (checked.crc.finalize().to_le_bytes() == expected && file.read(&mut num).ok()? == 0)
-            .then_some(records)
+            .then_some((records, subset))
     }
 
     pub fn save(&self, hits: &Table) -> io::Result<()> {
@@ -352,6 +340,32 @@ mod tests {
     };
 
     #[test]
+    fn previous_scope_requires_full_reconciliation() {
+        let file = std::env::temp_dir().join(format!("popik-subset-{}.bin", std::process::id()));
+        let scope = Scope::new(
+            &[r"C:\sample".into()],
+            &Settings::default(),
+            Some(file.clone()),
+        );
+        let mut raw = scope.scope_header(false).unwrap();
+        raw.extend(0u64.to_le_bytes());
+        raw.extend(crc32fast::hash(&raw).to_le_bytes());
+        fs::File::create_new(&file)
+            .unwrap()
+            .write_all(&raw)
+            .unwrap();
+        assert!(scope.restore(false).is_none());
+        assert!(scope.restore(true).is_some_and(|(r, s)| s && r.is_empty()));
+        let other = Scope::new(
+            &[r"C:\other".into()],
+            &Settings::default(),
+            Some(file.clone()),
+        );
+        assert!(other.restore(true).is_none());
+        fs::remove_file(file).unwrap();
+    }
+
+    #[test]
     fn legacy_snapshot_and_invalid_group() {
         let root = PathBuf::from(r"C:\test");
         let path = root.join("报告.txt");
@@ -381,19 +395,11 @@ mod tests {
     }
 
     #[test]
-    fn sparse_group_image_directory_is_optional() {
-        let mut settings = Settings::default();
-        let path = Path::new(r"D:\Tencent Files\12345\Image\Group2");
+    fn default_scope_has_no_product_specific_exclusions() {
+        let settings = Settings::default();
         let scope = Scope::new(&[], &settings, None);
-        assert!(scope.has_excluded_child(path.parent().unwrap()));
-        assert!(scope.excluded(&path.join("AB")));
+        assert!(scope.excluded.is_empty());
         assert!(!scope.excluded(Path::new(r"D:\Photos\12345\Image\Group2")));
-        assert!(!scope.excluded(Path::new(r"D:\Tencent Files\12345\Image\C2C")));
-        assert!(!scope.excluded(Path::new(r"D:\Tencent Files\12345\FileRecv")));
-        settings.include_qq_group_images = true;
-        let all = Scope::new(&[], &settings, None);
-        assert!(!all.excluded(path));
-        assert_ne!(scope.header().unwrap(), all.header().unwrap());
     }
     #[test]
     fn disabled_children_stay_out_of_drive_scans() {

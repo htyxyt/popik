@@ -199,7 +199,7 @@ impl Visits {
                     .seen
                     .get(&id)
                     .is_some_and(|(visit, _)| *visit == self.visits)
-                    && (self.manager == 0 || class(self.manager as HWND) != "ArkeWindow")
+                    && self.manager == 0
                 {
                     return false;
                 }

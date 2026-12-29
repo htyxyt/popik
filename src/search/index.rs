@@ -23,6 +23,68 @@ pub struct Update {
     pub partial: bool,
 }
 
+// A true value marks a structural event. Coalesce repeated writes before
+// waking the scanner, even when a single copy generates thousands of events.
+type Changes = std::collections::HashMap<PathBuf, bool>;
+
+#[derive(Default)]
+struct Live {
+    trees: HashSet<PathBuf>,
+    files: std::collections::HashMap<PathBuf, HashSet<std::ffi::OsString>>,
+}
+impl Live {
+    fn record(&mut self, path: &Path, subtree: bool) {
+        if subtree {
+            self.trees.insert(path.to_owned());
+        }
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+            self.files
+                .entry(parent.to_owned())
+                .or_default()
+                .insert(name.to_owned());
+        }
+    }
+    fn covers(&self, path: &Path) -> bool {
+        if self.trees.len() <= 8 {
+            self.trees.iter().any(|t| path.starts_with(t))
+        } else {
+            path.ancestors().any(|p| self.trees.contains(p))
+        }
+    }
+}
+
+impl Update {
+    fn skip_live(&mut self, live: &Live) {
+        if live.files.is_empty() {
+            return;
+        }
+        self.removed.retain(|p| {
+            !live.covers(p)
+                && !p
+                    .parent()
+                    .and_then(|dir| live.files.get(dir))
+                    .is_some_and(|names| p.file_name().is_some_and(|name| names.contains(name)))
+        });
+        live.filter(&mut self.entries);
+    }
+}
+impl Live {
+    fn filter(&self, rows: &mut Table) {
+        let mut last = None;
+        let mut names = None;
+        let mut covered = false;
+        rows.retain(|e| {
+            let parent = e.parent();
+            let id = std::ptr::from_ref(parent);
+            if last != Some(id) {
+                last = Some(id);
+                names = self.files.get(parent);
+                covered = self.covers(parent);
+            }
+            !covered && !names.is_some_and(|set| set.contains(std::ffi::OsStr::new(e.name())))
+        });
+    }
+}
 impl Update {
     pub(super) fn changed(&self) -> bool {
         self.replace || !self.entries.is_empty()
@@ -31,31 +93,12 @@ impl Update {
     // batches, and a newer revision discards this replacement as a whole.
     fn merge(&mut self, base: &Table) {
         let mut rows = base.clone();
-        let removed = std::mem::take(&mut self.removed);
-        let trees = std::mem::take(&mut self.trees);
-        let mut keys = std::collections::HashMap::<&Path, HashSet<&str>>::new();
-        for path in &removed {
-            if let (Some(parent), Some(name)) =
-                (path.parent(), path.file_name().and_then(|s| s.to_str()))
-            {
-                keys.entry(parent).or_default().insert(name);
-            }
+        let mut mask = Live::default();
+        mask.trees.extend(std::mem::take(&mut self.trees));
+        for path in std::mem::take(&mut self.removed) {
+            mask.record(&path, false);
         }
-        // Consecutive rows usually share a parent inside their immutable block.
-        // The borrowed base keeps those paths alive throughout this pass.
-        let mut last = None;
-        let mut names = None;
-        let mut subtree = false;
-        rows.retain(|e| {
-            let parent = e.parent();
-            let id = std::ptr::from_ref(parent);
-            if last != Some(id) {
-                last = Some(id);
-                names = keys.get(parent);
-                subtree = trees.iter().any(|dir| parent.starts_with(dir));
-            }
-            !subtree && !names.is_some_and(|set| set.contains(e.name()))
-        });
+        mask.filter(&mut rows);
         rows.append(std::mem::take(&mut self.entries));
         self.entries = rows;
         self.replace = true;
@@ -65,12 +108,14 @@ enum Event {
     Restart,
     Configure,
     Check(PathBuf),
-    Changes(u64, notify::Result<notify::Event>),
+    Changes(u64),
+    Rescan(u64),
     Stop,
 }
 pub(super) struct Scanner {
     revision: Arc<AtomicU64>,
     wake: mpsc::Sender<Event>,
+    pending: Arc<std::sync::Mutex<Changes>>,
 }
 impl Scanner {
     pub fn configure(&self) {
@@ -78,6 +123,13 @@ impl Scanner {
     }
     pub fn check(&self, root: PathBuf) {
         let _ = self.wake.send(Event::Check(root));
+    }
+    pub fn probe(&self, path: PathBuf) {
+        // A stale hit can be reported before the reader reaches its drive.
+        self.pending.lock().unwrap().insert(path, true);
+        let _ = self
+            .wake
+            .send(Event::Changes(self.revision.load(Ordering::Acquire)));
     }
     pub fn refresh(&self, rev: u64) {
         self.revision.store(rev, Ordering::Release);
@@ -114,7 +166,7 @@ fn keep(path: &Path, meta: &fs::Metadata) -> bool {
 struct Scan<'a> {
     tx: &'a mpsc::Sender<Request>,
     active: &'a AtomicU64,
-    directories: HashSet<PathBuf>,
+    pending: Arc<std::sync::Mutex<Changes>>,
     scope: cache::Scope,
     info: IndexInfo,
     dirty: bool,
@@ -155,10 +207,30 @@ impl Scan<'_> {
                 if watchable && watcher.is_none() {
                     let send = wake.clone();
                     let revision = self.revision;
-                    *watcher = notify::recommended_watcher(move |e| {
-                        let _ = send.send(Event::Changes(revision, e));
-                    })
-                    .ok();
+                    let pending = self.pending.clone();
+                    *watcher =
+                        notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                            let event = match event {
+                                Ok(e) if !e.need_rescan() => e,
+                                _ => {
+                                    let _ = send.send(Event::Rescan(revision));
+                                    return;
+                                }
+                            };
+                            let structural = !matches!(
+                                event.kind,
+                                notify::EventKind::Modify(notify::event::ModifyKind::Any)
+                            );
+                            let mut paths = pending.lock().unwrap();
+                            let empty = paths.is_empty();
+                            for p in event.paths {
+                                *paths.entry(p).or_default() |= structural;
+                            }
+                            if empty && !paths.is_empty() {
+                                let _ = send.send(Event::Changes(revision));
+                            }
+                        })
+                        .ok();
                 }
                 if watchable
                     && watcher
@@ -291,29 +363,27 @@ impl Scan<'_> {
     }
 
     fn walk(&mut self, dirs: VecDeque<PathBuf>, update: Update, initial: bool) -> bool {
-        // No extra directory handles during live checks, or on external drives.
-        if initial
-            && self.info.state == CacheState::Building
-            && !dirs.is_empty()
-            && dirs.iter().all(|dir| {
-                self.watched.contains(dir) || volume::policy(dir) == volume::Policy::Watch
-            })
-        {
-            if self.revision == 0 && dirs.iter().filter(|p| p.parent().is_none()).count() > 1 {
-                return self.build_drives(dirs, update);
-            }
+        if !initial || dirs.is_empty() {
+            return self.traverse(dirs, update, initial, open::Openers::default(), None);
+        }
+        let local = dirs
+            .iter()
+            .all(|p| self.watched.contains(p) || volume::policy(p) == volume::Policy::Watch);
+        let roots: Vec<_> = dirs.iter().filter(|p| p.parent().is_none()).collect();
+        if roots.is_empty() && self.info.state != CacheState::Checking {
             return thread::scope(|s| {
-                self.traverse(dirs, update, initial, open::Openers::start(s), false)
+                let openers = if local {
+                    open::Openers::start(s)
+                } else {
+                    Default::default()
+                };
+                self.traverse(dirs, update, true, openers, None)
             });
         }
-        self.traverse(dirs, update, initial, open::Openers::default(), false)
-    }
 
-    // Limit concurrency to three readers. Independent disks progress even
-    // when another disk is busy seeking. Only the coordinator saves a cache.
-    fn build_drives(&mut self, dirs: VecDeque<PathBuf>, update: Update) -> bool {
-        let roots: Vec<_> = dirs.iter().filter(|p| p.parent().is_none()).collect();
-        let mut lanes = vec![VecDeque::new(); roots.len().min(3)];
+        // Readers enumerate independently. Only this coordinator merges with the
+        // searchable snapshot, including changes arriving during a slow walk.
+        let mut lanes = vec![VecDeque::new(); if local { roots.len().clamp(1, 3) } else { 1 }];
         for dir in &dirs {
             let lane = roots
                 .iter()
@@ -322,7 +392,9 @@ impl Scan<'_> {
                 % lanes.len();
             lanes[lane].push_back(dir.clone());
         }
+        let checking = self.info.state == CacheState::Checking;
         let completed = thread::scope(|s| {
+            let (tx, rx) = mpsc::sync_channel::<Update>(6);
             let mut tasks = Vec::new();
             for queue in lanes {
                 let mut worker = Scan {
@@ -334,25 +406,56 @@ impl Scan<'_> {
                     dirty: false,
                     timers: vec![],
                     watched: HashSet::new(),
-                    directories: HashSet::new(),
+                    pending: Default::default(),
                 };
+                let output = tx.clone();
                 tasks.push(s.spawn(move || {
-                    worker
-                        .traverse(
-                            queue,
-                            Update::default(),
-                            true,
-                            open::Openers::default(),
-                            true,
-                        )
-                        .then_some((worker.directories, worker.info.last))
+                    thread::scope(|helpers| {
+                        let openers = if local {
+                            open::Openers::start(helpers)
+                        } else {
+                            Default::default()
+                        };
+                        worker
+                            .traverse(queue, Update::default(), true, openers, Some(&output))
+                            .then_some(worker.info.last)
+                    })
                 }));
             }
+            drop(tx);
+            let mut shadow = Live::default();
+            let mut tick = std::time::Instant::now();
+            loop {
+                if self.revision != self.active.load(Ordering::Acquire) {
+                    return false;
+                }
+                if tick.elapsed() >= Duration::from_millis(350) {
+                    tick = std::time::Instant::now();
+                    let paths = self.take_changes();
+                    if !paths.is_empty() && !self.patch(paths, Some(&mut shadow)) {
+                        return false;
+                    }
+                }
+                match rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(mut batch) => {
+                        // Never let older directory listings undo a newer notification.
+                        batch.skip_live(&shadow);
+                        if !checking && self.revision == 0 {
+                            self.info.state = CacheState::Expanding;
+                        }
+                        batch.busy = true;
+                        if !self.emit(batch) {
+                            return false;
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
             for task in tasks {
-                let Some((dirs, last)) = task.join().unwrap() else {
+                let Some(last) = task.join().unwrap() else {
                     return false;
                 };
-                self.directories.extend(dirs);
                 Arc::make_mut(&mut self.info.last)
                     .extend(last.iter().map(|(k, v)| (k.clone(), v.clone())));
             }
@@ -362,7 +465,9 @@ impl Scan<'_> {
             return false;
         }
         for timer in &mut self.timers {
-            timer.reset(Clock::now());
+            if dirs.contains(&timer.path) {
+                timer.reset(Clock::now());
+            }
         }
         self.emit(update)
     }
@@ -372,7 +477,7 @@ impl Scan<'_> {
         mut update: Update,
         initial: bool,
         mut openers: open::Openers,
-        stream: bool,
+        output: Option<&mpsc::SyncSender<Update>>,
     ) -> bool {
         // Restore is already searchable. Compare directory entries off the query thread.
         // Only changed rows need new matching keys. Do not trust directory timestamps:
@@ -380,8 +485,6 @@ impl Scan<'_> {
         let checking = initial && self.info.state == CacheState::Checking;
         let checked: HashSet<_> = dirs.iter().cloned().collect();
         let previous = if checking && !checked.is_empty() {
-            self.directories
-                .retain(|p| !self.scope.in_roots(p, &checked));
             let Some(rows) = self.snapshot() else {
                 return false;
             };
@@ -416,19 +519,27 @@ impl Scan<'_> {
                 }
             });
         }
-        let staged = stream || !drives.is_empty();
+        let staged =
+            !initial || !drives.is_empty() || (output.is_some() && !checking && self.revision == 0);
+        let send = |scan: &mut Self, batch: Update| match output {
+            Some(out) => out.send(batch).is_ok(),
+            None => scan.emit(batch),
+        };
+        let final_busy = update.busy;
         let mut published = std::time::Instant::now();
         loop {
             if self.revision != self.active.load(Ordering::Acquire) {
                 return false;
             }
-            if staged && published.elapsed() >= Duration::from_millis(500) {
+            if (staged || checking) && published.elapsed() >= Duration::from_millis(750) {
                 published = std::time::Instant::now();
                 block.finish(&mut update.entries);
-                if !update.entries.is_empty() {
-                    self.info.state = CacheState::Expanding;
+                if !update.entries.is_empty() || !update.removed.is_empty() {
+                    if initial && !checking {
+                        self.info.state = CacheState::Expanding;
+                    }
                     update.busy = true;
-                    if !self.emit(std::mem::take(&mut update)) {
+                    if !send(self, std::mem::take(&mut update)) {
                         return false;
                     }
                 }
@@ -440,7 +551,7 @@ impl Scan<'_> {
                     if !update.entries.is_empty() {
                         self.info.state = CacheState::Expanding;
                         update.busy = true;
-                        if !self.emit(std::mem::take(&mut update)) {
+                        if !send(self, std::mem::take(&mut update)) {
                             return false;
                         }
                     }
@@ -448,9 +559,6 @@ impl Scan<'_> {
                 }
                 break;
             };
-            if !self.directories.insert(dir.clone()) {
-                continue;
-            }
             let Ok(iter) = iter else {
                 update.partial = true;
                 failed.insert(dir.clone());
@@ -521,21 +629,20 @@ impl Scan<'_> {
                     meta.last_write_time(),
                     meta.file_size(),
                 );
-                if initial
-                    && !checking
+                if !checking
                     && update.entries.len()
-                        >= if self.info.state == CacheState::Expanding {
+                        >= if !initial || self.info.state == CacheState::Expanding {
                             8192
                         } else {
                             1024
                         }
                 {
                     published = std::time::Instant::now();
-                    if staged {
+                    if staged && initial {
                         self.info.state = CacheState::Expanding;
                     }
                     update.busy = true;
-                    if !self.emit(std::mem::take(&mut update))
+                    if !send(self, std::mem::take(&mut update))
                         || self.revision != self.active.load(Ordering::Acquire)
                     {
                         return false;
@@ -570,58 +677,106 @@ impl Scan<'_> {
                 .flat_map(|runs| runs.into_iter().flatten().map(|id| rows.view(id).path())),
         );
         drop(previous);
-        if stream {
-            self.info.state = CacheState::Expanding;
-            update.busy = true;
-        }
-        self.emit(update)
+        update.busy = final_busy;
+        send(self, update)
     }
 
-    fn patch(&mut self, paths: HashSet<PathBuf>) -> bool {
+    fn take_changes(&self) -> Changes {
+        std::mem::take(&mut *self.pending.lock().unwrap())
+    }
+
+    // Check only the parents touched by this burst instead of retaining a
+    // second full path for every directory (including empty directories).
+    fn eligible_parent(&self, p: &Path, valid: &mut HashSet<PathBuf>) -> bool {
+        for dir in p.ancestors() {
+            if self.scope.is_root(dir) || valid.contains(dir) {
+                break;
+            }
+            if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && keep(dir, &m)) {
+                return false;
+            }
+        }
+        valid.insert(p.to_owned());
+        true
+    }
+
+    fn patch(&mut self, paths: Changes, mut shadow: Option<&mut Live>) -> bool {
         let mut update = Update::default();
         let mut dirs = VecDeque::new();
         let mut batch = Block::default();
         let mut paths: Vec<_> = paths.into_iter().collect();
-        paths.sort_by_key(|p| p.components().count());
-        for p in paths {
+        paths.sort_by_key(|(p, _)| p.components().count());
+        let mut valid = HashSet::new();
+        let mut covered = HashSet::new();
+        for (p, structural) in paths {
+            let Some(parent) = p.parent() else {
+                continue;
+            };
             if self.scope.own_file(&p)
                 || self.scope.excluded(&p)
-                || !self.scope.in_roots(p.parent().unwrap_or(&p), &self.watched)
+                || !self.scope.in_roots(parent, &self.watched)
+                || parent.ancestors().any(|dir| covered.contains(dir))
+                || !self.eligible_parent(parent, &mut valid)
             {
                 continue;
             }
-            if !p
-                .parent()
-                .is_some_and(|parent| self.directories.contains(parent))
-            {
-                continue;
-            }
-            let meta = fs::symlink_metadata(&p).ok().filter(|m| keep(&p, m));
-            if self.directories.contains(&p) {
-                // A directory timestamp often changes along with a child.
-                // Removed and renamed subtrees, however, need to be purged.
-                if meta.as_ref().is_some_and(|m| m.is_dir()) {
+            let meta = match fs::symlink_metadata(&p) {
+                Ok(m) if keep(&p, &m) => Some(m),
+                Ok(_) => None,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => {
+                    update.partial = true;
                     continue;
                 }
-                self.directories.retain(|dir| !dir.starts_with(&p));
+            };
+            let directory = meta.as_ref().is_some_and(|m| m.is_dir());
+            // Changing a child also changes the parent timestamp. Only a
+            // create/remove/rename can require re-enumerating a whole tree.
+            if directory && !structural {
+                continue;
+            }
+            let subtree = (structural || meta.is_none()) && !self.scope.is_root(&p);
+            if subtree {
+                covered.insert(p.clone());
                 update.trees.push(p.clone());
+                if directory {
+                    dirs.push_back(p.clone());
+                }
+            }
+            if let Some(live) = shadow.as_deref_mut() {
+                live.record(&p, subtree);
             }
             update.removed.insert(p.clone());
             if let Some(m) = meta {
-                if m.is_dir() && !self.scope.is_root(&p) {
-                    dirs.push_back(p.clone());
-                }
                 batch.push(
                     &mut update.entries,
                     &p,
-                    m.is_dir(),
+                    directory,
                     m.last_write_time(),
                     m.file_size(),
                 );
             }
         }
         batch.finish(&mut update.entries);
-        update.removed.is_empty() || self.walk(dirs, update, false)
+        update.busy = shadow.is_some() || !dirs.is_empty();
+        if update.removed.is_empty() && !update.partial {
+            return true;
+        }
+        // Publish removed paths and new folder roots before opening their children.
+        if !self.emit(update) {
+            return false;
+        }
+        if dirs.is_empty() {
+            return true;
+        }
+        self.walk(
+            dirs,
+            Update {
+                busy: shadow.is_some(),
+                ..Default::default()
+            },
+            false,
+        )
     }
 }
 
@@ -632,7 +787,9 @@ pub(super) fn start(
 ) -> Scanner {
     let (wake, events) = mpsc::channel();
     let active = Arc::new(AtomicU64::new(0));
+    let pending = Arc::new(std::sync::Mutex::new(Changes::new()));
     let scanner = Scanner {
+        pending: pending.clone(),
         revision: active.clone(),
         wake: wake.clone(),
     };
@@ -689,6 +846,7 @@ pub(super) fn start(
             } else if dirs.is_empty() && file.is_none() {
                 update.entries = Table::from_hits(&fixtures::examples());
             }
+            pending.lock().unwrap().clear();
             let mut scan = Scan {
                 tx: &tx,
                 active: &active,
@@ -701,11 +859,16 @@ pub(super) fn start(
                 dirty: false,
                 timers: vec![],
                 watched: HashSet::new(),
-                directories: HashSet::new(),
+                pending: pending.clone(),
             };
+            let mut watcher = None;
+            scan.configure(&prefs, &wake, &mut watcher);
             if revision == 0
-                && let Some(entries) = scan.scope.load()
+                && let Some((entries, subset)) = scan
+                    .scope
+                    .restore(scan.watched.len() == scan.scope.roots.len())
             {
+                scan.dirty = subset;
                 scan.info.state = CacheState::Checking;
                 if !scan.send(Update {
                     entries,
@@ -715,8 +878,6 @@ pub(super) fn start(
                     continue;
                 }
             }
-            let mut watcher = None;
-            scan.configure(&prefs, &wake, &mut watcher);
             if scan.info.state == CacheState::Checking {
                 dirs.retain(|p| scan.watched.contains(p));
             }
@@ -786,7 +947,7 @@ pub(super) fn start(
                     e
                 };
                 let mut check = HashSet::new();
-                let mut paths = HashSet::new();
+                let mut changed = false;
                 if matches!(first, Event::Changes(..)) {
                     thread::sleep(Duration::from_millis(100));
                 }
@@ -808,29 +969,53 @@ pub(super) fn start(
                         Event::Restart if revision != active.load(Ordering::Acquire) => {
                             continue 'restart;
                         }
-                        Event::Changes(r, e) if r == revision => match e {
-                            Ok(e) if e.need_rescan() => {
-                                check.extend(scan.watched.iter().cloned());
-                            }
-                            Ok(e) => paths.extend(e.paths),
-                            Err(_) => {
-                                scan.emit(Update {
-                                    partial: true,
-                                    ..Default::default()
-                                });
-                            }
-                        },
+                        Event::Changes(r) if r == revision => changed = true,
+                        Event::Rescan(r) if r == revision => {
+                            check.extend(scan.watched.iter().cloned())
+                        }
                         _ => {}
                     }
                 }
                 if !check.is_empty() && !scan.rescan(&check) {
                     continue 'restart;
                 }
-                if !scan.patch(paths) {
+                if changed && !scan.patch(scan.take_changes(), None) {
                     continue 'restart;
                 }
             }
         }
     });
     scanner
+}
+
+#[test]
+fn late_listing_cannot_undo_an_observed_move() {
+    let mut live = Live::default();
+    live.record(Path::new(r"D:\old"), true);
+    live.record(Path::new(r"D:\new"), true);
+    live.record(Path::new(r"D:\other\updated.txt"), false);
+    let mut listing = Update::default();
+    let mut block = Block::default();
+    for name in [
+        r"D:\old",
+        r"D:\old\deep\a.txt",
+        r"D:\new\b.txt",
+        r"D:\other\updated.txt",
+        r"D:\older\keep.txt",
+    ] {
+        let p = Path::new(name);
+        block.push(&mut listing.entries, p, false, 0, 0);
+        listing.removed.insert(p.into());
+    }
+    block.finish(&mut listing.entries);
+    listing.skip_live(&live);
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(
+        listing.entries.iter().next().unwrap().path(),
+        Path::new(r"D:\older\keep.txt")
+    );
+    assert_eq!(
+        listing.removed,
+        HashSet::from([PathBuf::from(r"D:\older\keep.txt")])
+    );
 }

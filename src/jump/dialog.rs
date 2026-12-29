@@ -520,8 +520,21 @@ pub(crate) mod tests {
                         visits.dispatch(manager, &managers, || true);
                         let sent = visits.dispatch(h, &managers, || true);
                         let repeated = visits.dispatch(h, &managers, || true);
+                        // Same HWND, different active tab, no intervening foreground event.
+                        let first_verified = check_picker(h, &target);
+                        let mut switch = |dir: &std::path::Path| {
+                            let title: Vec<_> = format!("{} - Explorer++", dir.display())
+                                .encode_utf16()
+                                .chain([0])
+                                .collect();
+                            SetWindowTextW(manager, title.as_ptr());
+                            visits.dispatch(h, &managers, || true)
+                                && check_picker(h, dir)
+                                && !visits.dispatch(h, &managers, || true)
+                        };
+                        let switched = first_verified && switch(&initial_path) && switch(&target);
                         DestroyWindow(manager);
-                        sent && !repeated
+                        sent && !repeated && switched
                     } else {
                         let mut visits = super::super::Visits::default();
                         let request = |id, switch| {

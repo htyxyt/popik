@@ -465,6 +465,7 @@ pub enum Request {
     Refresh,
     Configure,
     Check(PathBuf),
+    Probe(PathBuf),
     Update(index::Update),
     Snapshot(u64, mpsc::Sender<Arc<Table>>),
     Stop,
@@ -474,6 +475,33 @@ pub struct Search {
     pub tx: mpsc::Sender<Request>,
     pub rx: mpsc::Receiver<Results>,
 }
+// A failed open can mean many things. Only request removal on a confirmed
+// local miss and stop at the first existing ancestor. The scanner validates
+// watch ownership and re-reads metadata, so a recreated item is kept.
+pub fn probe_missing(tx: mpsc::Sender<Request>, path: PathBuf) {
+    if !matches!(path.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(),std::path::Prefix::Disk(_)))
+    {
+        return;
+    }
+    thread::spawn(move || {
+        let mut missing = None;
+        for p in path.ancestors() {
+            match fs::symlink_metadata(p) {
+                Ok(_) => {
+                    if let Some(path) = missing {
+                        let _ = tx.send(Request::Probe(path));
+                    }
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    missing = Some(p.to_owned())
+                }
+                Err(_) => break,
+            }
+        }
+    });
+}
+
 impl Search {
     pub fn current(&self, r: &Results) -> bool {
         r.generation == self.generation.load(Ordering::Relaxed)
@@ -572,6 +600,7 @@ fn start_with_cache(
                     }
                     Request::Configure => scan.configure(),
                     Request::Check(path) => scan.check(path),
+                    Request::Probe(path) => scan.probe(path),
                     Request::Stop => return,
                     Request::Snapshot(expected, reply) => {
                         if expected == revision {

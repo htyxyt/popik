@@ -101,6 +101,15 @@ catalog! {
     ToggleSearch => "唤起或收起搜索", "Show or hide search";
     Locate => "打开所在文件夹", "Open containing folder";
     ToggleStar => "收藏或取消收藏", "Toggle favorite";
+    EnterFolder => "进入文件夹", "Open folder";
+    EnterFile => "打开", "Open";
+    LocateItem => "打开所在文件夹", "Open containing folder";
+    Cut => "剪切", "Cut";
+    Copy => "复制", "Copy";
+    PasteFolder => "粘贴到此文件夹", "Paste into this folder";
+    PasteParent => "粘贴到所在文件夹", "Paste into containing folder";
+    Delete => "删除", "Delete";
+    Properties => "属性", "Properties";
     Rename => "重命名", "Rename";
     CopyPath => "复制路径", "Copy path";
     KeyRule => "请使用 Ctrl 或 Alt 组合键，或 F1–F11", "Use Ctrl or Alt with a key, or F1–F11";
@@ -127,7 +136,6 @@ catalog! {
     ManualFallback => "手动 · 未监听", "Manual · no watch";
     Remove => "移除", "Remove";
     ScopeSave => "保存后将按新范围重建索引。", "Save to rebuild the index with the new folders.";
-    GroupImages => "旧版 QQ 群图片目录（大量空目录）", "Legacy QQ group images (sparse folders)";
     ExcludeTip => "排除规则优先，对所选文件夹和全部子项生效。", "Exclusions apply to the entire folder and take priority.";
     PlanTip => "点击更新方式可设频率或立即更新。外接盘建议手动或定时。", "Click a schedule to update now or set a timer. Use manual or timed updates for USB.";
     General => "常规", "General";
@@ -233,12 +241,6 @@ macro_rules! wide_msg {
     (NoFolders)=>{localized!(w!("没有可用目录，请打开文件管理器或收藏文件夹"),w!("Open a file manager or add a favorite folder first"))};
     (Jump)=>{localized!(w!("跳转到目录    Ctrl + G"),w!("Jump to folder    Ctrl + G"))};
     (ReadOnly)=>{localized!(w!("无法在程序目录写入配置和索引。请将 EXE 移到可写的本地文件夹后运行。"),w!("Cannot save settings and index. Move Popik to a writable local folder."))};
-    (EnterFolder)=>{localized!(w!("进入文件夹\tEnter"),w!("Open folder\tEnter"))};
-    (EnterFile)=>{localized!(w!("打开\tEnter"),w!("Open\tEnter"))};
-    (Cut)=>{localized!(w!("剪切"),w!("Cut"))};
-    (Copy)=>{localized!(w!("复制"),w!("Copy"))};
-    (PasteFolder)=>{localized!(w!("粘贴到此文件夹"),w!("Paste into this folder"))};
-    (PasteParent)=>{localized!(w!("粘贴到所在文件夹"),w!("Paste into containing folder"))};
     (OpenError)=>{localized!(w!("无法打开此项目，请检查路径或刷新索引。"),w!("Could not open this item. Check the path or refresh the index."))};
     (Placeholder)=>{localized!(w!("搜索文件、文件夹和应用"),w!("Search files, folders and apps"))};
     (PrefsTitle)=>{localized!(w!("Popik 设置"),w!("Popik settings"))};
@@ -252,13 +254,11 @@ macro_rules! wide_msg {
 }
 // Let Rust validate both sets of format parameters at compile time.
 macro_rules! msg_format {
-    (ArkeTab $(,$arg:expr)* $(,)?)=>{localized!(format!("{} · 标签 {}" $(,$arg)*),format!("{} · Tab {}" $(,$arg)*))};
-    (ArkePane $(,$arg:expr)* $(,)?)=>{localized!(format!(" · 栏 {}" $(,$arg)*),format!(" · Pane {}" $(,$arg)*))};
+    (ConfirmDelete $(,$arg:expr)* $(,)?)=>{localized!(format!("确定要删除以下项目吗？\n\n{}\n\n将请求 Windows 移到回收站。", $($arg),*),format!("Delete this item?\n\n{}\n\nWindows will be asked to move it to the Recycle Bin.", $($arg),*))};
     (LastScan $(,$arg:expr)* $(,)?)=>{localized!(format!("本次运行上次扫描  {}" $(,$arg)*),format!("Last scan this session  {}" $(,$arg)*))};
     (Hours $(,$arg:expr)* $(,)?)=>{localized!(format!("每 {} 小时" $(,$arg)*),format!("Every {} h" $(,$arg)*))};
     (Minutes $(,$arg:expr)* $(,)?)=>{localized!(format!("每 {} 分钟" $(,$arg)*),format!("Every {} min" $(,$arg)*))};
     (Daily $(,$arg:expr)* $(,)?)=>{localized!(format!("每天 {:02}:{:02}" $(,$arg)*),format!("Daily at {:02}:{:02}" $(,$arg)*))};
-    (LocateItem $(,$arg:expr)* $(,)?)=>{localized!(format!("打开所在文件夹\t{}" $(,$arg)*),format!("Open containing folder\t{}" $(,$arg)*))};
     (SearchKey $(,$arg:expr)* $(,)?)=>{localized!(format!("搜索     {}" $(,$arg)*),format!("Search     {}" $(,$arg)*))};
     (Items $(,$arg:expr)* $(,)?)=>{localized!(format!("{} 项" $(,$arg)*),format!("{} items" $(,$arg)*))};
     (EmptyStar $(,$arg:expr)* $(,)?)=>{localized!(format!("暂无收藏，选中搜索结果后按 {} 添加" $(,$arg)*),format!("No favorites yet. Select a result and press {} to add it." $(,$arg)*))};
@@ -266,7 +266,6 @@ macro_rules! msg_format {
     (CheckCount $(,$arg:expr)* $(,)?)=>{localized!(format!("校对中 · {} 项" $(,$arg)*),format!("Checking · {}" $(,$arg)*))};
     (IndexCount $(,$arg:expr)* $(,)?)=>{localized!(format!("索引中 · {} 项" $(,$arg)*),format!("Indexing · {}" $(,$arg)*))};
     (Results $(,$arg:expr)* $(,)?)=>{localized!(format!("{} 个结果" $(,$arg)*),format!("{} results" $(,$arg)*))};
-    (PartialCount $(,$arg:expr)* $(,)?)=>{localized!(format!("{} · 部分目录不可用" $(,$arg)*),format!("{} · Some folders unavailable" $(,$arg)*))};
     (ParentHint $(,$arg:expr)* $(,)?)=>{localized!(format!("{}    {}  父目录" $(,$arg)*),format!("{}    {}  Parent" $(,$arg)*))};
     (OpenHint $(,$arg:expr)* $(,)?)=>{localized!(format!("Enter  打开     {}  打开所在位置     Esc  收起" $(,$arg)*),format!("Enter  Open     {}  Show in folder     Esc  Hide" $(,$arg)*))};
 }

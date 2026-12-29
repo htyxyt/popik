@@ -78,7 +78,7 @@ Use **Settings → Indexing → Min. size** to hide small files in main and comp
 
 Explicit `size:` conditions override the default minimum for the current query. Use `>`, `>=`, `<`, `<=`, `≥`, `≤`, an exact size or an inclusive range. Bare numbers count bytes. KB, MB, GB and TB use powers of 1024. Include a unit on each endpoint and separate them with `~`, `～` or `..`. Use `size:0` to find empty files or `size:any` to include all sizes.
 
-Search highlights matches and prioritizes apps for ordinary main-window queries. Local commands can be customized. The result menu supports navigation, favorites, copying paths, cut, copy, paste and rename. Favorites separate files from folders and distinguish optional Windows favorites from Popik's own.
+Search highlights matches and prioritizes apps for ordinary main-window queries. Local commands can be customized. The result menu supports navigation, favorites, copying paths, cut, copy, paste, rename, delete and properties. Delete shows the full path for confirmation and defaults to No. Windows handles recycling and any further prompts. Favorites separate files from folders and distinguish optional Windows favorites from Popik's own.
 
 ## Default shortcuts
 
@@ -98,7 +98,7 @@ Search highlights matches and prioritizes apps for ordinary main-window queries.
 
 With results visible, use `Ctrl + Home` / `Ctrl + End` to move to the beginning or end of the query. During text composition the input method handles arrow keys.
 
-**Arke tabs**　Switch tabs or panes in Arke, then return to the Open or Save As dialog to follow the active folder. Use `Ctrl + G` in the dialog to choose a folder from another tab or pane. `●` marks the active folder in each window. Duplicate paths appear once.
+**Tabs and panes**　Popik reads the active folder again when you return to an Open or Save As dialog. Press `Ctrl + G` to see source names and paths, with duplicates merged. Arke lists all folder tabs and panes. File Explorer, Files and OneCommander can list additional folders if their interfaces expose them. Other readers list the current folder of each supported window.
 
 Open Settings from the sliders icon in the top right of the search window or from the tray menu. Toggle search, locate parent, favorite, rename and copy path are configurable. Only the toggle is global. Popik registers `Ctrl + G` temporarily for supported dialogs. No double-tap gestures are used.
 
@@ -121,11 +121,13 @@ Windows, program folders, ProgramData, AppData, Windows.old and ordinary names s
 ## Portable data and indexing
 
 - `settings.json`, `index.bin` and the optional [folders.txt](config/folders.example.txt) live next to the EXE. These can contain private paths. Leave them out when sharing Popik.
+- On a normal double-click, the launcher exits after starting one resident process from the same EXE. Hover over the tray icon for `Popik.exe` and its PID, then match the PID in Task Manager’s Details tab.
 - Include or exclude folders, choose automatic, manual, interval or daily updates per folder, or rebuild from Settings. Automatic updates use local change notifications where supported. For removable drives, use manual updates and wait for active scans to finish before ejecting.
 - Startup restores a valid snapshot. Hiding search releases drawing resources and keeps the index available. Normal checks and saves allow searches. Background updates coalesce while you type. If a selection disappears, Popik asks you to select again.
 - Upgrades from 0.3.x keep your settings. The expanded scope invalidates the previous snapshot. Turn off drive roots to retain a folders-only scope. Network paths are unsupported. External or unidentified drives are omitted from automatic whole-drive discovery.
 - The walker skips unreadable directories, hidden and system entries, reparse points, recycle bins, system volume information and directories such as `node_modules`, `target`, `.git`, `.venv`, `.cache` and `__pycache__`. Readable folders can also be added directly.
-- **Excluded** includes a switch for legacy QQ group images. It skips only the `Tencent Files\numeric account\Image\Group2` tree, which can contain thousands of empty folders. Disable this exclusion and save to include those images. Received files and other image folders are unaffected.
+- No application-specific folder is excluded by default. Add your own exclusions in Settings. Upgrades can use a compatible older snapshot while checking for missing items when all roots are watched automatically.
+- For moves under automatic monitoring, Popik removes obsolete paths and shows new folders before adding descendants in batches. Change notifications are also processed during background checks. See Indexing in Settings for availability warnings.
 - First builds publish batches as they arrive, with up to three eligible drives read in parallel. Large directory trees on mechanical disks can take minutes to finish. Popik saves the complete snapshot after scanning.
 - Forced rebuilds are available only in Settings. Type during the rebuild and Popik runs the latest query as soon as scanning finishes, while saving in the background.
 

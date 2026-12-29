@@ -73,6 +73,7 @@ struct Ui {
     layout: Layout,
     hover: Target,
     painter: Option<Painter>,
+    menu_items: Vec<results::MenuItem>,
     available: (i32, i32),
     file_size: (i32, i32),
     file_window: FileWindow,
@@ -541,7 +542,11 @@ unsafe fn notify(h: HWND, action: u32) -> bool {
         hIcon: ui(|u| u.icon),
         ..Default::default()
     };
-    let tip = wide(&format!("Popik  ·  {}", binding(keys::WAKE).label()));
+    let tip = wide(&format!(
+        "Popik.exe  ·  PID {}  ·  {}",
+        std::process::id(),
+        binding(keys::WAKE).label()
+    ));
     data.szTip[..tip.len()].copy_from_slice(&tip);
     Shell_NotifyIconW(action, &data) != 0
 }
@@ -934,6 +939,39 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     match msg {
         #[cfg(test)]
         gui_tests::INSPECT => return gui_tests::inspect(h, w, l),
+        WM_MEASUREITEM if w == 0 && l != 0 => {
+            let m = &mut *(l as *mut MEASUREITEMSTRUCT);
+            if m.CtlType == ODT_MENU
+                && ui(|u| u.menu_items.iter().any(|row| row.id as u32 == m.itemID))
+            {
+                m.itemWidth = px(if crate::i18n::current() == crate::i18n::Language::En {
+                    355
+                } else {
+                    298
+                }) as _;
+                m.itemHeight = px(34 + results::group_gap(m.itemID as i32)) as _;
+                return 1;
+            }
+        }
+        WM_DRAWITEM if w == 0 && l != 0 => {
+            let draw = &*(l as *const DRAWITEMSTRUCT);
+            if draw.CtlType == ODT_MENU
+                && ui(|u| {
+                    let Some(row) = u.menu_items.iter().find(|row| row.id as u32 == draw.itemID)
+                    else {
+                        return false;
+                    };
+                    if u.painter.is_none() {
+                        u.painter = Painter::new(dpi()).ok();
+                    }
+                    u.painter
+                        .as_ref()
+                        .is_some_and(|p| p.menu_row(draw, row).is_ok())
+                })
+            {
+                return 1;
+            }
+        }
         shelf::LOADED => shelf::loaded(h),
         companion::CHECK => {
             if let Some(latest) = ui(|u| u.detected.try_iter().last()) {
@@ -1219,6 +1257,13 @@ unsafe fn run(config: std::path::PathBuf) {
         return;
     }
     scale::initialize(h);
+    for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+        let size = GetSystemMetricsForDpi(metric, dpi() as _);
+        let image = LoadImageW(instance, APP_ICON, IMAGE_ICON, size, size, LR_SHARED);
+        if !image.is_null() {
+            SendMessageW(h, WM_SETICON, kind as usize, image as isize);
+        }
+    }
     DwmSetWindowAttribute(
         h,
         DWMWA_WINDOW_CORNER_PREFERENCE as u32,
@@ -1308,6 +1353,7 @@ unsafe fn run(config: std::path::PathBuf) {
         layout: Layout::default(),
         hover: Target::None,
         painter: Some(painter),
+        menu_items: Vec::new(),
         available: (0, 0),
         file_size: (980, 650),
         file_window: shared.read().unwrap().file_window,
@@ -1387,6 +1433,24 @@ unsafe fn run(config: std::path::PathBuf) {
 static CORNER: i32 = 2;
 pub(crate) fn launch() {
     unsafe {
+        // A tray app has no persistent taskbar window. If the launching
+        // file manager stays alive, Task Manager can fold the resident into
+        // that manager. Hand off once before opening the profile or watching
+        // disks. A second invocation only wakes the existing window.
+        let existing = FindWindowW(w!("Popik.Popup.v1"), null_mut());
+        if !existing.is_null() {
+            PostMessageW(existing, OPEN, 0, 0);
+            return;
+        }
+        if std::env::args_os().nth(1).is_none()
+            && let Ok(exe) = std::env::current_exe()
+            && let Ok(child) = std::process::Command::new(exe).arg("--resident").spawn()
+        {
+            AllowSetForegroundWindow(child.id());
+            return;
+        }
+        // Also run directly if Windows could not start the resident.
+        SetCurrentProcessExplicitAppUserModelID(w!("Popik.Desktop.Search"));
         run(settings::portable_config());
     }
 }

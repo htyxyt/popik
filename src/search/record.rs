@@ -29,8 +29,8 @@ struct Row {
     spans: [u8; 4],
 }
 struct Parent {
-    path: PathBuf,
-    folded: String,
+    path: Box<Path>,
+    folded: Box<str>,
 }
 #[derive(Default)]
 pub struct Block {
@@ -106,8 +106,10 @@ impl Block {
             .rposition(|p| p.path.as_os_str() == parent.as_os_str())
             .unwrap_or_else(|| {
                 self.parents.push(Parent {
-                    path: parent.to_owned(),
-                    folded: normalize(&parent.to_string_lossy()).replace('/', "\\"),
+                    path: parent.into(),
+                    folded: normalize(&parent.to_string_lossy())
+                        .replace('/', "\\")
+                        .into_boxed_str(),
                 });
                 self.parents.len() - 1
             });

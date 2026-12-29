@@ -73,7 +73,7 @@ impl Painter {
                 true,
                 350,
                 crate::i18n::Msg::Excluded.text(),
-                d.data.excluded.len() + usize::from(!d.data.include_qq_group_images),
+                d.data.excluded.len(),
             ),
         ] {
             let r = box_at(x, 117, 128, 36);
@@ -215,11 +215,7 @@ impl Painter {
             let y = d.row_y(i);
             let path = d.index_path(i);
             let fixed = i < d.fixed();
-            let active = if fixed && d.excluding {
-                !d.data.include_qq_group_images
-            } else {
-                !fixed || !d.data.disabled_roots.iter().any(|p| p == path)
-            };
+            let active = !fixed || !d.data.disabled_roots.iter().any(|p| p == path);
             let hot = matches!(u.hover, Target::Toggle(j)|Target::Remove(j) if j==i);
             let name = path
                 .file_name()
@@ -240,11 +236,7 @@ impl Painter {
                 self.line((236, y + 26), (246, y + 26), WHITE, 1.6);
             }
             self.text(
-                if fixed && d.excluding {
-                    crate::i18n::Msg::GroupImages.text()
-                } else {
-                    &name
-                },
+                &name,
                 box_at(264, y + 3, if d.excluding { 365 } else { 266 }, 23),
                 EMPH,
                 if active { INK } else { SUB },

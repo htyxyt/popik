@@ -87,7 +87,7 @@ fn refresh_latency() {
         tx: &engine.tx,
         active: &active,
         revision: 0,
-        directories: Default::default(),
+        pending: Default::default(),
         scope: cache::Scope::new(&[], &Settings::default(), None),
         info: Default::default(),
         dirty: false,
