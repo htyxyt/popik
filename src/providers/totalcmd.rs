@@ -24,6 +24,10 @@ pub(super) fn active_folder(window: HWND) -> Option<PathBuf> {
     decode(&bytes)
 }
 
+pub(super) fn other_panel(window: HWND) -> Option<PathBuf> {
+    decode(&transport::query(window, 0x5747, 0x5752, b"TP\0", 65536)?)
+}
+
 #[test]
 fn source_path_only() {
     let parse = |s: &str| {
@@ -62,14 +66,16 @@ fn source_panel_exchange() {
         }
         // Both messages are synchronous and both buffers live until return.
         let q = &*(l as *const COPYDATASTRUCT);
-        if q.dwData != 0x5747
-            || q.cbData != 3
-            || q.lpData.is_null()
-            || std::slice::from_raw_parts(q.lpData.cast::<u8>(), 3) != b"SP\0"
-        {
+        if q.dwData != 0x5747 || q.cbData != 3 || q.lpData.is_null() {
             return 0;
         }
-        let mut data: Vec<_> = "C:\\示例\0".encode_utf16().collect();
+        let mut data: Vec<_> = match std::slice::from_raw_parts(q.lpData.cast::<u8>(), 3) {
+            b"SP\0" => "C:\\示例\0",
+            b"TP\0" => "D:\\other\0",
+            _ => return 0,
+        }
+        .encode_utf16()
+        .collect();
         let reply = COPYDATASTRUCT {
             dwData: 0x5752,
             cbData: (data.len() * 2) as u32,
@@ -108,8 +114,10 @@ fn source_panel_exchange() {
         );
         assert!(!h.is_null());
         let result = active_folder(h);
+        let target = other_panel(h);
         DestroyWindow(h);
         UnregisterClassW(name, instance);
+        assert_eq!(target, Some(r"D:\other".into()));
         assert_eq!(result, Some(r"C:\示例".into()));
     }
 }

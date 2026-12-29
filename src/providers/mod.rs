@@ -8,6 +8,7 @@ mod combo;
 pub(crate) use combo::remember;
 mod explorer;
 mod pulse;
+mod tabs;
 mod totalcmd;
 mod transport;
 
@@ -294,6 +295,12 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
 ];
 
 impl Adapter {
+    pub(super) fn label(&self) -> &'static str {
+        self.name.strip_suffix(" (64-bit)").unwrap_or(self.name)
+    }
+    pub(super) fn inspect_tabs(&self) -> bool {
+        !matches!(self.name, "Windows Explorer" | "Arke" | "Pulse")
+    }
     fn accepts_class(&self, class: &str) -> bool {
         self.classes.iter().any(|c| match c.strip_suffix('*') {
             Some(prefix) => class.starts_with(prefix),
@@ -334,17 +341,23 @@ impl OpenFolders {
                 .map(|p| (Msg::ExplorerShort.text().to_owned(), p))
                 .collect()
         } else {
-            let label = ADAPTERS[i].name;
-            if matches!(label, "Files" | "OneCommander") {
+            let adapter = &ADAPTERS[i];
+            let mut paths = if matches!(adapter.name, "Files" | "OneCommander") {
                 automation::choices(h)
-                    .into_iter()
-                    .map(|p| (label.to_owned(), p))
-                    .collect()
             } else {
-                (ADAPTERS[i].read)(h)
-                    .map(|p| vec![(label.to_owned(), p)])
-                    .unwrap_or_default()
+                (adapter.read)(h).into_iter().collect()
+            };
+            match adapter.name {
+                "Pulse" => paths.extend(pulse::choices(h)),
+                "Total Commander (64-bit)" => paths.extend(totalcmd::other_panel(h)),
+                "Directory Opus" => paths.extend(combo::choices(h, true)),
+                "Q-Dir" => paths.extend(combo::choices(h, false)),
+                _ => {}
             }
+            paths
+                .into_iter()
+                .map(|p| (adapter.label().to_owned(), p))
+                .collect()
         };
         if owner(h) != Some(pid) {
             return vec![];
@@ -354,6 +367,17 @@ impl OpenFolders {
             .collect()
     }
 }
+// Called in an MTA on the manual reader or the post-navigation observer.
+pub(crate) fn tab_paths(h: HWND, pid: u32, active: Option<&std::path::Path>) -> Vec<PathBuf> {
+    if owner(h) != Some(pid) {
+        return vec![];
+    }
+    tabs::read(h, pid, active)
+        .into_iter()
+        .filter_map(normalize_folder)
+        .collect()
+}
+
 fn normalize_folder(mut p: PathBuf) -> Option<PathBuf> {
     if p.as_os_str().as_encoded_bytes().last() == Some(&b'\\') && p.parent().is_some() {
         p = p.components().collect();
@@ -362,14 +386,6 @@ fn normalize_folder(mut p: PathBuf) -> Option<PathBuf> {
 }
 
 impl Managers {
-    pub(crate) fn tracks_focus(&self, h: HWND, class: &str) -> bool {
-        if !(self.qdir && class.starts_with("ATL:") || self.dopus && class == "dopus.lister") {
-            return false;
-        }
-        self.identify(class, h).is_some_and(|i| {
-            self.enabled(i) && matches!(ADAPTERS[i].name, "Q-Dir" | "Directory Opus")
-        })
-    }
     pub fn enabled(&self, i: usize) -> bool {
         let mut flags = *self;
         *(ADAPTERS[i].flag)(&mut flags)
@@ -392,7 +408,9 @@ impl Managers {
                 return false;
             }
             #[cfg(test)]
-            if class == "Explorer++" && owner(h) == Some(std::process::id()) {
+            if matches!(class, "Explorer++" | "ThunderRT6FormDC")
+                && owner(h) == Some(std::process::id())
+            {
                 return true;
             }
             a.processes.is_empty() || process_name(h).is_some_and(|p| a.accepts_image(&p))
@@ -410,6 +428,14 @@ impl Managers {
 }
 #[test]
 fn independent_switches() {
+    assert_eq!(
+        ADAPTERS
+            .iter()
+            .find(|a| a.name.starts_with("xplorer"))
+            .unwrap()
+            .label(),
+        "xplorer²"
+    );
     let mut m = Managers::disabled();
     for i in 0..ADAPTERS.len() {
         m.toggle(i);

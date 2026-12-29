@@ -54,7 +54,7 @@ Open **Settings → Appearance** from the sliders icon in search or from the tra
 
 ## Picking files in a dialog
 
-Say you are attaching a file to an email. Your file manager already has the project folder open. Click Attach and Popik tries to take the standard Open dialog to that folder. Leave the dialog open, switch tabs or panes in the file manager and return to the dialog to follow the new location.
+Say you are attaching a file to an email. Your file manager already has the project folder open. Click Attach and Popik tries to take the standard Open dialog to that folder. Leave the dialog open. Enter a subfolder, go up a level, switch tabs or use a different file manager. When you return, Popik checks the active folder in the last file manager window you used.
 
 You can also type directly below the dialog. Here, pinyin initials, a file extension and a size limit narrow the results to a single text file.
 
@@ -70,7 +70,9 @@ You can also type directly below the dialog. Here, pinyin initials, a file exten
 
 Supported sources include File Explorer, Arke, Total Commander, Directory Opus, Explorer++, xplorer², Files, OneCommander, FreeCommander XE, XYplorer, Double Commander, Q-Dir and Pulse. Each can be disabled independently in **Settings → File managers**.
 
-- Arke can list all folder tabs and panes. File Explorer, Files and OneCommander can list the folders their interfaces expose. Other managers list the current folder of each supported window.
+- Arke can list all folder tabs and panes. File Explorer lists the tabs exposed by Windows. Q-Dir and Directory Opus can list readable panes, Total Commander can list source and target panels, and Pulse can list folders marked as open.
+- Popik also checks for full paths on tabs in Files, OneCommander, Explorer++ and other managers. You may need to visit a tab first if it only shows a folder name. Ambiguous or unverified tabs may be omitted.
+- Enable **Show current directory in the main window title bar** in Double Commander. In FreeCommander XE, set **Main window title** to `[path]`.
 - Same-window tab switching has been tested in Arke and Explorer++. Pane tests covered four panes in Q-Dir and two panes in Arke, Directory Opus, Double Commander and FreeCommander XE.
 - Some managers require a visible address bar or a specific title format. Custom pickers, virtual folders and windows at different privilege levels may not work. See [file manager setup and limitations (Chinese)](FILE_MANAGERS.md).
 
@@ -242,7 +244,7 @@ Exit Popik from the tray, back up `settings.json`, and replace `Popik.exe` while
 
 These files may contain private paths. When sharing Popik, use the original ZIP from [Releases](https://github.com/htyxyt/popik/releases/latest).
 
-Hiding the window releases drawing resources while keeping the index in memory. Hover over the tray icon to see `Popik.exe` and its PID, then match that PID in Task Manager's Details tab.
+Hiding the window releases drawing resources while keeping the index in memory. Hover over the tray icon to see Popik and the current hotkey.
 
 ## Build and architecture
 

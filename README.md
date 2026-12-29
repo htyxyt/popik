@@ -54,7 +54,7 @@ Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在一次约 191 万条
 
 ## 在文件对话框里选文件
 
-假设你正在给邮件添加附件，文件管理器里已经打开了项目目录。点击“添加附件”，Popik 会尝试把标准“打开”对话框带到这个目录。对话框保持打开时，回到文件管理器切换标签页或分栏，再切回来，Popik 会重新读取当前目录。
+假设你正在给邮件添加附件，文件管理器里已经打开了项目目录。点击“添加附件”，Popik 会尝试把标准“打开”对话框带到这个目录。对话框保持打开时，回到文件管理器，进入子目录、返回上级、切换标签页或改用另一款管理器，再切回对话框，Popik 会重新读取最近使用的管理器窗口的活动目录。
 
 还可以在对话框下方直接输入文件名。下图中，输入拼音首字母，再限定扩展名和大小，就找到了要用的实验记录。
 
@@ -70,7 +70,9 @@ Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在一次约 191 万条
 
 支持 Windows 文件资源管理器、Arke、Total Commander、Directory Opus、Explorer++、xplorer²、Files、OneCommander、FreeCommander XE、XYplorer、Double Commander、Q-Dir 和 Pulse。可在 **设置 → 文件管理器** 中逐项开关。
 
-- Arke 可列出所有文件夹标签和分栏。资源管理器、Files 和 OneCommander 能列出哪些目录，取决于系统或应用提供的路径。其他管理器列出各窗口当前可读的目录。
+- Arke 可列出所有文件夹标签和分栏。资源管理器按系统公开的标签列出。Q-Dir、Directory Opus 可列出可读窗格，Total Commander 可列出源面板和目标面板。Pulse 可列出共享数据中标记为打开的目录。
+- 对 Files、OneCommander、Explorer++ 等管理器，Popik 尝试读取标签公开的完整路径。只显示短名称的标签，可能要先切到该标签一次。重名或无法核对的标签可能不显示。
+- Double Commander 需要开启“在主窗口标题栏显示当前目录”，FreeCommander XE 需要把主窗口标题设为 `[path]`。
 - 同一窗口切换标签页已在 Arke 和 Explorer++ 实测。多栏切换已在 Q-Dir 四栏及 Arke、Directory Opus、Double Commander、FreeCommander XE 双栏实测。
 - 部分管理器需要调整标题或地址栏。应用自绘的选择器、虚拟目录、不同权限级别的窗口可能无法跟随。详见[文件管理器设置与兼容说明](FILE_MANAGERS.md)。
 
@@ -243,7 +245,7 @@ cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --noc
 
 这些文件可能含有私人路径。分享 Popik 时请使用 [Releases](https://github.com/htyxyt/popik/releases/latest) 中的原始压缩包。
 
-收起窗口后，Popik 释放绘图资源并保留内存索引，下次唤醒无需重新加载。鼠标悬停在托盘图标上可查看 `Popik.exe` 和 PID，在任务管理器的“详细信息”中按 PID 核对即可。
+收起窗口后，Popik 释放绘图资源并保留内存索引，下次唤醒无需重新加载。鼠标悬停在托盘图标上可查看 Popik 和当前唤醒快捷键。
 
 ## 构建与结构
 

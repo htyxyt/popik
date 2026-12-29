@@ -1,4 +1,4 @@
-//! Read only the current path and the window identity from Pulse's v1 live mappings.
+//! Read the active folder and open folder rows from Pulse's v1 live mappings.
 use std::{path::PathBuf, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND, LocalFree},
@@ -52,7 +52,7 @@ fn name() -> Option<String> {
     }
 }
 
-fn prefix<const N: usize>(key: &str) -> Option<[u8; N]> {
+fn prefix(key: &str, size: usize) -> Option<Vec<u8>> {
     let key: Vec<_> = key.encode_utf16().chain([0]).collect();
     // The writer brackets updates with an odd sequence. Discard torn copies.
     unsafe {
@@ -60,7 +60,7 @@ fn prefix<const N: usize>(key: &str) -> Option<[u8; N]> {
         if file.is_null() {
             return None;
         }
-        let view = MapViewOfFile(file, FILE_MAP_READ, 0, 0, N);
+        let view = MapViewOfFile(file, FILE_MAP_READ, 0, 0, size);
         CloseHandle(file);
         let ptr = view.Value.cast::<u32>();
         if ptr.is_null() {
@@ -68,7 +68,8 @@ fn prefix<const N: usize>(key: &str) -> Option<[u8; N]> {
         }
         let seq = ptr.read_volatile();
         std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-        let bytes = ptr.cast::<[u8; N]>().read_volatile();
+        let mut bytes = vec![0u8; size];
+        std::ptr::copy_nonoverlapping(ptr.cast::<u8>(), bytes.as_mut_ptr(), size);
         std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
         let stable = seq & 1 == 0 && seq == ptr.read_volatile();
         UnmapViewOfFile(view);
@@ -103,14 +104,95 @@ fn decode(data: &[u8; 2088], source: &[u8; 48], pid: u32, id: u64, now: u64) -> 
 pub(super) fn read(h: HWND) -> Option<PathBuf> {
     let key = name()?;
     let source_key = format!("{key}.selection.1");
-    let source = prefix::<48>(&source_key)?;
-    let data = prefix::<2088>(&key)?;
-    if source != prefix::<48>(&source_key)? {
+    let source = prefix(&source_key, 48)?;
+    let data = prefix(&key, 2088)?;
+    if source != prefix(&source_key, 48)? {
         return None;
     }
-    decode(&data, &source, super::owner(h)?, h as u64, unsafe {
-        GetTickCount64()
-    })
+    decode(
+        data.as_slice().try_into().ok()?,
+        source.as_slice().try_into().ok()?,
+        super::owner(h)?,
+        h as u64,
+        unsafe { GetTickCount64() },
+    )
+}
+
+const ROW: usize = 12 + 2 * (1024 + 128);
+const HEADER: usize = 2088;
+
+// The published open rows belong to the process, not necessarily to the
+// foreground window. Never substitute them for a missing active selection.
+pub(super) fn choices(h: HWND) -> Vec<PathBuf> {
+    let Some(pid) = super::owner(h) else {
+        return vec![];
+    };
+    let Some(data) = name().and_then(|k| prefix(&k, HEADER + ROW * 96)) else {
+        return vec![];
+    };
+    open_rows(&data, pid, unsafe { GetTickCount64() })
+}
+
+fn open_rows(data: &[u8], pid: u32, now: u64) -> Vec<PathBuf> {
+    if data.len() != HEADER + 96 * ROW
+        || data[8..12] != 0x31535050u32.to_le_bytes()
+        || data[12..16] != 1u32.to_le_bytes()
+        || data[16..20] != pid.to_le_bytes()
+    {
+        return vec![];
+    }
+    let time = u64::from_le_bytes(data[32..40].try_into().unwrap());
+    let count = u32::from_le_bytes(data[20..24].try_into().unwrap()) as usize;
+    if count > 96 || now < time || now - time > 10_000 {
+        return vec![];
+    }
+    data[HEADER..]
+        .as_chunks::<ROW>()
+        .0
+        .iter()
+        .take(count)
+        .filter_map(|r| {
+            let flags = u32::from_le_bytes(r[8..12].try_into().ok()?);
+            let len = u32::from_le_bytes(r[..4].try_into().ok()?) as usize;
+            if !matches!(flags, 1 | 3) || !(1..=1024).contains(&len) {
+                return None;
+            }
+            let words = r[12..12 + 2 * len]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|v| u16::from_le_bytes([v[0], v[1]]))
+                .collect::<Vec<_>>();
+            let text = String::from_utf16(&words).ok()?;
+            super::local_path(text.strip_prefix(r"\\?\").unwrap_or(&text))
+        })
+        .collect()
+}
+
+#[test]
+fn opened_excludes_pins_and_stale_publishers() {
+    let mut d = vec![0; HEADER + 96 * ROW];
+    d[8..12].copy_from_slice(&0x31535050u32.to_le_bytes());
+    d[12] = 1;
+    d[16] = 2;
+    d[20] = 3;
+    d[32] = 10;
+    for (i, path) in [r"D:\one", r"E:\pin", r"C:\two"].iter().enumerate() {
+        let base = HEADER + i * ROW;
+        d[base + 8] = i as u8 + 1;
+        for (j, u) in path.encode_utf16().enumerate() {
+            d[base] += 1;
+            d[base + 12 + 2 * j..base + 14 + 2 * j].copy_from_slice(&u.to_le_bytes());
+        }
+    }
+    assert_eq!(
+        open_rows(&d, 2, 15),
+        [PathBuf::from(r"D:\one"), PathBuf::from(r"C:\two")]
+    );
+    assert!(open_rows(&d, 3, 15).is_empty());
+    assert!(open_rows(&d, 2, 10011).is_empty());
+    d[20] = 97;
+    assert!(open_rows(&d, 2, 15).is_empty());
 }
 
 #[test]

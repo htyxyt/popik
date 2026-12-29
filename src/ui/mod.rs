@@ -542,11 +542,7 @@ unsafe fn notify(h: HWND, action: u32) -> bool {
         hIcon: ui(|u| u.icon),
         ..Default::default()
     };
-    let tip = wide(&format!(
-        "Popik.exe  ·  PID {}  ·  {}",
-        std::process::id(),
-        binding(keys::WAKE).label()
-    ));
+    let tip = wide(&format!("Popik  ·  {}", binding(keys::WAKE).label()));
     data.szTip[..tip.len()].copy_from_slice(&tip);
     Shell_NotifyIconW(action, &data) != 0
 }

@@ -75,68 +75,10 @@ pub(super) fn read(window: HWND) -> Option<PathBuf> {
 pub(super) fn explorerpp(window: HWND) -> Option<PathBuf> {
     read_control(window, "ComboBoxEx32")
 }
-pub(super) fn opus(window: HWND) -> Option<PathBuf> {
-    let container = active_container(window, |child, _| {
-        super::class(child) == "dopus.filedisplaycontainer"
-    })?;
-    super::local_path(&super::window_text(container)?)
-}
-pub(super) fn qdir(window: HWND) -> Option<PathBuf> {
-    // A Q-Dir pane is a dialog directly inside one of the splitters.
-    // Resolve only that dialog, never another pane if the focused one is virtual.
-    let pane = active_container(window, |child, parent| {
-        super::class(parent) == "WTL_XSplitterWindow" && super::class(child) == "#32770"
-    })?;
-    let path = read_control(pane, "ComboBoxEx32").or_else(|| read_control(pane, "Edit"))?;
-    (active_container(window, |h, _| h == pane) == Some(pane)).then_some(path)
-}
-// Some managers clear hwndFocus when they lose the foreground. Remember only
-// the focused child, never a directory. Validate the HWND chain again at read time.
-static PANES: std::sync::Mutex<Vec<(usize, u32, usize)>> = std::sync::Mutex::new(Vec::new());
-pub(crate) fn remember(window: HWND, focus: HWND) {
-    let Some(pid) = super::owner(window) else {
-        return;
-    };
-    let mut panes = PANES.lock().unwrap();
-    panes.retain(|(root, _, _)| *root != window as usize);
-    if unsafe { IsChild(window, focus) } != 0 && super::owner(focus) == Some(pid) {
-        if panes.len() >= 16 {
-            panes.remove(0);
-        }
-        panes.push((window as usize, pid, focus as usize));
-    }
-}
-fn active_container(window: HWND, test: impl Fn(HWND, HWND) -> bool) -> Option<HWND> {
+fn pane(window: HWND, focus: HWND) -> Option<HWND> {
+    let mut child = focus;
     unsafe {
-        let thread = GetWindowThreadProcessId(window, std::ptr::null_mut());
-        let mut info = GUITHREADINFO {
-            cbSize: size_of::<GUITHREADINFO>() as _,
-            ..Default::default()
-        };
-        if thread == 0 {
-            return None;
-        }
-        let mut child = if GetGUIThreadInfo(thread, &mut info) != 0 {
-            info.hwndFocus
-        } else {
-            std::ptr::null_mut()
-        };
-        if child.is_null() || child == window || GetAncestor(child, GA_ROOT) != window {
-            if GetForegroundWindow() == window {
-                return None;
-            }
-            let pid = super::owner(window)?;
-            child = PANES
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|(h, p, _)| *h == window as usize && *p == pid)?
-                .2 as HWND;
-        }
-        if IsChild(window, child) == 0
-            || IsWindowVisible(child) == 0
-            || super::owner(child) != super::owner(window)
-        {
+        if IsChild(window, child) == 0 || super::owner(window) != super::owner(child) {
             return None;
         }
         for _ in 0..20 {
@@ -144,7 +86,10 @@ fn active_container(window: HWND, test: impl Fn(HWND, HWND) -> bool) -> Option<H
             if parent.is_null() {
                 break;
             }
-            if test(child, parent) {
+            let class = super::class(child);
+            if class == "dopus.filedisplaycontainer"
+                || (class == "#32770" && super::class(parent) == "WTL_XSplitterWindow")
+            {
                 return Some(child);
             }
             if parent == window {
@@ -155,6 +100,85 @@ fn active_container(window: HWND, test: impl Fn(HWND, HWND) -> bool) -> Option<H
     }
     None
 }
+
+// A tab switch may destroy the file view or move focus to the tab strip.
+// Keep the stable pane instead of the leaf control. Ignore unrelated focus.
+static PANES: std::sync::Mutex<Vec<(usize, u32, usize)>> = std::sync::Mutex::new(Vec::new());
+pub(crate) fn remember(window: HWND, focus: HWND) {
+    let (Some(pid), Some(container)) = (super::owner(window), pane(window, focus)) else {
+        return;
+    };
+    let mut panes = PANES.lock().unwrap();
+    panes.retain(|(root, _, _)| *root != window as usize);
+    if panes.len() >= 16 {
+        panes.remove(0);
+    }
+    panes.push((window as usize, pid, container as usize));
+}
+
+fn containers(window: HWND, opus: bool) -> Vec<HWND> {
+    let pid = super::owner(window);
+    crate::jump::dialog::children(window)
+        .into_iter()
+        .filter(|&c| unsafe {
+            let class = super::class(c);
+            let matched = if opus {
+                class == "dopus.filedisplaycontainer"
+            } else {
+                class == "#32770" && super::class(GetParent(c)) == "WTL_XSplitterWindow"
+            };
+            matched && IsWindowVisible(c) != 0 && pid.is_some() && super::owner(c) == pid
+        })
+        .collect()
+}
+fn active_container(window: HWND, opus: bool) -> Option<HWND> {
+    let pid = super::owner(window)?;
+    let choices = containers(window, opus);
+    if let [single] = choices.as_slice() {
+        return Some(*single);
+    }
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as _,
+        ..Default::default()
+    };
+    unsafe {
+        let tid = GetWindowThreadProcessId(window, std::ptr::null_mut());
+        if tid != 0
+            && GetGUIThreadInfo(tid, &mut info) != 0
+            && let Some(current) = pane(window, info.hwndFocus).filter(|c| choices.contains(c))
+        {
+            return Some(current);
+        }
+    }
+    PANES
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(h, p, _)| *h == window as usize && *p == pid)
+        .map(|(_, _, c)| *c as HWND)
+        .filter(|c| choices.contains(c))
+}
+
+fn pane_path(container: HWND, opus: bool) -> Option<PathBuf> {
+    if opus {
+        super::local_path(&super::window_text(container)?)
+    } else {
+        read_control(container, "ComboBoxEx32").or_else(|| read_control(container, "Edit"))
+    }
+}
+pub(super) fn choices(window: HWND, opus: bool) -> Vec<PathBuf> {
+    containers(window, opus)
+        .into_iter()
+        .filter_map(|p| pane_path(p, opus))
+        .collect()
+}
+pub(super) fn opus(window: HWND) -> Option<PathBuf> {
+    pane_path(active_container(window, true)?, true)
+}
+pub(super) fn qdir(window: HWND) -> Option<PathBuf> {
+    pane_path(active_container(window, false)?, false)
+}
+
 fn read_control(window: HWND, class: &'static str) -> Option<PathBuf> {
     let mut probe = Probe {
         class,
@@ -192,6 +216,73 @@ fn reject_ambiguous_paths() {
     assert!(!p.incomplete);
     p.consider(r"D:\two");
     assert!(p.incomplete);
+}
+
+#[test]
+fn opus_initial_and_recreated_file_views() {
+    use std::ptr::null_mut;
+    use windows_sys::{Win32::System::LibraryLoader::GetModuleHandleW, core::w};
+    unsafe {
+        let instance = GetModuleHandleW(null_mut());
+        let kind = w!("dopus.filedisplaycontainer");
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(DefWindowProcW),
+            lpszClassName: kind,
+            hInstance: instance,
+            ..Default::default()
+        });
+        let root = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            w!("Static"),
+            null_mut(),
+            WS_POPUP | WS_VISIBLE,
+            -32000,
+            -32000,
+            1,
+            1,
+            null_mut(),
+            null_mut(),
+            instance,
+            null_mut(),
+        );
+        let child = |parent, kind, text| {
+            CreateWindowExW(
+                0,
+                kind,
+                text,
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                1,
+                1,
+                parent,
+                null_mut(),
+                instance,
+                null_mut(),
+            )
+        };
+        let left = child(root, kind, w!("C:\\one"));
+        let first = opus(root);
+        let right = child(root, kind, w!("D:\\two"));
+        let ambiguous = opus(root);
+        let both = choices(root, true);
+        let view = child(right, w!("Static"), null_mut());
+        remember(root, view);
+        DestroyWindow(view);
+        let toolbar = child(root, w!("Static"), null_mut());
+        remember(root, toolbar);
+        SetWindowTextW(right, w!("D:\\two\\child"));
+        let moved = opus(root);
+        remember(root, left);
+        let back = opus(root);
+        DestroyWindow(root);
+        UnregisterClassW(kind, instance);
+        assert_eq!(first, Some(r"C:\one".into()));
+        assert_eq!(ambiguous, None);
+        assert_eq!(both.len(), 2);
+        assert_eq!(moved, Some(r"D:\two\child".into()));
+        assert_eq!(back, first);
+    }
 }
 
 #[test]

@@ -5,7 +5,7 @@ use windows_sys::Win32::{
     UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
 };
 
-pub(super) fn children(hwnd: HWND) -> Vec<HWND> {
+pub(crate) fn children(hwnd: HWND) -> Vec<HWND> {
     unsafe extern "system" fn visit(child: HWND, p: LPARAM) -> i32 {
         unsafe { (&mut *(p as *mut Vec<HWND>)).push(child) };
         1
@@ -533,8 +533,49 @@ pub(crate) mod tests {
                                 && !visits.dispatch(h, &managers, || true)
                         };
                         let switched = first_verified && switch(&initial_path) && switch(&target);
+                        // A different manager briefly becomes active. A disabled
+                        // source must never redirect to the previous window.
+                        let other_name = w!("ThunderRT6FormDC");
+                        RegisterClassW(&WNDCLASSW {
+                            hInstance: instance,
+                            lpszClassName: other_name,
+                            lpfnWndProc: Some(DefWindowProcW),
+                            ..Default::default()
+                        });
+                        let other_title: Vec<_> = format!("{} - XYplorer", initial_path.display())
+                            .encode_utf16()
+                            .chain([0])
+                            .collect();
+                        let other = CreateWindowExW(
+                            0,
+                            other_name,
+                            other_title.as_ptr(),
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            null_mut(),
+                            null_mut(),
+                            instance,
+                            null_mut(),
+                        );
+                        let mut disabled = managers;
+                        disabled.xyplorer = false;
+                        visits.dispatch(other, &disabled, || true);
+                        let skipped =
+                            !visits.dispatch(h, &disabled, || true) && check_picker(h, &target);
+                        visits.dispatch(other, &managers, || true);
+                        let cross = visits.dispatch(h, &managers, || true)
+                            && check_picker(h, &initial_path);
+                        visits.dispatch(manager, &managers, || true);
+                        visits.dispatch(other, &managers, || true);
+                        visits.dispatch(manager, &managers, || true);
+                        let last =
+                            visits.dispatch(h, &managers, || true) && check_picker(h, &target);
+                        DestroyWindow(other);
                         DestroyWindow(manager);
-                        sent && !repeated && switched
+                        sent && !repeated && switched && skipped && cross && last
                     } else {
                         let mut visits = super::super::Visits::default();
                         let request = |id, switch| {

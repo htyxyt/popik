@@ -11,20 +11,29 @@ use std::{
 use windows::Win32::{System::Com::*, UI::Accessibility::*};
 use windows_sys::Win32::Foundation::HWND;
 
-static BUSY: AtomicBool = AtomicBool::new(false);
+static FILES: AtomicBool = AtomicBool::new(false);
+static ONE: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn read(h: HWND) -> Option<PathBuf> {
-    paths(h, false)?.pop()
+    paths(h)?.pop()
 }
 pub(super) fn choices(h: HWND) -> Vec<PathBuf> {
-    paths(h, true).unwrap_or_default()
+    // The manual reader already runs in a bounded, independent MTA.
+    super::owner(h)
+        .and_then(|pid| unsafe { lookup(h, pid, "CurrentPathGet", true) })
+        .unwrap_or_default()
 }
-fn paths(h: HWND, manual: bool) -> Option<Vec<PathBuf>> {
+fn paths(h: HWND) -> Option<Vec<PathBuf>> {
     let pid = super::owner(h)?;
     let id = h as usize;
     // Some out-of-process UIA providers can stall even with COM timeouts.
     // Cap outstanding workers, including calls from simultaneous Ctrl+G requests.
-    bounded(&BUSY, Duration::from_millis(400), move || {
+    let slot = if super::class(h).starts_with("HwndWrapper[") {
+        &ONE
+    } else {
+        &FILES
+    };
+    bounded(slot, Duration::from_millis(400), move || {
         let h = id as HWND;
         if super::owner(h) != Some(pid) {
             return None;
@@ -33,7 +42,7 @@ fn paths(h: HWND, manual: bool) -> Option<Vec<PathBuf>> {
         // before uninitializing it. No UI handles are dereferenced locally.
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok()?;
-            let result = lookup(h, pid, "CurrentPathGet", manual);
+            let result = lookup(h, pid, "CurrentPathGet", false);
             CoUninitialize();
             result
         }
