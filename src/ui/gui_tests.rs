@@ -1015,7 +1015,7 @@ fn desktop_latency() {
     use std::time::Instant;
     use windows_sys::Win32::System::{ProcessStatus::*, Threading::*};
     fn counters(label: &str) -> f64 {
-        let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+        let mut m = PROCESS_MEMORY_COUNTERS_EX2::default();
         let mut t = [FILETIME::default(); 4];
         let ticks = |v: FILETIME| {
             ((u64::from(v.dwHighDateTime) << 32) + u64::from(v.dwLowDateTime)) as f64 / 10000.
@@ -1033,14 +1033,15 @@ fn desktop_latency() {
             );
         }
         println!(
-            "{label} private={:.2} working={:.2} MiB",
+            "{label} private_ws={:.2} private={:.2} working={:.2} MiB",
+            m.PrivateWorkingSetSize as f64 / 1048576.,
             m.PrivateUsage as f64 / 1048576.,
             m.WorkingSetSize as f64 / 1048576.
         );
         ticks(t[2]) + ticks(t[3])
     }
     let corpus = match std::env::var("POPIK_BENCH_INDEX").as_deref() {
-        Ok("default") => usize::MAX,
+        Ok("default" | "snapshot") => usize::MAX,
         Ok("empty") => 0,
         Ok("10k") => 10000,
         Ok("300k") => 300_000,
@@ -1084,6 +1085,11 @@ fn desktop_latency() {
             );
             if corpus != usize::MAX {
                 assert_eq!(count, corpus as isize);
+            } else if std::env::var("POPIK_BENCH_INDEX").as_deref() == Ok("snapshot") {
+                assert!(
+                    count > 0,
+                    "expected a nonempty snapshot matching default roots"
+                );
             }
             counters("ready");
             let edit = GetDlgItem(h, 1);
@@ -1163,6 +1169,19 @@ fn desktop_latency() {
             thread::sleep(Duration::from_secs(10));
             let used = counters("idle") - before;
             println!("10s idle CPU={used:.2} ms");
+            if corpus == usize::MAX {
+                let t = Instant::now();
+                toggle();
+                get(21);
+                let wake = t.elapsed();
+                SetWindowTextW(edit, w!("pdf"));
+                wait(|| get(8) == 0);
+                println!(
+                    "wake={wake:?} wake_to_results={:?} hits={}",
+                    t.elapsed(),
+                    get(2)
+                );
+            }
         });
         run(tmp.clone());
         worker.join().unwrap();

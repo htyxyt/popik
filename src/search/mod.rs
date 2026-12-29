@@ -136,10 +136,13 @@ impl Matcher {
             let mut groups =
                 std::collections::BTreeMap::<(priority::Level, u32, u32), Vec<usize>>::new();
             let mut last = None;
+            let mut folder = record::FolderKey::default();
             let mut policy = self.priorities.group("");
             let mut visit = |id: usize, e: record::Record<&Block>| {
                 let score = if let Some(expr) = &residual {
-                    let Some(score) = expr.score(&e) else { return };
+                    let Some(score) = expr.score_with(&e, &mut folder) else {
+                        return;
+                    };
                     score
                 } else {
                     0
@@ -152,11 +155,11 @@ impl Matcher {
                 {
                     return;
                 }
-                let dir = e.folded_parent();
+                let dir = e.parent();
                 let ptr = std::ptr::from_ref(dir);
                 if last != Some(ptr) {
                     last = Some(ptr);
-                    policy = self.priorities.group(dir);
+                    policy = self.priorities.group(folder.get(dir));
                 }
                 let level = policy.level(e.lower());
                 if level == priority::Level::Hide {
@@ -370,7 +373,7 @@ impl Hits {
             let entry = self.snapshot.view(id);
             !path
                 .file_name()
-                .is_some_and(|n| n.eq_ignore_ascii_case(std::ffi::OsStr::new(entry.name())))
+                .is_some_and(|n| n.eq_ignore_ascii_case(std::ffi::OsStr::new(entry.spelling())))
                 || !entry
                     .path()
                     .as_os_str()
@@ -740,7 +743,7 @@ mod tests {
             assert_eq!(hits.len(), 4);
             assert!(
                 hits.iter()
-                    .all(|h| !matches!(h.name(), "lab.txt" | "lab.md"))
+                    .all(|h| !matches!(h.name().as_ref(), "lab.txt" | "lab.md"))
             );
             q.min_bytes = 0;
             assert_eq!(matcher.run(&items, &q).len(), 6);

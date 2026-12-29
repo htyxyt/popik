@@ -490,7 +490,7 @@ impl Painter {
             let path = item.parent().to_string_lossy();
             if item.kind() == Kind::Command {
                 self.text(
-                    item.title(),
+                    &item.title(),
                     box_at(56, y, width - 216, if l.files { l.row } else { 30 }),
                     EMPH,
                     name_color,
@@ -516,7 +516,7 @@ impl Painter {
                     width - 104
                 };
                 self.text(
-                    item.title(),
+                    &item.title(),
                     box_at(56, y, split - 66, l.row),
                     TEXT,
                     name_color,
@@ -541,7 +541,7 @@ impl Painter {
             } else if l.files {
                 self.matched(
                     &u.query.term,
-                    item.title(),
+                    &item.title(),
                     box_at(56, y, cols[0].2 - 66, l.row),
                     TEXT,
                     name_color,
@@ -571,7 +571,7 @@ impl Painter {
             } else {
                 self.matched(
                     &u.query.term,
-                    item.title(),
+                    &item.title(),
                     box_at(57, y + 4, width - if actions { 200 } else { 95 }, 25),
                     TITLE,
                     name_color,

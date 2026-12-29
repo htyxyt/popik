@@ -291,6 +291,7 @@ impl Scope {
             let mut write = |bytes: &[u8]| f.write_all(bytes);
             write(&self.header()?)?;
             write(&(hits.len() as u64).to_le_bytes())?;
+            let mut spelling = [0; 255];
             let mut remaining = hits.iter();
             while let Some(first) = remaining.clone().next() {
                 let parent = first.parent();
@@ -304,7 +305,7 @@ impl Scope {
                 write(&(n as u32).to_le_bytes())?;
                 write(dir.as_bytes())?;
                 for hit in remaining.by_ref().take(n) {
-                    let name = hit.name().as_bytes();
+                    let name = hit.name_in(&mut spelling).as_bytes();
                     let mut meta = [0u8; 18];
                     meta[..2].copy_from_slice(&(name.len() as u16).to_le_bytes());
                     meta[2..10].copy_from_slice(&hit.modified().to_le_bytes());

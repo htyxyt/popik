@@ -1,5 +1,5 @@
 //! Compile once per query. Scoring a file only reads the index and this expression.
-use super::record::{Block, Record};
+use super::record::{Block, FolderKey, Record};
 
 // Full-width ASCII occupies a contiguous block in Unicode. Chinese input
 // methods also commonly emit the ideographic stop for the period key.
@@ -278,9 +278,17 @@ impl<'a> Expr<'a> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn score(
         &self,
         entry: &Record<impl std::ops::Deref<Target = Block>>,
+    ) -> Option<u32> {
+        self.score_with(entry, &mut FolderKey::default())
+    }
+    pub(super) fn score_with(
+        &self,
+        entry: &Record<impl std::ops::Deref<Target = Block>>,
+        folder: &mut FolderKey,
     ) -> Option<u32> {
         match self {
             Self::Plain(words) => words
@@ -288,9 +296,9 @@ impl<'a> Expr<'a> {
                 .try_fold(0, |s, word| Some(s + u32::from(entry.score(word)?))),
             Self::Word(word) => entry.score(word).map(u32::from),
             Self::Literal(s) => entry.contains_literal(s).then_some(0),
-            Self::Parent(s) => entry.folded_parent().contains(s).then_some(0),
+            Self::Parent(s) => folder.get(entry.parent()).contains(s).then_some(0),
             Self::Full(s) => {
-                let dir = entry.folded_parent();
+                let dir = folder.get(entry.parent());
                 let (base, tail) = s.rsplit_once('\\')?;
                 (dir.contains(s)
                     || dir.trim_end_matches('\\').ends_with(base)
@@ -362,7 +370,7 @@ impl<'a> Expr<'a> {
                 // Keep the real filesystem extension boundary, even when the
                 // name contains full-width dots that look like separators.
                 entry.size()?;
-                let actual = std::path::Path::new(entry.name()).extension()?;
+                let actual = std::path::Path::new(entry.spelling()).extension()?;
                 let matches = if actual.is_ascii() {
                     ext.split([',', ';'])
                         .any(|e| actual.eq_ignore_ascii_case(e))
@@ -372,11 +380,14 @@ impl<'a> Expr<'a> {
                 };
                 matches.then_some(0)
             }
-            Self::Not(expr) => expr.score(entry).is_none().then_some(0),
+            Self::Not(expr) => expr.score_with(entry, folder).is_none().then_some(0),
             Self::All(terms) => terms
                 .iter()
-                .try_fold(0, |s, expr| Some(s + expr.score(entry)?)),
-            Self::Any(branches) => branches.iter().filter_map(|expr| expr.score(entry)).min(),
+                .try_fold(0, |s, expr| Some(s + expr.score_with(entry, folder)?)),
+            Self::Any(branches) => branches
+                .iter()
+                .filter_map(|expr| expr.score_with(entry, folder))
+                .min(),
             Self::Empty => None,
         }
     }

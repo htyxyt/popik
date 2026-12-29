@@ -81,7 +81,8 @@ impl Live {
                 names = self.files.get(parent);
                 covered = self.covers(parent);
             }
-            !covered && !names.is_some_and(|set| set.contains(std::ffi::OsStr::new(e.name())))
+            !covered
+                && !names.is_some_and(|set| set.contains(std::ffi::OsStr::new(e.name().as_ref())))
         });
     }
 }
@@ -502,6 +503,7 @@ impl Scan<'_> {
                 old.entry(parent).or_default().push(run);
             }
         });
+        let mut spelling = [0; 255];
         let mut failed = HashSet::new();
         let mut block = Block::default();
         // Filter seeds before read-ahead. Children are filtered when enqueued.
@@ -605,11 +607,14 @@ impl Scan<'_> {
                 {
                     continue;
                 }
-                let prior = if ordered.peek().is_some_and(|h| h.name() == name) {
+                let prior = if ordered
+                    .peek()
+                    .is_some_and(|h| h.name_in(&mut spelling) == name)
+                {
                     ordered.next()
                 } else {
                     if ordered.peek().is_some() {
-                        lookup.extend(ordered.by_ref().map(|h| (h.name().to_owned(), h)));
+                        lookup.extend(ordered.by_ref().map(|h| (h.name().into_owned(), h)));
                     }
                     lookup.remove(name.as_ref())
                 };
@@ -795,6 +800,19 @@ pub(super) fn start(
     };
     #[cfg(test)]
     let bench = BENCH.get();
+    #[cfg(test)]
+    if bench == Some(usize::MAX) && std::env::var("POPIK_BENCH_INDEX").as_deref() == Ok("snapshot")
+    {
+        // Never watch or save to the frozen sample. Report a load failure
+        // immediately to the test rather than waiting for a disk walk.
+        thread::spawn(move || {
+            let _ = tx.send(Request::Update(Update {
+                entries: super::bench::sample().unwrap_or_default(),
+                ..Default::default()
+            }));
+        });
+        return scanner;
+    }
     thread::spawn(move || {
         'restart: loop {
             let revision = active.load(Ordering::Acquire);

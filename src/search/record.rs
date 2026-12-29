@@ -1,6 +1,13 @@
 //! Immutable batches share directory paths and one UTF-8 arena. Results are
 //! small references into the same batch, so selections survive index changes.
 use super::*;
+use std::borrow::Cow;
+
+// A block has at most WIDTH large sizes. Reserve that many codes below the
+// folder sentinel and keep exact 64-bit values only for the exceptional rows.
+const LARGE: u32 = u32::MAX - WIDTH as u32;
+const CASED: u8 = 254;
+const WIDE: u8 = 255;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
@@ -20,22 +27,44 @@ pub type Hit = Record<Arc<Block>>;
 pub(super) type Entry = Hit;
 
 struct Row {
-    modified: u64,
-    bytes: u64,
+    modified: [u8; 8],
+    bytes: u32,
     start: u16,
     parent: u16,
-    // Four byte lengths in the common case. 255 in the first byte
-    // points into the sparse wide table for long UTF-8 or pinyin keys.
+    // Four byte lengths, or a tagged reference to a case mask or wide lengths.
     spans: [u8; 4],
 }
-struct Parent {
-    path: Box<Path>,
-    folded: Box<str>,
+// A query worker only needs a folded path for the current group of siblings.
+// Reuse its buffer instead of permanently indexing every path twice.
+#[derive(Default)]
+pub(super) struct FolderKey {
+    last: Option<*const Path>,
+    text: String,
+}
+impl FolderKey {
+    // Only used within one scan over an immutable table.
+    pub(super) fn get(&mut self, path: &Path) -> &str {
+        let ptr = std::ptr::from_ref(path);
+        if self.last != Some(ptr) {
+            self.last = Some(ptr);
+            let dir = path.to_string_lossy();
+            if dir.is_ascii() && !dir.contains('/') {
+                self.text.clear();
+                self.text.push_str(&dir);
+                self.text.make_ascii_lowercase();
+            } else {
+                self.text = normalize(&dir).replace('/', "\\");
+            }
+        }
+        &self.text
+    }
 }
 #[derive(Default)]
 pub struct Block {
     rows: Vec<Row>,
-    parents: Vec<Parent>,
+    parents: Vec<Box<Path>>,
+    large: Vec<u64>,
+    cases: Vec<u8>,
     text: String,
     wide: Vec<[u16; 4]>,
     scratch: [String; 3],
@@ -103,32 +132,51 @@ impl Block {
         let parent_id = self
             .parents
             .iter()
-            .rposition(|p| p.path.as_os_str() == parent.as_os_str())
+            .rposition(|p| p.as_os_str() == parent.as_os_str())
             .unwrap_or_else(|| {
-                self.parents.push(Parent {
-                    path: parent.into(),
-                    folded: normalize(&parent.to_string_lossy())
-                        .replace('/', "\\")
-                        .into_boxed_str(),
-                });
+                self.parents.push(parent.into());
                 self.parents.len() - 1
             });
         let lengths = [name.len(), lower.len(), roman.len(), initials.len()];
-        let spans = if lengths[0] < 255 && lengths.iter().all(|n| *n <= 255) {
+        // For ASCII names with capitals the folded spelling is the search
+        // key. One bit per byte recovers the exact filename on demand.
+        let masked = !lower.is_empty() && name.len() <= 255 && name.is_ascii();
+        let spans = if masked {
+            // At most 32 mask bytes per row, 512 rows per block.
+            let [a, b] = (self.cases.len() as u16).to_le_bytes();
+            for chunk in name.as_bytes().chunks(8) {
+                let mut bits = 0;
+                for (i, c) in chunk.iter().enumerate() {
+                    bits |= u8::from(c.is_ascii_uppercase()) << i;
+                }
+                self.cases.push(bits);
+            }
+            [CASED, name.len() as u8, a, b]
+        } else if lengths[0] < CASED as usize && lengths.iter().all(|n| *n <= 255) {
             lengths.map(|n| n as u8)
         } else {
             let [a, b] = (self.wide.len() as u16).to_le_bytes();
             self.wide.push(lengths.map(|n| n as u16));
-            [255, a, b, 0]
+            [WIDE, a, b, 0]
         };
         self.rows.push(Row {
             start: self.text.len() as u16,
             parent: parent_id as u16,
             spans,
-            modified,
-            bytes: if dir { u64::MAX } else { size },
+            modified: modified.to_ne_bytes(),
+            bytes: if dir {
+                u32::MAX
+            } else if size < u64::from(LARGE) {
+                size as u32
+            } else {
+                self.large.push(size);
+                LARGE + self.large.len() as u32 - 1
+            },
         });
-        for part in [name, lower.as_str(), roman.as_str(), initials.as_str()] {
+        if !masked {
+            self.text.push_str(name);
+        }
+        for part in [lower.as_str(), roman.as_str(), initials.as_str()] {
             self.text.push_str(part)
         }
         self.scratch = tmp;
@@ -143,6 +191,7 @@ impl Block {
         self.text.shrink_to_fit();
         self.rows.shrink_to_fit();
         self.parents.shrink_to_fit();
+        self.cases.shrink_to_fit();
         let scratch = std::mem::take(&mut self.scratch);
         let block = Arc::new(std::mem::take(self));
         self.scratch = scratch;
@@ -163,14 +212,17 @@ struct Run {
     slots: std::ops::Range<usize>,
 }
 impl Run {
-    fn siblings(&self) -> impl Iterator<Item = (&Parent, std::ops::Range<usize>)> {
+    fn siblings(&self) -> impl Iterator<Item = (&Path, std::ops::Range<usize>)> {
         let mut slot = self.slots.start;
         self.block.rows[self.slots.clone()]
             .chunk_by(|a, b| a.parent == b.parent)
             .map(move |group| {
                 let start = slot;
                 slot += group.len();
-                (&self.block.parents[group[0].parent as usize], start..slot)
+                (
+                    self.block.parents[group[0].parent as usize].as_ref(),
+                    start..slot,
+                )
             })
     }
 }
@@ -214,7 +266,7 @@ impl Table {
     pub(super) fn groups<'a>(&'a self, mut add: impl FnMut(&'a Path, std::ops::Range<usize>)) {
         for (n, r) in self.runs.iter().enumerate() {
             for (parent, slots) in r.siblings() {
-                add(&parent.path, n * WIDTH + slots.start..n * WIDTH + slots.end);
+                add(parent, n * WIDTH + slots.start..n * WIDTH + slots.end);
             }
         }
     }
@@ -287,6 +339,7 @@ impl Table {
         mut visit: impl FnMut(usize, Record<&Block>),
     ) -> bool {
         let finder = word.map(|s| memchr::memmem::Finder::new(s.as_bytes()));
+        let mut folder = FolderKey::default();
         let base = range.start;
         for (relative, run) in self.runs[range].iter().enumerate() {
             let n = base + relative;
@@ -300,7 +353,7 @@ impl Table {
             let mut emit = |slot| visit(n * WIDTH + slot, Record { block, slot });
             if let Some(needle) = parent {
                 for (dir, slots) in run.siblings() {
-                    if dir.folded.contains(needle) {
+                    if folder.get(dir).contains(needle) {
                         slots.for_each(&mut emit);
                     }
                 }
@@ -399,51 +452,84 @@ impl<B: std::ops::Deref<Target = Block>> Record<B> {
         &self.block.rows[self.slot]
     }
     pub fn modified(&self) -> u64 {
-        self.row().modified
+        u64::from_ne_bytes(self.row().modified)
     }
     pub fn size(&self) -> Option<u64> {
         let n = self.row().bytes;
-        (n != u64::MAX).then_some(n)
+        match n {
+            u32::MAX => None,
+            LARGE.. => Some(self.block.large[(n - LARGE) as usize]),
+            _ => Some(u64::from(n)),
+        }
     }
     pub fn parent(&self) -> &Path {
-        &self.block.parents[self.row().parent as usize].path
-    }
-    pub(super) fn folded_parent(&self) -> &str {
-        &self.block.parents[self.row().parent as usize].folded
+        &self.block.parents[self.row().parent as usize]
     }
     pub fn path(&self) -> PathBuf {
         if let Some((_, _, path)) = &self.block.custom {
             return path.clone();
         }
-        self.parent().join(self.name())
+        self.parent().join(self.name().as_ref())
     }
     #[inline]
     fn spans(&self, r: &Row) -> [usize; 4] {
-        if let [255, a, b, _] = r.spans {
+        if let [CASED, n, _, _] = r.spans {
+            [n as usize, 0, 0, 0]
+        } else if let [WIDE, a, b, _] = r.spans {
             self.block.wide[u16::from_le_bytes([a, b]) as usize].map(usize::from)
         } else {
             r.spans.map(usize::from)
         }
     }
-    pub fn name(&self) -> &str {
+    // Original spelling except that ASCII capitals may already be folded.
+    // Case-insensitive checks of extension boundaries need no reconstruction.
+    pub(super) fn spelling(&self) -> &str {
         let r = self.row();
         &self.block.text[r.start as usize..][..self.spans(r)[0]]
     }
-    pub fn title(&self) -> &str {
-        if let Some((title, _, _)) = &self.block.custom {
-            return title;
+    // Bulk comparisons and snapshot writes reuse the caller's small buffer.
+    pub(super) fn name_in<'a>(&'a self, buf: &'a mut [u8; 255]) -> &'a str {
+        let key = self.spelling();
+        let [CASED, _, a, b] = self.row().spans else {
+            return key;
+        };
+        let bits = &self.block.cases[u16::from_le_bytes([a, b]) as usize..];
+        let bytes = &mut buf[..key.len()];
+        bytes.copy_from_slice(key.as_bytes());
+        for (chunk, &mask) in bytes.chunks_mut(8).zip(bits) {
+            let mut ones = mask;
+            while ones != 0 {
+                chunk[ones.trailing_zeros() as usize].make_ascii_uppercase();
+                ones &= ones - 1;
+            }
         }
-        let name = self.name();
+        std::str::from_utf8(bytes).unwrap()
+    }
+    pub fn name(&self) -> Cow<'_, str> {
+        if self.row().spans[0] == CASED {
+            Cow::Owned(self.name_in(&mut [0; 255]).to_owned())
+        } else {
+            Cow::Borrowed(self.spelling())
+        }
+    }
+    pub fn title(&self) -> Cow<'_, str> {
+        if let Some((title, _, _)) = &self.block.custom {
+            return Cow::Borrowed(title);
+        }
+        let mut name = self.name();
         if self.size().is_some()
             && name
                 .as_bytes()
                 .last_chunk::<4>()
                 .is_some_and(|tail| tail.eq_ignore_ascii_case(b".lnk"))
         {
-            &name[..name.len() - 4]
-        } else {
-            name
+            let len = name.len() - 4;
+            match &mut name {
+                Cow::Borrowed(s) => *s = &s[..len],
+                Cow::Owned(s) => s.truncate(len),
+            }
         }
+        name
     }
     pub fn kind(&self) -> Kind {
         if let Some((_, k, _)) = &self.block.custom {
@@ -474,8 +560,8 @@ impl<B: std::ops::Deref<Target = Block>> Record<B> {
         self.keys().2
     }
     pub(super) fn contains_literal(&self, phrase: &str) -> bool {
-        if self.name().chars().any(|c| syntax::narrow(c) != c) {
-            self.name().to_lowercase().contains(phrase)
+        if self.spelling().chars().any(|c| syntax::narrow(c) != c) {
+            self.spelling().to_lowercase().contains(phrase)
         } else {
             self.lower().contains(phrase)
         }
@@ -500,7 +586,7 @@ impl<B: std::ops::Deref<Target = Block>> Record<B> {
 
 #[test]
 fn wide_keys_and_arena_rollover() {
-    assert_eq!(size_of::<Row>(), 24);
+    assert_eq!(size_of::<Row>(), 20);
     let mut b = Block::default();
     let mut rows = Table::default();
     let parent = Path::new(r"C:\索引");
@@ -517,5 +603,64 @@ fn wide_keys_and_arena_rollover() {
         assert_eq!(pair[0].size(), Some(u64::from(u32::MAX) + i as u64));
         assert_eq!(pair[0].initials().len(), 200 + format!("-{i}.txt").len());
         assert_eq!(pair[1].lower(), "a".repeat(255));
+    }
+}
+
+#[test]
+fn case_masks_and_exact_metadata_survive_full_blocks() {
+    let parent = Path::new(r"D:\Test\资料");
+    let mut table = Table::default();
+    let mut block = Block::default();
+    let lengths = [1, 7, 8, 9, 15, 16, 17, 253, 254, 255, 256];
+    let name = |n: usize| "aBcDefGH".repeat(n.div_ceil(8))[..n].to_owned();
+    for i in 0..WIDTH * 2 {
+        let size = u64::from(LARGE) + i as u64;
+        block.push_name(
+            &mut table,
+            parent,
+            &name(lengths[i % lengths.len()]),
+            false,
+            !size,
+            size,
+        );
+    }
+    block.finish(&mut table);
+    for (i, hit) in table.iter().enumerate() {
+        let size = u64::from(LARGE) + i as u64;
+        let original = name(lengths[i % lengths.len()]);
+        assert_eq!(hit.size(), Some(size));
+        assert_eq!(hit.modified(), !size);
+        assert_eq!(hit.name(), original);
+        assert_eq!(hit.path(), parent.join(&original));
+        assert_eq!(hit.lower(), original.to_ascii_lowercase());
+        assert_eq!(hit.score(&original.to_ascii_lowercase()), Some(0));
+    }
+    let max_small = u64::from(LARGE) - 1;
+    let link = Hit::new(parent.join("MiXeD.LNK"), false, 0, max_small);
+    assert_eq!(link.size(), Some(max_small));
+    assert_eq!(link.title(), "MiXeD");
+    assert_eq!(link.kind(), Kind::Application);
+    assert_eq!(Hit::new(parent.join("TEST"), true, 0, 1).size(), None);
+}
+
+#[test]
+fn path_key_updates_between_siblings_and_folders() {
+    let mut key = FolderKey::default();
+    let mut block = Block::default();
+    let mut table = Table::default();
+    for dir in [
+        r"C:\Mixed\A",
+        r"C:\Mixed\A",
+        "D:/Ｄｅｍｏ/文档",
+        r"C:\Mixed\B",
+        r"C:\Mixed\A",
+    ] {
+        block.push_name(&mut table, Path::new(dir), "File.TXT", false, 0, 1);
+    }
+    block.finish(&mut table);
+    for hit in table.iter() {
+        let expected = normalize(&hit.parent().to_string_lossy()).replace('/', "\\");
+        assert_eq!(key.get(hit.parent()), expected);
+        assert_eq!(key.get(hit.parent()), expected);
     }
 }

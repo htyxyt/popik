@@ -8,6 +8,48 @@ use std::{
 };
 use windows_sys::Win32::System::{ProcessStatus::*, Threading::*};
 
+pub(super) fn sample() -> Option<Table> {
+    let file = std::env::var_os("POPIK_BENCH_SNAPSHOT")?;
+    cache::Scope::new(&roots(), &Settings::default(), Some(file.into())).load()
+}
+
+#[test]
+#[ignore = "read-only POPIK_BENCH_SNAPSHOT and an isolated temporary output"]
+fn snapshot_round_trip() {
+    use std::io::Read;
+    let table = sample().expect("snapshot matching the default roots");
+    let temp = std::env::temp_dir().join(format!("popik-check-{}", std::process::id()));
+    fs::create_dir(&temp).unwrap();
+    let out = temp.join("check.bin");
+    let start = Instant::now();
+    let saved = cache::Scope::new(&roots(), &Settings::default(), Some(out.clone())).save(&table);
+    println!("rows={} save={:?}", table.len(), start.elapsed());
+    let equal = || -> std::io::Result<bool> {
+        let mut a = fs::File::open(std::env::var_os("POPIK_BENCH_SNAPSHOT").unwrap())?;
+        let mut b = fs::File::open(&out)?;
+        let mut left = a.metadata()?.len();
+        if left != b.metadata()?.len() {
+            return Ok(false);
+        }
+        let mut src = [0; 65536];
+        let mut dst = [0; 65536];
+        while left != 0 {
+            let n = left.min(src.len() as u64) as usize;
+            a.read_exact(&mut src[..n])?;
+            b.read_exact(&mut dst[..n])?;
+            if src[..n] != dst[..n] {
+                return Ok(false);
+            }
+            left -= n as u64;
+        }
+        Ok(true)
+    };
+    let result = saved.and_then(|_| equal());
+    let _ = fs::remove_file(out);
+    fs::remove_dir(temp).unwrap();
+    assert!(result.unwrap(), "snapshot encoding changed");
+}
+
 pub(super) fn memory(label: &str) {
     let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
     // The pseudo handle and output buffer are valid throughout this call.
