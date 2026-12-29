@@ -1,59 +1,80 @@
-# <img src="assets/popik.png" width="40" alt=""> Popik
+<p align="center">
+  <img src="assets/popik.png" width="80" alt="">
+</p>
 
-[简体中文](README.md) · **English** · [Download for Windows x64](https://github.com/htyxyt/popik/releases/latest)
+<h1 align="center">Popik</h1>
 
-**Find a file from the keyboard, or take an Open dialog straight to the folder you were browsing.**
+<p align="center">
+  <strong>Lightweight local file search and folder navigation for Windows</strong><br>
+  Press <kbd>Alt</kbd> + <kbd>F</kbd> to find a file. Return to Open or Save As to pick up where you left off in your file manager.
+</p>
 
-Popik is a portable Windows tool for local file search and folder navigation. The name comes from **pop** and **pick**. Pop up the search box, type a few characters and pick the file.
+<p align="center">
+  <a href="https://github.com/htyxyt/popik/releases/latest"><strong>Download for Windows x64</strong></a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#window-layouts">Window layouts</a> ·
+  <a href="#search-syntax">Search syntax</a> ·
+  <a href="#performance">Performance</a> ·
+  <a href="README.md">简体中文</a>
+</p>
 
-Windows x64 · Single EXE · Standard user account · Offline · English and Simplified Chinese · MIT
+<p align="center">
+  <img src="assets/screenshots/results.png" width="680" alt="Searching for 实验 returns a folder, documents, a script and a spreadsheet">
+</p>
 
-![Compact search with sample results](assets/screenshots/results.png)
+**Popik** takes its name from **pop** and **pick**. Pop up the search box, type a few letters and pick a file. When you need the same file as an attachment, you can search right in the file dialog.
 
-## Get started
+Built with Rust and Win32, Popik runs from a **single EXE** on a standard Windows account. No installer, elevation, system service or separate search engine is required. Search and indexing work offline. The interface supports English and Simplified Chinese. [MIT license](LICENSE).
 
-Download the Windows x64 ZIP from [Releases](https://github.com/htyxyt/popik/releases/latest), extract it into a writable folder and run `Popik.exe`. No installer, elevation, service or external search engine is required.
+Popik supports [13 file managers](FILE_MANAGERS.md). In a [test with 1.91 million entries](#performance), main search opened in **7.86 ms** at the median. The private working set was about **132 MiB** after hiding the window.
 
-1. Press `Alt + F`. Type part of a name, pinyin or initials. Select with the arrow keys and press `Enter` to open or `Ctrl + Enter` to go to the parent folder.
-2. Start typing while Popik indexes eligible internal fixed drives. Desktop, Documents, Downloads and Start menu folders get an early pass. Adjust the scope in **Settings → Indexing**. The language selector is in the Settings sidebar.
-3. Browse to a folder, then open a standard Windows file dialog in another application. Popik tries to take the dialog there. Leave it open, switch folders in the file manager and return to the dialog to follow the new location.
+## Quick start
 
-**Upgrading**　Exit Popik from the tray, back up `settings.json` and replace the EXE while keeping the settings and index. Restore the backup if you return to 0.2.0, as the shortcut format has changed. Your saved global shortcut takes precedence over the new default. To change the global shortcut, open **Settings → Shortcuts** from the tray, click the first row, press the new combination and save. `Alt + F` may override another app’s File menu.
+Download the asset ending in `win-x64.zip` from [Releases](https://github.com/htyxyt/popik/releases/latest), extract it to a writable folder and run `Popik.exe`. You can change the interface language in the Settings sidebar.
 
-Supported sources include File Explorer, Arke, Total Commander, Directory Opus, Explorer++, xplorer², Files, OneCommander, FreeCommander XE, XYplorer, Double Commander, Q-Dir and Pulse. Each can be disabled independently. Some require changes to the title or address bar. See [file manager setup and limitations (Chinese)](FILE_MANAGERS.md).
+| To do this | Try this |
+| --- | --- |
+| Open a spreadsheet | Press `Alt + F`, type part of the name, select a result with ↑ ↓ and press `Enter`. For Chinese names such as 实验数据, try `sysj` or `shiyanshuju` |
+| Go to the containing folder | Press `Ctrl + Enter` on a result. To copy its path, press `Ctrl + Shift + C` |
+| Save a document in the folder you were browsing | Open the folder in your file manager, switch back to your editor and choose Save As. Popik tries to take the Windows dialog there |
+| Choose among open folders | Press `Ctrl + G` in a standard file dialog to choose an open folder or a favorite. Number keys select the first nine entries |
 
-Popik follows the active pane where supported. Tests covered four panes in Q-Dir and two panes in Arke, Directory Opus, Double Commander and FreeCommander XE. Custom pickers, virtual folders and windows running at different privilege levels may not work.
+On first launch Popik gives Desktop, Downloads, Documents and Start menu folders an early pass, then fills in eligible internal fixed drives in batches. **You can search while indexing continues.** A full scan may take several minutes on a mechanical disk with many folders.
 
-## Choose a main window and a companion
+If `Alt + F` conflicts with an app's File menu, open **Settings → Shortcuts** from the tray, click the first row, press a new combination and save. Upgrades preserve your shortcut.
 
-**Settings → Appearance** lets you choose the layouts independently. The hotkey always opens the selected main layout. Both layouts adapt to the display's DPI. Screenshots show synthetic files and folders.
+## Window layouts
 
-### Main search
+Open **Settings → Appearance** from the sliders icon in search or from the tray. Choose a layout in each row, then click **Save**. The two choices are independent.
 
-Compact search starts as a single line and expands when you type. The file list starts with favorites and shows names, paths, modification times and sizes for search results.
+- **Main search** opens with `Alt + F`. Pick **Search bar** for a single line that expands as you type, or **File list** to compare paths, dates and sizes.
+- **Companion** follows standard file dialogs. Choose **Bottom bar** or **Side panel**, or turn off the companion without changing main search.
 
-![File list with filters](assets/screenshots/list.png)
+![Appearance settings with File list selected for main search and Bottom bar for the companion](assets/screenshots/settings-en.png)
 
-The window starts centered on the monitor containing the pointer. Popik can remember a separate position for each layout. Compact search hides on focus loss. The file list can hide, stay open behind other windows or stay on top. Use the pin to change it temporarily.
+## Picking files in a dialog
+
+Say you are attaching a file to an email. Your file manager already has the project folder open. Click Attach and Popik tries to take the standard Open dialog to that folder. Leave the dialog open, switch tabs or panes in the file manager and return to the dialog to follow the new location.
+
+You can also type directly below the dialog. Here, pinyin initials, a file extension and a size limit narrow the results to a single text file.
+
+![Bottom bar with initials, extension and size filters](assets/screenshots/bottom.png)
+
+> [!IMPORTANT]
+> Pressing `Enter` on a file in the companion submits it to the application's Open dialog. **The app may immediately send or upload the file.** Press `Ctrl + Enter` to go to the folder without submitting. In Save As and unconfirmed dialogs, Popik only navigates.
+
+`Ctrl + G` shows source names and paths, merging duplicate folders. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
 
 <details>
-<summary>Window position and focus settings</summary>
+<summary>13 supported file managers and tab support</summary>
 
-![Position and focus options](assets/screenshots/behavior.png)
+Supported sources include File Explorer, Arke, Total Commander, Directory Opus, Explorer++, xplorer², Files, OneCommander, FreeCommander XE, XYplorer, Double Commander, Q-Dir and Pulse. Each can be disabled independently in **Settings → File managers**.
+
+- Arke can list all folder tabs and panes. File Explorer, Files and OneCommander can list the folders their interfaces expose. Other managers list the current folder of each supported window.
+- Same-window tab switching has been tested in Arke and Explorer++. Pane tests covered four panes in Q-Dir and two panes in Arke, Directory Opus, Double Commander and FreeCommander XE.
+- Some managers require a visible address bar or a specific title format. Custom pickers, virtual folders and windows at different privilege levels may not work. See [file manager setup and limitations (Chinese)](FILE_MANAGERS.md).
 
 </details>
-
-### File dialog companion
-
-Use a bar below the dialog or a panel beside it. Both follow the dialog as it moves. The side panel starts with favorites. The bottom bar stays compact until you type.
-
-![Bottom bar](assets/screenshots/bottom.png)
-
-![Side panel](assets/screenshots/side.png)
-
-In a companion, `Enter` enters a folder or submits the selected file to the host application's Open dialog. **The application may immediately send or upload the file.** Press `Ctrl + Enter` to navigate without submitting. Save As dialogs and unconfirmed dialog types only navigate.
-
-After a folder jump, press `Esc` in the focused Open or Save As dialog to cancel it. If you are typing in the companion, the first `Esc` clears the search and returns focus to the dialog.
 
 ## Search syntax
 
@@ -78,7 +99,35 @@ Use **Settings → Indexing → Min. size** to hide small files in main and comp
 
 Explicit `size:` conditions override the default minimum for the current query. Use `>`, `>=`, `<`, `<=`, `≥`, `≤`, an exact size or an inclusive range. Bare numbers count bytes. KB, MB, GB and TB use powers of 1024. Include a unit on each endpoint and separate them with `~`, `～` or `..`. Use `size:0` to find empty files or `size:any` to include all sizes.
 
-Search highlights matches and prioritizes apps for ordinary main-window queries. Local commands can be customized. The result menu supports navigation, favorites, copying paths, cut, copy, paste, rename, delete and properties. Delete shows the full path for confirmation and defaults to No. Windows handles recycling and any further prompts. Favorites separate files from folders and distinguish optional Windows favorites from Popik's own.
+Popik highlights matches, prioritizes apps for ordinary main-window queries and supports custom local commands.
+
+## Working with results
+
+To compare files with the same name, select **File list** in **Settings → Appearance**. Check the folder, modification time and size, click a column to sort, or pin the list to keep it on top.
+
+![A file list with folders, dates and sizes](assets/screenshots/list.png)
+
+Right-click a result or press `→` to manage favorites, copy paths, cut, copy, paste, rename, delete or view properties. Delete shows the full path for confirmation and defaults to No. Windows handles recycling and any further prompts.
+
+<details>
+<summary>Result menu</summary>
+
+![Result menu with keyboard shortcuts](assets/screenshots/result-menu.png)
+
+</details>
+
+<details>
+<summary>Window position, focus and favorites</summary>
+
+- The search bar hides on focus loss. The file list can hide, stay open behind other windows or stay on top. Main search starts centered on the monitor containing the pointer. Popik can remember each layout's last position.
+- The side panel shows favorites when the query is empty. Files and folders are grouped separately, with optional Windows favorites. Both companion layouts move with the file dialog.
+- Windows scale to the display's DPI. Screenshots use sample files and folders. Companion screenshots show just the Popik portion.
+
+![Position and focus options](assets/screenshots/behavior.png)
+
+![Side panel showing favorite folders and files](assets/screenshots/side.png)
+
+</details>
 
 ## Default shortcuts
 
@@ -98,9 +147,56 @@ Search highlights matches and prioritizes apps for ordinary main-window queries.
 
 With results visible, use `Ctrl + Home` / `Ctrl + End` to move to the beginning or end of the query. During text composition the input method handles arrow keys.
 
-**Tabs and panes**　Popik reads the active folder again when you return to an Open or Save As dialog. Press `Ctrl + G` to see source names and paths, with duplicates merged. Arke lists all folder tabs and panes. File Explorer, Files and OneCommander can list additional folders if their interfaces expose them. Other readers list the current folder of each supported window.
-
 Open Settings from the sliders icon in the top right of the search window or from the tray menu. Toggle search, locate parent, favorite, rename and copy path are configurable. Only the toggle is global. Popik registers `Ctrl + G` temporarily for supported dialogs. No double-tap gestures are used.
+
+After a folder jump, press `Esc` in the focused Open or Save As dialog to cancel it. If you are typing in the companion, the first `Esc` clears the search and returns focus to the dialog.
+
+<details>
+<summary>Shortcut settings</summary>
+
+![Configurable shortcuts](assets/screenshots/shortcuts.png)
+
+</details>
+
+## Performance
+
+On one Windows x64 PC, Popik **0.4.4** was ready to search about **0.70 seconds** after starting with an existing index of **1,908,870 local entries**. Ten seconds after hiding the search window, the test process had a **132.26 MiB private working set**, 140.25 MiB of private committed memory and a 148.82 MiB total working set.
+
+| Operation | Results | Median | P95 |
+| --- | ---: | ---: | ---: |
+| Show main search | — | 7.86 ms | 12.37 ms |
+| Type `pdf` | 25,937 | 16.96 ms | 29.16 ms |
+| Type `doc` | 10,150 | 11.31 ms | 13.99 ms |
+
+The Release build used a frozen copy of a real index on an isolated desktop, with live checks disabled. Timings cover 30 runs after two warm-ups, from the window message to application readiness, excluding display refresh. P95 is the 95th percentile. The startup figure measures restoring an existing index. A first disk scan takes longer.
+
+After results appeared, the private working set measured 130.49 MiB for `pdf` and 143.49 MiB for `e` with 1,324,087 matches. These are point samples. Directory counts, path lengths, result counts, background checks and disk activity affect memory and latency. Startup usage can be higher.
+
+<details>
+<summary>Reproducible benchmark with one million synthetic entries</summary>
+
+The same build ran with index caching enabled, two warm-ups and 30 measured runs.
+
+| Operation | Median | P95 |
+| --- | ---: | ---: |
+| Show main search | 8.40 ms | 12.02 ms |
+| `sysj`, 100,000 results | 34.71 ms | 81.09 ms |
+| `report 010`, 2,691 results | 11.29 ms | 14.20 ms |
+
+After ten seconds hidden, the private working set was 55.68 MiB, private committed memory was 60.68 MiB and the total working set was 71.76 MiB. The snapshot used 37.10 MiB on disk. In a separate engine test, a single-hit query had a P95 of 1.45 ms during incremental updates and 1.71 ms while saving.
+
+See [window tests](src/ui/gui_tests.rs), [cache and typing tests](src/search/bench.rs) and [concurrent updates](src/search/index/latency.rs).
+
+```powershell
+$env:POPIK_BENCH_INDEX = "1m"
+$env:POPIK_BENCH_CACHE = "1"
+$env:POPIK_BENCH_REFRESH = "1"
+cargo test --release --locked --bin popik desktop_latency -- --ignored --nocapture
+cargo test --release --locked --bin popik refresh_latency -- --ignored --nocapture
+cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --nocapture
+```
+
+</details>
 
 ## Search scope and ranking
 
@@ -116,15 +212,14 @@ Both main and companion search rank by priority before relevance. Explicit colum
 
 Windows, program folders, ProgramData, AppData, Windows.old and ordinary names starting with `.`, `~` or `$` default to Low. Start menu folders stay Normal. Recent is hidden. Only indexed items are affected.
 
+<details>
+<summary>Priority settings, index updates and skipped folders</summary>
+
 ![Result priority settings](assets/screenshots/priorities.png)
 
-## Portable data and indexing
-
-- `settings.json`, `index.bin` and the optional [folders.txt](config/folders.example.txt) live next to the EXE. These can contain private paths. Leave them out when sharing Popik.
-- On a normal double-click, the launcher exits after starting one resident process from the same EXE. Hover over the tray icon for `Popik.exe` and its PID, then match the PID in Task Manager’s Details tab.
 - Include or exclude folders, choose automatic, manual, interval or daily updates per folder, or rebuild from Settings. Automatic updates use local change notifications where supported. For removable drives, use manual updates and wait for active scans to finish before ejecting.
 - Startup restores a valid snapshot. Hiding search releases drawing resources and keeps the index available. Normal checks and saves allow searches. Background updates coalesce while you type. If a selection disappears, Popik asks you to select again.
-- Upgrades from 0.3.x keep your settings. The expanded scope invalidates the previous snapshot. Turn off drive roots to retain a folders-only scope. Network paths are unsupported. External or unidentified drives are omitted from automatic whole-drive discovery.
+- Turn off drive roots to retain a folders-only scope. Network paths are unsupported. External or unidentified drives are omitted from automatic whole-drive discovery.
 - The walker skips unreadable directories, hidden and system entries, reparse points, recycle bins, system volume information and directories such as `node_modules`, `target`, `.git`, `.venv`, `.cache` and `__pycache__`. Readable folders can also be added directly.
 - No application-specific folder is excluded by default. Add your own exclusions in Settings. Upgrades can use a compatible older snapshot while checking for missing items when all roots are watched automatically.
 - For moves under automatic monitoring, Popik removes obsolete paths and shows new folders before adding descendants in batches. Change notifications are also processed during background checks. See Indexing in Settings for availability warnings.
@@ -133,28 +228,21 @@ Windows, program folders, ProgramData, AppData, Windows.old and ordinary names s
 
 ![Indexing progress](assets/screenshots/indexing.png)
 
-## Performance sample
+</details>
 
-Popik 0.4.0, Windows x64 Release, one million synthetic entries with caching enabled. On an isolated desktop we measured 30 runs after two warm-ups, from window message to application readiness, excluding display refresh. P95 is the 95th percentile.
+## Upgrades and portable data
 
-| Operation | Median | P95 |
-| --- | ---: | ---: |
-| Show main search | 6.99 ms | 8.55 ms |
-| `sysj`, 100,000 results | 15.88 ms | 18.16 ms |
-| `report 010`, 2,691 results | 10.24 ms | 11.86 ms |
+Exit Popik from the tray, back up `settings.json`, and replace `Popik.exe` while keeping your settings and index. Restore the old settings backup if you return to 0.2.0. Upgrading from 0.3.x may rebuild the index because the scope has expanded.
 
-After ten seconds hidden, the test process used 70.59 MiB of private committed memory and an 83.14 MiB working set. The disk snapshot was 37.10 MiB. In a separate engine test, a single-hit query had a P95 of 2.51 ms during incremental updates and 2.50 ms while saving. Hardware, paths, names, sort order and result counts affect timings. These figures do not measure a cold disk scan.
+| File next to the EXE | Purpose |
+| --- | --- |
+| `settings.json` | Settings, favorites, shortcuts and local commands |
+| `index.bin` | Local index reused on the next launch |
+| [`folders.txt`](config/folders.example.txt) | Optional additional folders |
 
-See [window tests](src/ui/gui_tests.rs), [cache and typing tests](src/search/bench.rs) and [concurrent updates](src/search/index/latency.rs).
+These files may contain private paths. When sharing Popik, use the original ZIP from [Releases](https://github.com/htyxyt/popik/releases/latest).
 
-```powershell
-$env:POPIK_BENCH_INDEX = "1m"
-$env:POPIK_BENCH_CACHE = "1"
-$env:POPIK_BENCH_REFRESH = "1"
-cargo test --release --locked --bin popik desktop_latency -- --ignored --nocapture
-cargo test --release --locked --bin popik refresh_latency -- --ignored --nocapture
-cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --nocapture
-```
+Hiding the window releases drawing resources while keeping the index in memory. Hover over the tray icon to see `Popik.exe` and its PID, then match that PID in Task Manager's Details tab.
 
 ## Build and architecture
 
@@ -168,6 +256,9 @@ cargo build --release --locked --bin popik
 
 Run `scripts/package.ps1` to produce a portable ZIP with the binary and license notices in `dist`.
 
+<details>
+<summary>Source layout</summary>
+
 | Location | Responsibilities |
 | --- | --- |
 | [src/ui](src/ui) | Search windows, companions, settings, rendering and result actions |
@@ -179,6 +270,8 @@ Run `scripts/package.ps1` to produce a portable ZIP with the binary and license 
 | [assets](assets), [build.rs](build.rs) and [scripts](scripts) | Resources and packaging |
 
 The UI submits queries to a background worker. The scanner maintains the index separately. New queries supersede stale work, including between partitions of large column sorts. File manager adapters report the active folder and leave dialog navigation to the jump module.
+
+</details>
 
 ## Scope
 
