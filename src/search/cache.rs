@@ -294,12 +294,15 @@ impl Scope {
             let mut spelling = [0; 255];
             let mut remaining = hits.iter();
             while let Some(first) = remaining.clone().next() {
+                let id = first.folder().id();
                 let parent = first.parent();
                 let dir = parent.to_str().ok_or(io::ErrorKind::InvalidData)?;
                 let n = remaining
                     .clone()
                     .take(u32::MAX as usize)
-                    .take_while(|h| h.parent().as_os_str() == parent.as_os_str())
+                    .take_while(|h| {
+                        h.folder().id() == id || h.parent().as_os_str() == parent.as_os_str()
+                    })
                     .count();
                 write(&(dir.len() as u32).to_le_bytes())?;
                 write(&(n as u32).to_le_bytes())?;

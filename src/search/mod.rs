@@ -155,8 +155,8 @@ impl Matcher {
                 {
                     return;
                 }
-                let dir = e.parent();
-                let ptr = std::ptr::from_ref(dir);
+                let dir = e.folder();
+                let ptr = dir.id();
                 if last != Some(ptr) {
                     last = Some(ptr);
                     policy = self.priorities.group(folder.get(dir));
@@ -264,7 +264,8 @@ impl Matcher {
                 let (x, y) = (entries.view(*a), entries.view(*b));
                 let ord = match col {
                     Column::Name => x.lower().cmp(y.lower()),
-                    Column::Path => x.parent().cmp(y.parent()),
+                    Column::Path if x.folder().id() == y.folder().id() => std::cmp::Ordering::Equal,
+                    Column::Path => x.parent().cmp(&y.parent()),
                     Column::Modified => x.modified().cmp(&y.modified()),
                     Column::Size => x.size().cmp(&y.size()),
                 };

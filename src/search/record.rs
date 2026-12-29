@@ -34,26 +34,149 @@ struct Row {
     // Four byte lengths, or a tagged reference to a case mask or wide lengths.
     spans: [u8; 4],
 }
-// A query worker only needs a folded path for the current group of siblings.
-// Reuse its buffer instead of permanently indexing every path twice.
+// Directory listings often visit adjacent paths with long common prefixes.
+// Each suffix references one complete base in this block, never another suffix.
+// The original path can be read in two slices regardless of directory depth.
+struct Dir {
+    start: u32,
+    end: u32,
+    base: u16,
+    shared: u16,
+}
+#[derive(Default)]
+struct Directories {
+    text: String,
+    rows: Vec<Dir>,
+    raw: Vec<Box<Path>>,
+    base: Option<u16>,
+}
+#[derive(Clone, Copy)]
+pub(super) struct Folder<'a> {
+    pool: &'a Directories,
+    row: &'a Dir,
+}
+impl Directories {
+    fn get(&self, id: u16) -> Folder<'_> {
+        Folder {
+            pool: self,
+            row: &self.rows[id as usize],
+        }
+    }
+    fn literal(&self, row: &Dir) -> &str {
+        &self.text[row.start as usize..row.end as usize]
+    }
+    fn add(&mut self, path: &Path) -> u16 {
+        // A block holds at most WIDTH distinct parents and at most WIDTH
+        // Windows paths of 32K UTF-16 units, so all offsets fit in u32.
+        let id = self.rows.len() as u16;
+        let Some(s) = path.to_str() else {
+            let pos = self.raw.len() as u32;
+            self.raw.push(path.into());
+            self.rows.push(Dir {
+                start: pos,
+                end: pos,
+                base: u16::MAX,
+                shared: 0,
+            });
+            return id;
+        };
+        let mut shared = 0;
+        if let Some(base) = self.base {
+            let prefix = self.literal(&self.rows[base as usize]);
+            shared = prefix
+                .bytes()
+                .zip(s.bytes())
+                .take_while(|(a, b)| a == b)
+                .count()
+                .min(u16::MAX as usize);
+            while !s.is_char_boundary(shared) {
+                shared -= 1;
+            }
+        }
+        // Anchor a new cluster when the old prefix no longer covers half.
+        if shared == 0 || shared * 2 < s.len() {
+            self.base = Some(id);
+            shared = 0;
+        }
+        let start = self.text.len() as u32;
+        self.text.push_str(&s[shared..]);
+        self.rows.push(Dir {
+            start,
+            end: self.text.len() as u32,
+            base: self.base.unwrap(),
+            shared: shared as u16,
+        });
+        id
+    }
+}
+impl<'a> Folder<'a> {
+    pub(super) fn id(self) -> *const () {
+        std::ptr::from_ref(self.row).cast()
+    }
+    fn parts(self) -> Option<(&'a str, &'a str)> {
+        let base = self.pool.rows.get(self.row.base as usize)?;
+        Some((
+            &self.pool.literal(base)[..self.row.shared as usize],
+            self.pool.literal(self.row),
+        ))
+    }
+    fn raw(self) -> &'a Path {
+        &self.pool.raw[self.row.start as usize]
+    }
+    fn matches(self, path: &Path) -> bool {
+        let Some((head, tail)) = self.parts() else {
+            return self.raw().as_os_str() == path.as_os_str();
+        };
+        path.as_os_str()
+            .as_encoded_bytes()
+            .strip_prefix(head.as_bytes())
+            == Some(tail.as_bytes())
+    }
+    pub(super) fn in_buffer<'b>(self, buf: &'b mut PathBuf) -> &'b Path
+    where
+        'a: 'b,
+    {
+        match self.parts() {
+            None => self.raw(),
+            Some(("", tail)) => Path::new(tail),
+            Some((head, tail)) => {
+                buf.clear();
+                buf.as_mut_os_string().push(head);
+                buf.as_mut_os_string().push(tail);
+                buf.as_path()
+            }
+        }
+    }
+    pub(super) fn path(self) -> Cow<'a, Path> {
+        match self.parts() {
+            None => Cow::Borrowed(self.raw()),
+            Some(("", tail)) => Cow::Borrowed(Path::new(tail)),
+            Some((head, tail)) => Cow::Owned(PathBuf::from([head, tail].concat())),
+        }
+    }
+}
+
+// Each worker expands and folds at most one path per group of siblings.
 #[derive(Default)]
 pub(super) struct FolderKey {
-    last: Option<*const Path>,
+    last: Option<*const ()>,
     text: String,
 }
 impl FolderKey {
-    // Only used within one scan over an immutable table.
-    pub(super) fn get(&mut self, path: &Path) -> &str {
-        let ptr = std::ptr::from_ref(path);
-        if self.last != Some(ptr) {
-            self.last = Some(ptr);
-            let dir = path.to_string_lossy();
-            if dir.is_ascii() && !dir.contains('/') {
-                self.text.clear();
-                self.text.push_str(&dir);
+    pub(super) fn get(&mut self, folder: Folder<'_>) -> &str {
+        if self.last != Some(folder.id()) {
+            self.last = Some(folder.id());
+            self.text.clear();
+            if let Some((head, tail)) = folder.parts() {
+                self.text.push_str(head);
+                self.text.push_str(tail);
+            } else {
+                self.text.push_str(&folder.raw().to_string_lossy());
+            }
+            if self.text.is_ascii() && !self.text.contains('/') {
                 self.text.make_ascii_lowercase();
             } else {
-                self.text = normalize(&dir).replace('/', "\\");
+                self.text = normalize(&self.text).replace('/', "\\");
             }
         }
         &self.text
@@ -62,7 +185,7 @@ impl FolderKey {
 #[derive(Default)]
 pub struct Block {
     rows: Vec<Row>,
-    parents: Vec<Box<Path>>,
+    parents: Directories,
     large: Vec<u64>,
     cases: Vec<u8>,
     text: String,
@@ -130,13 +253,11 @@ impl Block {
             self.finish(out);
         }
         let parent_id = self
-            .parents
-            .iter()
-            .rposition(|p| p.as_os_str() == parent.as_os_str())
-            .unwrap_or_else(|| {
-                self.parents.push(parent.into());
-                self.parents.len() - 1
-            });
+            .rows
+            .last()
+            .map(|r| r.parent)
+            .filter(|&id| self.parents.get(id).matches(parent))
+            .unwrap_or_else(|| self.parents.add(parent));
         let lengths = [name.len(), lower.len(), roman.len(), initials.len()];
         // For ASCII names with capitals the folded spelling is the search
         // key. One bit per byte recovers the exact filename on demand.
@@ -161,7 +282,7 @@ impl Block {
         };
         self.rows.push(Row {
             start: self.text.len() as u16,
-            parent: parent_id as u16,
+            parent: parent_id,
             spans,
             modified: modified.to_ne_bytes(),
             bytes: if dir {
@@ -190,7 +311,8 @@ impl Block {
         }
         self.text.shrink_to_fit();
         self.rows.shrink_to_fit();
-        self.parents.shrink_to_fit();
+        self.parents.text.shrink_to_fit();
+        self.parents.rows.shrink_to_fit();
         self.cases.shrink_to_fit();
         let scratch = std::mem::take(&mut self.scratch);
         let block = Arc::new(std::mem::take(self));
@@ -212,17 +334,14 @@ struct Run {
     slots: std::ops::Range<usize>,
 }
 impl Run {
-    fn siblings(&self) -> impl Iterator<Item = (&Path, std::ops::Range<usize>)> {
+    fn siblings(&self) -> impl Iterator<Item = (Folder<'_>, std::ops::Range<usize>)> {
         let mut slot = self.slots.start;
         self.block.rows[self.slots.clone()]
             .chunk_by(|a, b| a.parent == b.parent)
             .map(move |group| {
                 let start = slot;
                 slot += group.len();
-                (
-                    self.block.parents[group[0].parent as usize].as_ref(),
-                    start..slot,
-                )
+                (self.block.parents.get(group[0].parent), start..slot)
             })
     }
 }
@@ -263,10 +382,14 @@ impl Table {
             })
         })
     }
-    pub(super) fn groups<'a>(&'a self, mut add: impl FnMut(&'a Path, std::ops::Range<usize>)) {
+    pub(super) fn groups(&self, mut add: impl FnMut(&Path, std::ops::Range<usize>)) {
+        let mut buffer = PathBuf::new();
         for (n, r) in self.runs.iter().enumerate() {
             for (parent, slots) in r.siblings() {
-                add(parent, n * WIDTH + slots.start..n * WIDTH + slots.end);
+                add(
+                    parent.in_buffer(&mut buffer),
+                    n * WIDTH + slots.start..n * WIDTH + slots.end,
+                );
             }
         }
     }
@@ -462,8 +585,11 @@ impl<B: std::ops::Deref<Target = Block>> Record<B> {
             _ => Some(u64::from(n)),
         }
     }
-    pub fn parent(&self) -> &Path {
-        &self.block.parents[self.row().parent as usize]
+    pub(super) fn folder(&self) -> Folder<'_> {
+        self.block.parents.get(self.row().parent)
+    }
+    pub fn parent(&self) -> Cow<'_, Path> {
+        self.folder().path()
     }
     pub fn path(&self) -> PathBuf {
         if let Some((_, _, path)) = &self.block.custom {
@@ -660,7 +786,34 @@ fn path_key_updates_between_siblings_and_folders() {
     block.finish(&mut table);
     for hit in table.iter() {
         let expected = normalize(&hit.parent().to_string_lossy()).replace('/', "\\");
-        assert_eq!(key.get(hit.parent()), expected);
-        assert_eq!(key.get(hit.parent()), expected);
+        assert_eq!(key.get(hit.folder()), expected);
+        assert_eq!(key.get(hit.folder()), expected);
+    }
+}
+
+#[test]
+fn directory_prefixes_preserve_exact_os_paths() {
+    use std::os::windows::ffi::OsStringExt;
+    let raw = std::ffi::OsString::from_wide(&[68, 58, 92, 0xd800]);
+    let paths = [
+        Path::new(r"D:\research\data\实测一"),
+        Path::new(r"D:\research\data\实测二"),
+        Path::new(r"D:\research\data"),
+        Path::new(&raw),
+        Path::new(r"D:\research\data\实测一"),
+        Path::new(r"E:\elsewhere"),
+        Path::new(""),
+    ];
+    let mut pool = Directories::default();
+    for path in paths {
+        pool.add(path);
+    }
+    let mut buf = PathBuf::new();
+    assert!(pool.rows[1].shared > 0);
+    for (i, path) in paths.into_iter().enumerate() {
+        let dir = pool.get(i as u16);
+        assert!(dir.matches(path));
+        assert_eq!(dir.path().as_os_str(), path.as_os_str());
+        assert_eq!(dir.in_buffer(&mut buf).as_os_str(), path.as_os_str());
     }
 }

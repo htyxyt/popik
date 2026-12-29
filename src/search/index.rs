@@ -73,11 +73,12 @@ impl Live {
         let mut last = None;
         let mut names = None;
         let mut covered = false;
+        let mut buffer = PathBuf::new();
         rows.retain(|e| {
-            let parent = e.parent();
-            let id = std::ptr::from_ref(parent);
+            let id = e.folder().id();
             if last != Some(id) {
                 last = Some(id);
+                let parent = e.folder().in_buffer(&mut buffer);
                 names = self.files.get(parent);
                 covered = self.covers(parent);
             }
@@ -497,10 +498,14 @@ impl Scan<'_> {
         // Each range stays within one immutable run of the old snapshot.
         let empty = Table::default();
         let rows = previous.as_deref().unwrap_or(&empty);
-        let mut old: HashMap<&Path, Vec<std::ops::Range<usize>>> = HashMap::new();
+        // Store only a lookup hint. Check the actual directory on every
+        // match and preserve any other paths that share its hash bucket.
+        use std::hash::BuildHasher;
+        let hashes = std::collections::hash_map::RandomState::new();
+        let mut old: HashMap<u64, Vec<std::ops::Range<usize>>> = HashMap::new();
         rows.groups(|parent, run| {
             if checked.len() == self.scope.roots.len() || self.scope.in_roots(parent, &checked) {
-                old.entry(parent).or_default().push(run);
+                old.entry(hashes.hash_one(parent)).or_default().push(run);
             }
         });
         let mut spelling = [0; 255];
@@ -566,10 +571,23 @@ impl Scan<'_> {
                 failed.insert(dir.clone());
                 continue;
             };
-            let mut ordered = old
-                .remove(dir.as_path())
+            let mut runs = Vec::new();
+            if checking {
+                let key = hashes.hash_one(dir.as_path());
+                if let Some(found) = old.remove(&key) {
+                    runs = found;
+                    runs.retain(|run| {
+                        if rows.view(run.start).parent().as_ref() == dir {
+                            true
+                        } else {
+                            old.entry(key).or_default().push(run.clone());
+                            false
+                        }
+                    });
+                }
+            }
+            let mut ordered = runs
                 .into_iter()
-                .flatten()
                 .flatten()
                 .map(|id| rows.view(id))
                 .peekable();
@@ -676,10 +694,15 @@ impl Scan<'_> {
             }
         }
         update.removed.extend(
-            old.into_iter()
-                .filter(|(path, _)| !failed.iter().any(|p| path.starts_with(p)))
-                .map(|(_, v)| v)
-                .flat_map(|runs| runs.into_iter().flatten().map(|id| rows.view(id).path())),
+            old.into_values()
+                .flatten()
+                .filter(|run| {
+                    let row = rows.view(run.start);
+                    let path = row.parent();
+                    !failed.iter().any(|p| path.starts_with(p))
+                })
+                .flatten()
+                .map(|id| rows.view(id).path()),
         );
         drop(previous);
         update.busy = final_busy;

@@ -487,7 +487,8 @@ impl Painter {
             }
             self.file_icon(item, 33, y + l.row / 2);
             let name_color = if selected { 0x224d74 } else { INK };
-            let path = item.parent().to_string_lossy();
+            let directory = item.parent();
+            let path = directory.to_string_lossy();
             if item.kind() == Kind::Command {
                 self.text(
                     &item.title(),

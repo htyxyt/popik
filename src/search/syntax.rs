@@ -296,9 +296,9 @@ impl<'a> Expr<'a> {
                 .try_fold(0, |s, word| Some(s + u32::from(entry.score(word)?))),
             Self::Word(word) => entry.score(word).map(u32::from),
             Self::Literal(s) => entry.contains_literal(s).then_some(0),
-            Self::Parent(s) => folder.get(entry.parent()).contains(s).then_some(0),
+            Self::Parent(s) => folder.get(entry.folder()).contains(s).then_some(0),
             Self::Full(s) => {
-                let dir = folder.get(entry.parent());
+                let dir = folder.get(entry.folder());
                 let (base, tail) = s.rsplit_once('\\')?;
                 (dir.contains(s)
                     || dir.trim_end_matches('\\').ends_with(base)
