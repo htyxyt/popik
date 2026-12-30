@@ -6,10 +6,7 @@ use cpui::{App, Context, FontSet, FontSpec, FontStack, Frame, Offscreen, Rect, S
 use windows_sys::Win32::{
     Foundation::RECT,
     Graphics::Gdi::*,
-    UI::{
-        Controls::{DRAWITEMSTRUCT, ODS_SELECTED},
-        WindowsAndMessaging::{DI_NORMAL, DrawIconEx},
-    },
+    UI::Controls::{DRAWITEMSTRUCT, ODS_SELECTED},
 };
 
 const HEADER: u32 = 0;
@@ -157,23 +154,6 @@ impl Ui {
         let mut surface = self.surface.take();
         let drawn = Surface::present(&mut surface, dc, rect, scale, self);
         self.surface = surface;
-        if drawn && self.preferences.is_some() {
-            let px = |n: f32| (n * scale).round() as i32;
-            // The program icon belongs to the host window.
-            unsafe {
-                DrawIconEx(
-                    dc,
-                    px(21.),
-                    px(20.),
-                    self.icon,
-                    px(34.),
-                    px(34.),
-                    0,
-                    std::ptr::null_mut(),
-                    DI_NORMAL,
-                );
-            }
-        }
         drawn
     }
 

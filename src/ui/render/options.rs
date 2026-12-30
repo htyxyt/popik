@@ -2,6 +2,39 @@ use super::*;
 use crate::ui::Draft;
 
 impl Painter<'_, '_> {
+    // The small mark from assets/popik.svg, in logical pixels. Draw it with
+    // the sidebar so it never needs a second pass over the window DC.
+    fn logo(&mut self) {
+        self.shape(box_at(22, 21, 32, 32), 5.75, 0x709fc8, None);
+        self.frame.stroke(
+            &[
+                Stroke::Circle(37.8, 36.75, 7.1),
+                Stroke::Line(30.7, 36.75, 30.7, 47.75),
+            ],
+            3.2,
+            Color::hex(WHITE),
+            self.clip,
+        );
+        let mut spark = cpui::Path::new();
+        spark
+            .move_to(46.45, 25.47)
+            .cubic_to(46.62, 24.73, 47.58, 24.73, 47.75, 25.47)
+            .quad_to(48.1, 26.95, 49.5, 27.28)
+            .cubic_to(50.19, 27.45, 50.19, 28.35, 49.5, 28.52)
+            .quad_to(48.1, 28.85, 47.75, 30.33)
+            .cubic_to(47.58, 31.07, 46.62, 31.07, 46.45, 30.33)
+            .quad_to(46.1, 28.85, 44.7, 28.52)
+            .cubic_to(44.01, 28.35, 44.01, 27.45, 44.7, 27.28)
+            .quad_to(46.1, 26.95, 46.45, 25.47)
+            .close();
+        self.frame.fill_path(
+            &spark,
+            cpui::FillRule::NonZero,
+            Color::hex(0xb6f2de),
+            self.clip,
+        );
+    }
+
     fn begin_list(&mut self, d: &Draft) {
         let (y, _, height) = d.viewport();
         self.clip = self.bounds.intersect(box_at(LEFT - 1, y, 568, height));
@@ -387,6 +420,7 @@ impl Painter<'_, '_> {
         };
         self.shape(box_at(0, 0, 188, 548), 0., 0xf5f7fb, None);
         self.line((188, 0), (188, 548), LINE, 1.);
+        self.logo();
         self.text("Popik", box_at(65, 18, 118, 36), HERO, INK);
         self.text(
             crate::i18n::Msg::General.text(),

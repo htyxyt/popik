@@ -253,7 +253,7 @@ Hiding the window releases drawing resources while keeping the index in memory. 
 
 ## Build and architecture
 
-Use stable Rust for Windows x64 MSVC, Visual Studio C++ Build Tools and the Windows SDK. [CPUI](https://github.com/DEEIX-AI/cpui) draws main and companion search, settings and result menus on the CPU. Win32 hosts the windows, native text inputs, menus and global shortcuts. Popik allocates drawing buffers on first paint and releases them when the window hides.
+Use stable Rust for Windows x64 MSVC, Visual Studio C++ Build Tools and the Windows SDK. [CPUI](https://github.com/DEEIX-AI/cpui) renders main and companion search, settings and result menus on the CPU using [custom drawing areas](src/ui/render/surface.rs) and Windows system fonts. Popik handles control layout, hit testing and list scrolling. Win32 hosts the windows, native text inputs, IME, menus and global shortcuts. Popik allocates drawing buffers on first paint and releases them when the window hides.
 
 ```powershell
 cargo test --release --locked

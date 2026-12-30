@@ -969,11 +969,29 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         WM_HOTKEY if w == manual::HOTKEY => manual::request(h),
         companion::FINISHED => companion::finish(h, w, l != 0),
         WM_TIMER if w == SCROLL_SETTINGS => {
-            let more = ui(|u| u.preferences.as_mut().is_some_and(Draft::animate));
+            let more = ui(|u| {
+                let Some(d) = &mut u.preferences else {
+                    return false;
+                };
+                if d.scroll_y == d.goal {
+                    return false;
+                }
+                let more = d.animate();
+                let (top, _, height) = d.viewport();
+                // Match the settings transform, including on a short screen.
+                let scale = dpi() as f32 / 96. * u.layout.width as f32 / OPTIONS_W as f32;
+                let list = RECT {
+                    left: ((LEFT - 2) as f32 * scale).floor() as i32,
+                    right: ((RIGHT + 13) as f32 * scale).ceil() as i32,
+                    top: (top as f32 * scale).floor() as i32,
+                    bottom: ((top + height) as f32 * scale).ceil() as i32,
+                };
+                InvalidateRect(h, &list, 0);
+                more
+            });
             if !more {
                 KillTimer(h, SCROLL_SETTINGS);
             }
-            InvalidateRect(h, null_mut(), 0);
         }
         WM_TIMER if w == companion::TIMER => companion::sync(h, None),
         WM_DPICHANGED => {
@@ -1067,24 +1085,58 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             }
         }
         WM_MOUSEWHEEL => {
+            let delta = (w >> 16) as i16 as i32;
             ui(|u| {
                 if let Some(d) = &mut u.preferences {
                     if d.language_focus.is_some() {
-                        d.step_language(if (w >> 16) as i16 > 0 { -1 } else { 1 });
+                        d.step_language(if delta > 0 { -1 } else { 1 });
                         u.hover = Target::None;
-                    } else if d.wheel((w >> 16) as i16 as i32) {
-                        u.hover = Target::None;
+                        InvalidateRect(h, null_mut(), 0);
+                    } else if d.wheel(delta) {
+                        if matches!(
+                            u.hover,
+                            Target::Schedule(_)
+                                | Target::Toggle(_)
+                                | Target::Remove(_)
+                                | Target::Edit(_)
+                                | Target::Record(_)
+                        ) {
+                            u.hover = Target::None;
+                        }
                         SetTimer(h, SCROLL_SETTINGS, 15, None);
                     }
-                } else {
-                    u.wheel += (w >> 16) as i16 as i32;
-                    let rows = u.wheel / 120 * 3;
-                    u.wheel %= 120;
-                    u.scroll((u.offset as i32 - rows).max(0) as usize);
+                    return;
+                }
+                u.wheel += delta;
+                let rows = u.wheel / 120 * 3;
+                u.wheel %= 120;
+                let (offset, selected) = (u.offset, u.selected);
+                u.scroll((offset as i32 - rows).max(0) as usize);
+                if u.offset == offset {
+                    return;
+                }
+                if matches!(u.hover, Target::Row(_) | Target::Locate(_)) {
                     u.hover = Target::None;
                 }
+                let l = u.layout;
+                // The companion's footer can change when selection moves.
+                let results = RECT {
+                    left: 0,
+                    top: px(l.top),
+                    right: px(l.width),
+                    bottom: px(l.height),
+                };
+                InvalidateRect(h, &results, 0);
+                if selected != u.selected {
+                    let star = RECT {
+                        left: px(l.width - 116),
+                        right: px(l.width - 76),
+                        top: px(12),
+                        bottom: px(55),
+                    };
+                    InvalidateRect(h, &star, 0);
+                }
             });
-            InvalidateRect(h, null_mut(), 0);
         }
         WM_MOUSEMOVE => {
             let (x, y) = coords(l);

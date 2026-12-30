@@ -21,6 +21,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         40 => key(h, VK_F5, 0) as isize,
         47 => ui(|u| u.renaming.is_some()) as isize,
         50 => ui(|u| u.surface.is_some() || u.menu_surface.is_some()) as isize,
+        51 => check_scroll_frames(h) as isize,
         49 => {
             // Exercise dispatch on the window thread without synthesizing global input.
             assert!(!key(h, VK_OEM_COMMA, MOD_CONTROL));
@@ -138,6 +139,45 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         13 => ui(|u| u.dock.is_some()) as isize,
         _ => capture(h, l).is_ok() as isize,
     }
+}
+
+// Run on the popup thread so the update region can be inspected before
+// Windows dispatches WM_PAINT. Drive the real animation ticks synchronously.
+unsafe fn check_scroll_frames(h: HWND) -> bool {
+    UpdateWindow(h);
+    let settings = ui(|u| u.preferences.is_some());
+    let region = CreateRectRgn(0, 0, 0, 0);
+    if region.is_null() {
+        return false;
+    }
+    let mut frames = 0;
+    let mut ok = true;
+    for delta in [-120i32, -120, -120, 120, 120, 120] {
+        SendMessageW(h, WM_MOUSEWHEEL, (delta << 16) as usize, 0);
+        for _ in 0..32 {
+            if settings {
+                SendMessageW(h, WM_TIMER, SCROLL_SETTINGS, 0);
+            }
+            GetUpdateRgn(h, region, 0);
+            // A frame should update the list but leave the sidebar logo
+            // or magnifier and the input row untouched.
+            let y = if settings { 200 } else { HEAD + 20 };
+            ok &=
+                PtInRegion(region, px(38), px(37)) == 0 && PtInRegion(region, px(290), px(y)) != 0;
+            UpdateWindow(h);
+            frames += 1;
+            if ui(|u| u.preferences.as_ref().is_none_or(|d| d.scroll_y == d.goal)) {
+                break;
+            }
+        }
+    }
+    DeleteObject(region);
+    println!("scroll settings={settings} frames={frames} clipped={ok}");
+    ok && ui(|u| {
+        u.preferences
+            .as_ref()
+            .map_or(u.offset == 0, |d| d.scroll_y == 0)
+    })
 }
 
 // An isolated desktop has no interactive foreground. Supply that one input,
@@ -769,6 +809,7 @@ fn search_window() {
                 assert_eq!(get(14), 109);
                 PostMessageW(edit, WM_KEYDOWN, VK_HOME as usize, 1);
                 wait(|| get(14) == 0 && get(3) == 0);
+                assert_eq!(get(51), 1, "results scroll repaint");
                 SendMessageW(h, WM_MOUSEWHEEL, (-120i32 << 16) as usize, 0);
                 assert!(get(3) > 0);
                 SendMessageW(edit, WM_SETTEXT, 0, w!("") as isize);
@@ -822,6 +863,7 @@ fn search_window() {
                 tab(Page::Managers);
                 snap(4);
                 scaled_window(h);
+                assert_eq!(get(51), 1, "settings scroll repaint");
                 SendMessageW(h, WM_MOUSEWHEEL, (-360i32 << 16) as usize, 0);
                 wait(|| get(42) == 360);
                 snap(25);

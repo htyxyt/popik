@@ -254,7 +254,7 @@ cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --noc
 
 ## 构建与结构
 
-开发环境使用 Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools 和 Windows SDK。[CPUI](https://github.com/DEEIX-AI/cpui) 在 CPU 上绘制搜索窗口、伴随搜索、设置页和结果菜单。Win32 处理窗口、输入法、系统菜单和全局快捷键。绘图缓冲区在首次绘制时创建，窗口收起后释放。搜索、索引和目录跳转都在本机完成。
+开发环境使用 Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools 和 Windows SDK。[CPUI](https://github.com/DEEIX-AI/cpui) 通过[自定义绘制区域](src/ui/render/surface.rs)在 CPU 上绘制搜索窗口、伴随搜索、设置页和结果菜单。字体从 Windows 加载。Popik 负责控件布局、点击判定和列表滚动，Win32 负责窗口、原生输入框、输入法、系统菜单和全局快捷键。绘图缓冲区在首次绘制时创建，窗口收起后释放。搜索、索引和目录跳转都在本机完成。
 
 ```powershell
 cargo test --release --locked
