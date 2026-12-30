@@ -24,9 +24,9 @@
 
 **Popik** takes its name from **pop** and **pick**. Pop up the search box, type a few letters and pick a file. When you need the same file as an attachment, you can search right in the file dialog.
 
-Built with Rust and Win32, Popik runs from a **single EXE** on a standard Windows account. No installer, elevation, system service or separate search engine is required. Search and indexing work offline. The interface supports English and Simplified Chinese. [MIT license](LICENSE).
+Built with Rust, [CPUI](https://github.com/DEEIX-AI/cpui) and Win32, Popik runs from a **single EXE** on a standard Windows account. No installer, elevation, system service or separate search engine is required. Search and indexing work offline. The interface supports English and Simplified Chinese. [MIT license](LICENSE).
 
-Popik supports [13 file managers](FILE_MANAGERS.md). In a [test with 1.91 million entries](#performance), main search opened in **7.86 ms** at the median. The private working set was about **132 MiB** after hiding the window.
+Popik supports [13 file managers](FILE_MANAGERS.md). In a [test with one million synthetic entries](#performance), main search opened in **2.59 ms** at the median.
 
 ## Quick start
 
@@ -162,6 +162,19 @@ After a folder jump, press `Esc` in the focused Open or Save As dialog to cancel
 
 ## Performance
 
+On Windows x64, Popik **0.5.0** used [one million synthetic records](src/search/index.rs) with caching enabled. Each of three Release test processes ran twice to warm up, then measured 30 iterations on an isolated desktop. The table shows the median of the three per-process medians and the median of the three P95 values. Timing runs from sending the window message until Popik finishes painting, excluding display refresh. P95 is the 95th percentile.
+
+| Operation | Results | Median | P95 |
+| --- | ---: | ---: | ---: |
+| Show main search | — | 2.59 ms | 3.17 ms |
+| Type `sysj` | 100,000 | 32.74 ms | 35.39 ms |
+| Type `report 010` | 2,691 | 2.89 ms | 5.70 ms |
+
+After the window was hidden for one second and then idle for 60 seconds, the test process had a **54.05 MiB** private working set, 56.06 MiB of private committed memory and a 67.20 MiB total working set. Real paths, directory counts and background updates can change these results.
+
+<details>
+<summary>Earlier measurement with a real index (0.4.4)</summary>
+
 On one Windows x64 PC, Popik **0.4.4** was ready to search about **0.70 seconds** after starting with an existing index of **1,908,870 local entries**. Ten seconds after hiding the search window, the test process had a **132.26 MiB private working set**, 140.25 MiB of private committed memory and a 148.82 MiB total working set.
 
 | Operation | Results | Median | P95 |
@@ -174,25 +187,17 @@ The Release build used a frozen copy of a real index on an isolated desktop, wit
 
 After results appeared, the private working set measured 130.49 MiB for `pdf` and 143.49 MiB for `e` with 1,324,087 matches. These are point samples. Directory counts, path lengths, result counts, background checks and disk activity affect memory and latency. Startup usage can be higher.
 
+</details>
+
 <details>
-<summary>Reproducible benchmark with one million synthetic entries</summary>
-
-The same build ran with index caching enabled, two warm-ups and 30 measured runs.
-
-| Operation | Median | P95 |
-| --- | ---: | ---: |
-| Show main search | 8.40 ms | 12.02 ms |
-| `sysj`, 100,000 results | 34.71 ms | 81.09 ms |
-| `report 010`, 2,691 results | 11.29 ms | 14.20 ms |
-
-After ten seconds hidden, the private working set was 55.68 MiB, private committed memory was 60.68 MiB and the total working set was 71.76 MiB. The snapshot used 37.10 MiB on disk. In a separate engine test, a single-hit query had a P95 of 1.45 ms during incremental updates and 1.71 ms while saving.
+<summary>Reproduce the synthetic benchmark</summary>
 
 See [window tests](src/ui/gui_tests.rs), [cache and typing tests](src/search/bench.rs) and [concurrent updates](src/search/index/latency.rs).
 
 ```powershell
 $env:POPIK_BENCH_INDEX = "1m"
 $env:POPIK_BENCH_CACHE = "1"
-$env:POPIK_BENCH_REFRESH = "1"
+$env:POPIK_BENCH_IDLE_SECS = "60"
 cargo test --release --locked --bin popik desktop_latency -- --ignored --nocapture
 cargo test --release --locked --bin popik refresh_latency -- --ignored --nocapture
 cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --nocapture
@@ -248,11 +253,11 @@ Hiding the window releases drawing resources while keeping the index in memory. 
 
 ## Build and architecture
 
-Use stable Rust for Windows x64 MSVC, Visual Studio C++ Build Tools and the Windows SDK. Win32 handles windows and messages. Direct2D and DirectWrite handle drawing and text.
+Use stable Rust for Windows x64 MSVC, Visual Studio C++ Build Tools and the Windows SDK. [CPUI](https://github.com/DEEIX-AI/cpui) draws main and companion search, settings and result menus on the CPU. Win32 hosts the windows, native text inputs, menus and global shortcuts. Popik allocates drawing buffers on first paint and releases them when the window hides.
 
 ```powershell
 cargo test --release --locked
-cargo build --release --locked --bin popik
+cargo rustc --release --locked --bin popik -- -C target-feature=+crt-static
 .\target\release\popik.exe
 ```
 

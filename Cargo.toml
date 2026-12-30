@@ -1,6 +1,6 @@
 [package]
 name = "popik"
-version = "0.4.5"
+version = "0.5.0"
 license = "MIT"
 repository = "https://github.com/htyxyt/popik"
 description = "Portable file search and file dialog navigation for Windows"
@@ -10,13 +10,13 @@ default-run = "popik"
 [dependencies]
 crc32fast = "1.5"
 memchr = "2"
-windows-numerics = "0.2"
+cpui = "0.4.3"
 serde_json = "1"
 percent-encoding = "2.3"
 pinyin = { version = "0.11", default-features = false, features = ["plain"] }
 windows = { version = "0.61.3", features = [
-    "Win32_UI_Accessibility", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite",
-    "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi",
+    "Win32_UI_Accessibility",
+    "Win32_Graphics_Gdi",
     "Win32_Foundation", "Win32_System_Com", "Win32_System_Ole",
     "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "Win32_System_Ole", "Win32_System_Com_StructuredStorage",
 ] }

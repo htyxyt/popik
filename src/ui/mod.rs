@@ -14,7 +14,7 @@ mod session;
 use scale::{dip, dpi, px};
 mod shelf;
 use layout::*;
-use render::Painter;
+use render::Surface;
 use results::{activate, result_menu};
 use search::{Column, Kind, Query};
 use settings::{FileWindow, Mode};
@@ -72,7 +72,8 @@ struct Ui {
     picking: bool,
     layout: Layout,
     hover: Target,
-    painter: Option<Painter>,
+    surface: Option<Box<Surface>>,
+    menu_surface: Option<Box<Surface>>,
     menu_items: Vec<results::MenuItem>,
     available: (i32, i32),
     file_size: (i32, i32),
@@ -151,17 +152,18 @@ unsafe fn frame(h: HWND) {
     let dc = BeginPaint(h, &mut ps);
     let mut r = RECT::default();
     GetClientRect(h, &mut r);
-    if r.right > 0 && r.bottom > 0 {
-        ui(|u| {
-            if u.painter.is_none() {
-                u.painter = Painter::new(dpi()).ok();
-            }
-            if let Some(p) = &u.painter
-                && p.draw(dc, r.right, r.bottom, u).is_err()
-            {
-                u.painter = None;
-            }
-        });
+    if r.right > 0
+        && r.bottom > 0
+        && IsWindowVisible(h) != 0
+        && !ui(|u| u.draw(dc, r.right, r.bottom))
+    {
+        DrawTextW(
+            dc,
+            wide_msg!(GraphicsError),
+            -1,
+            &mut r,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
     }
     EndPaint(h, &ps);
 }
@@ -333,7 +335,8 @@ unsafe fn hide(h: HWND) {
     actions::end(h, false);
     ShowWindow(h, SW_HIDE);
     ui(|u| {
-        u.painter = None;
+        u.surface = None;
+        u.menu_surface = None;
         u.file_window = u.shared.read().unwrap().file_window;
         // The next wake always starts empty. Discard the hidden session now
         // so file notifications won't keep rerunning the previous search.
@@ -951,20 +954,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         }
         WM_DRAWITEM if w == 0 && l != 0 => {
             let draw = &*(l as *const DRAWITEMSTRUCT);
-            if draw.CtlType == ODT_MENU
-                && ui(|u| {
-                    let Some(row) = u.menu_items.iter().find(|row| row.id as u32 == draw.itemID)
-                    else {
-                        return false;
-                    };
-                    if u.painter.is_none() {
-                        u.painter = Painter::new(dpi()).ok();
-                    }
-                    u.painter
-                        .as_ref()
-                        .is_some_and(|p| p.menu_row(draw, row).is_ok())
-                })
-            {
+            if draw.CtlType == ODT_MENU && ui(|u| u.draw_menu(draw)) {
                 return 1;
             }
         }
@@ -1307,10 +1297,6 @@ unsafe fn run(config: std::path::PathBuf) {
     crate::i18n::set(saved.language);
     let mode = saved.mode;
     let shared = Arc::new(std::sync::RwLock::new(Arc::new(saved)));
-    let Ok(painter) = Painter::new(dpi()) else {
-        MessageBoxW(h, wide_msg!(GraphicsError), w!("Popik"), MB_ICONERROR);
-        return;
-    };
     let (detector, detected) = std::sync::mpsc::channel();
     let mut state = Ui {
         detected,
@@ -1348,7 +1334,8 @@ unsafe fn run(config: std::path::PathBuf) {
         picking: false,
         layout: Layout::default(),
         hover: Target::None,
-        painter: Some(painter),
+        surface: None,
+        menu_surface: None,
         menu_items: Vec::new(),
         available: (0, 0),
         file_size: (980, 650),

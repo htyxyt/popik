@@ -393,9 +393,9 @@ impl<'a> Expr<'a> {
     }
 }
 
-// Map folded, full-pinyin and initial matches to the source UTF-16 clusters.
+// Map folded, full-pinyin and initial matches to the source UTF-8 byte ranges.
 // Only visible rows call this function. Exclusions never paint a match.
-pub(crate) fn highlights(query: &str, text: &str, path: bool) -> Vec<(u32, u32)> {
+pub(crate) fn highlights(query: &str, text: &str, path: bool) -> Vec<(usize, usize)> {
     use pinyin::ToPinyin;
     let normalized = normalize(query);
     let expr = Expr::parse(&normalized);
@@ -434,8 +434,7 @@ pub(crate) fn highlights(query: &str, text: &str, path: bool) -> Vec<(u32, u32)>
         }
         let mut plain = String::new();
         let mut map = Vec::new();
-        let mut pos = 0;
-        for orig in text.chars() {
+        for (pos, orig) in text.char_indices() {
             let start = plain.len();
             for c in narrow(orig).to_lowercase() {
                 if mode > 0
@@ -447,9 +446,8 @@ pub(crate) fn highlights(query: &str, text: &str, path: bool) -> Vec<(u32, u32)>
                     plain.push(c)
                 }
             }
-            let end = pos + orig.len_utf16() as u32;
+            let end = pos + orig.len_utf8();
             map.extend(std::iter::repeat_n((pos, end), plain.len() - start));
-            pos = end;
         }
         terms.retain(|&(term, phonetic)| {
             if term.is_empty() || mode > 0 && !phonetic {
@@ -469,11 +467,15 @@ pub(crate) fn highlights(query: &str, text: &str, path: bool) -> Vec<(u32, u32)>
 }
 
 #[test]
-fn highlight_utf16_and_pinyin() {
+fn highlight_utf8_and_pinyin() {
+    let text = "😀实验数据.xlsx";
+    let spans = highlights("sysj 实验 数据", text, false);
+    let parts: Vec<_> = spans.iter().map(|&(a, b)| &text[a..b]).collect();
+    assert_eq!(parts, ["实验", "实验数据", "数据"]);
     assert_eq!(
         highlights("sysj -数据", "😀实验数据.xlsx", false),
-        vec![(2, 6)]
+        vec![(4, 16)]
     );
-    assert_eq!(highlights("path:论文 报告", "D:\\论文", true), vec![(3, 5)]);
-    assert_eq!(highlights("报告 !旧", "旧报告", false), vec![(1, 3)]);
+    assert_eq!(highlights("path:论文 报告", "D:\\论文", true), vec![(3, 9)]);
+    assert_eq!(highlights("报告 !旧", "旧报告", false), vec![(3, 9)]);
 }

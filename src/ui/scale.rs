@@ -93,7 +93,7 @@ pub(super) unsafe fn apply(next: i32) {
 }
 
 // Settings shrink proportionally on short screens. Keep their native editor
-// aligned with Direct2D and the hit testing transform, without resetting IME text.
+// aligned with CPUI and the hit testing transform, without resetting IME text.
 pub(super) unsafe fn controls() {
     let (edit, field, l, prefs, rename, form) = ui(|u| {
         (

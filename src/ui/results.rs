@@ -1,6 +1,7 @@
 //! Dispatch result actions against the original selection and picker.
 use super::*;
 
+#[derive(Clone)]
 pub(super) struct MenuItem {
     pub id: i32,
     pub label: crate::i18n::Msg,
@@ -189,7 +190,10 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
         UnhookWindowsHookEx(filter);
     }
     DestroyMenu(menu);
-    ui(|u| u.menu_items.clear());
+    ui(|u| {
+        u.menu_items.clear();
+        u.menu_surface = None;
+    });
     #[cfg(test)]
     if keyboard {
         super::gui_tests::MENU_RESULT.store(action, Ordering::SeqCst);

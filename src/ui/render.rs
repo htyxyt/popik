@@ -1,23 +1,13 @@
 mod options;
+mod surface;
 use super::{Ui, layout::*};
 use crate::keys;
 use crate::{
     search::{Column, Hit, Kind},
     settings::Mode,
 };
-use windows::{
-    Win32::{
-        Foundation::RECT,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            DirectWrite::*,
-            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-            Gdi::HDC,
-        },
-    },
-    core::{Result, w},
-};
-use windows_numerics::Vector2;
+use cpui::{Color, Font, FontKind, Frame, Rect, Stroke, StrokeStyle, TextDirection};
+pub(super) use surface::Surface;
 use windows_sys::Win32::{
     Foundation::{FILETIME, SYSTEMTIME},
     System::Time::*,
@@ -28,30 +18,17 @@ const LINE: u32 = 0xe5eaf1;
 const BLUE: u32 = 0x396c98;
 const SOFT: u32 = 0xeaf3fa;
 const WHITE: u32 = 0xffffff;
-pub const TINT: u32 = 0xf3f6fb;
+const TINT: u32 = 0xf3f6fb;
 const MINI: usize = 0;
 const TEXT: usize = 1;
 const EMPH: usize = 2;
 const TITLE: usize = 3;
 const BADGE: usize = 4;
 const HERO: usize = 5;
+const SYMBOL: usize = 6;
 
-fn rgb(color: u32) -> D2D1_COLOR_F {
-    let v = |x: u32| ((color >> x) & 255) as f32 / 255.;
-    D2D1_COLOR_F {
-        r: v(16),
-        g: v(8),
-        b: v(0),
-        a: 1.,
-    }
-}
-fn box_at(x: i32, y: i32, w: i32, h: i32) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: x as _,
-        top: y as _,
-        right: (x + w) as _,
-        bottom: (y + h) as _,
-    }
+fn box_at(x: i32, y: i32, w: i32, h: i32) -> Rect {
+    Rect::new(x as f32, y as f32, w as f32, h as f32)
 }
 fn date(t: u64) -> String {
     let file = FILETIME {
@@ -90,197 +67,153 @@ fn size(n: Option<u64>) -> String {
     String::new()
 }
 
-pub struct Painter {
-    target: ID2D1DCRenderTarget,
-    brush: ID2D1SolidColorBrush,
-    accent: ID2D1SolidColorBrush,
-    dw: IDWriteFactory,
-    fonts: Vec<IDWriteTextFormat>,
+struct Painter<'a, 'f> {
+    frame: &'a mut Frame<'f>,
+    bounds: Rect,
+    clip: Rect,
 }
-impl Painter {
-    pub fn new(dpi: i32) -> Result<Self> {
-        unsafe {
-            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let target = factory.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
-                },
-                dpiX: dpi as f32,
-                dpiY: dpi as f32,
-                ..Default::default()
-            })?;
-            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            let brush = target.CreateSolidColorBrush(&rgb(INK), None)?;
-            let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let mut fonts = vec![];
-            for (size, bold) in [
-                (12.5, false),
-                (14., false),
-                (14., true),
-                (16., true),
-                (11., true),
-                (21., true),
-                (17., false),
-            ] {
-                let fmt = dw.CreateTextFormat(
-                    if fonts.len() == 6 {
-                        w!("Segoe MDL2 Assets")
-                    } else {
-                        w!("Microsoft YaHei UI")
-                    },
-                    None,
-                    if bold {
-                        DWRITE_FONT_WEIGHT_SEMI_BOLD
-                    } else {
-                        DWRITE_FONT_WEIGHT_NORMAL
-                    },
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    size,
-                    w!("zh-CN"),
-                )?;
-                fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-                let dots = dw.CreateEllipsisTrimmingSign(&fmt)?;
-                fmt.SetTrimming(
-                    &DWRITE_TRIMMING {
-                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                        ..Default::default()
-                    },
-                    &dots,
-                )?;
-                fonts.push(fmt);
-            }
-            Ok(Self {
-                accent: target.CreateSolidColorBrush(&rgb(0x245e91), None)?,
-                dw,
-                target,
-                brush,
-                fonts,
-            })
+
+impl<'a, 'f> Painter<'a, 'f> {
+    fn new(frame: &'a mut Frame<'f>, bounds: Rect) -> Self {
+        frame.rect(bounds, Color::hex(WHITE));
+        Self {
+            frame,
+            bounds,
+            clip: bounds,
         }
     }
-    fn color(&self, c: u32) -> &ID2D1SolidColorBrush {
-        unsafe {
-            self.brush.SetColor(&rgb(c));
-        }
-        &self.brush
-    }
-    fn shape(&self, area: D2D_RECT_F, r: f32, c: u32, border: Option<u32>) {
-        let rounded = D2D1_ROUNDED_RECT {
-            rect: area,
-            radiusX: r,
-            radiusY: r,
-        };
-        unsafe {
-            self.target.FillRoundedRectangle(&rounded, self.color(c));
-            if let Some(b) = border {
-                self.target
-                    .DrawRoundedRectangle(&rounded, self.color(b), 1., None);
-            }
-        }
-    }
-    fn line(&self, a: (i32, i32), b: (i32, i32), c: u32, weight: f32) {
-        let v = |(x, y): (i32, i32)| Vector2 {
-            X: x as f32 + 0.5,
-            Y: y as f32 + 0.5,
-        };
-        unsafe {
-            self.target
-                .DrawLine(v(a), v(b), self.color(c), weight, None);
-        }
-    }
-    fn circle(&self, x: i32, y: i32, r: f32, c: u32, border: f32) {
-        let circle = D2D1_ELLIPSE {
-            point: Vector2 {
-                X: x as f32,
-                Y: y as f32,
-            },
-            radiusX: r,
-            radiusY: r,
-        };
-        unsafe {
-            if border == 0. {
-                self.target.FillEllipse(&circle, self.color(c));
-            } else {
-                self.target
-                    .DrawEllipse(&circle, self.color(c), border, None);
-            }
-        }
-    }
-    fn txt(&self, s: &str, area: D2D_RECT_F, style: usize, c: u32, align: DWRITE_TEXT_ALIGNMENT) {
-        if area.right <= area.left || s.is_empty() {
+
+    fn shape(&mut self, area: Rect, r: f32, c: u32, border: Option<u32>) {
+        if area.w <= 0. || area.h <= 0. {
             return;
         }
-        let font = &self.fonts[style];
-        unsafe {
-            let _ = font.SetTextAlignment(align);
-            self.target.DrawText(
-                &s.encode_utf16().collect::<Vec<_>>(),
-                font,
-                &area,
-                self.color(c),
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+        self.frame.rect_clipped(area, r, Color::hex(c), self.clip);
+        if let Some(b) = border {
+            self.frame
+                .stroke_rounded(area, r, StrokeStyle::new(1.), Color::hex(b), self.clip);
         }
     }
-    fn text(&self, s: &str, area: D2D_RECT_F, style: usize, c: u32) {
-        self.txt(s, area, style, c, DWRITE_TEXT_ALIGNMENT_LEADING);
+    fn line(&mut self, (x, y): (i32, i32), (u, v): (i32, i32), c: u32, weight: f32) {
+        self.frame.stroke(
+            &[Stroke::Line(
+                x as f32 + 0.5,
+                y as f32 + 0.5,
+                u as f32 + 0.5,
+                v as f32 + 0.5,
+            )],
+            weight,
+            Color::hex(c),
+            self.clip,
+        );
     }
-    fn center(&self, s: &str, area: D2D_RECT_F, style: usize, c: u32) {
-        self.txt(s, area, style, c, DWRITE_TEXT_ALIGNMENT_CENTER);
+    fn circle(&mut self, x: i32, y: i32, r: f32, c: u32, border: f32) {
+        let (radius, weight) = if border > 0. {
+            (r, border)
+        } else {
+            (r * 0.5, r)
+        };
+        self.frame.stroke(
+            &[Stroke::Circle(x as f32, y as f32, radius)],
+            weight,
+            Color::hex(c),
+            self.clip,
+        );
     }
-    fn right(&self, s: &str, area: D2D_RECT_F, style: usize, c: u32) {
-        self.txt(s, area, style, c, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    fn text(&mut self, s: &str, area: Rect, style: usize, c: u32) {
+        self.label(s, area, style, c, 0., &[]);
     }
-    fn matched(&self, query: &str, s: &str, area: D2D_RECT_F, style: usize, c: u32) {
-        if area.right <= area.left || s.is_empty() {
-            return;
-        }
+    fn center(&mut self, s: &str, area: Rect, style: usize, c: u32) {
+        self.label(s, area, style, c, 0.5, &[]);
+    }
+    fn right(&mut self, s: &str, area: Rect, style: usize, c: u32) {
+        self.label(s, area, style, c, 1., &[]);
+    }
+    fn matched(&mut self, query: &str, s: &str, area: Rect, style: usize, c: u32) {
         let ranges = crate::search::highlights(query, s, style == MINI);
-        if !ranges.is_empty() {
-            let font = &self.fonts[style];
-            // The text layout copies the UTF-16 string and retains its drawing effects.
-            unsafe {
-                let _ = font.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-                if let Ok(layout) = self.dw.CreateTextLayout(
-                    &s.encode_utf16().collect::<Vec<_>>(),
+        self.label(s, area, style, c, 0., &ranges);
+    }
+
+    fn label(
+        &mut self,
+        s: &str,
+        area: Rect,
+        style: usize,
+        color: u32,
+        align: f32,
+        ranges: &[(usize, usize)],
+    ) {
+        let clip = self.clip.intersect(area);
+        if s.is_empty() || clip.w <= 0. || clip.h <= 0. {
+            return;
+        }
+        let font = match style {
+            MINI => Font::ui(12.5),
+            TEXT => Font::ui(14.),
+            EMPH => Font::ui(14.).bold(),
+            TITLE => Font::ui(16.).bold(),
+            BADGE => Font::ui(11.).bold(),
+            HERO => Font::ui(21.).bold(),
+            SYMBOL => Font::new(FontKind::Custom(0), 17.),
+            _ => unreachable!(),
+        };
+        let metrics = self.frame.metrics(font);
+        let baseline = area.y + (area.h + metrics.ascent - metrics.descent) * 0.5;
+        let width = self.frame.measure(font, s);
+        let mut x = area.x + (area.w - width).max(0.) * align;
+        let ink = Color::hex(color);
+        let end = if width > area.w {
+            let limit = (area.w - self.frame.measure(font, "…")).max(0.);
+            let cut = self.frame.index_at(font, s, TextDirection::Ltr, limit);
+            let mut end = s.floor_char_boundary(cut);
+            while end > 0 && self.frame.measure_in(font, s, 0..end) > limit {
+                end = s.floor_char_boundary(end - 1);
+            }
+            end
+        } else {
+            s.len()
+        };
+        // Each range addresses the original UTF-8 string. Overlapping terms
+        // share their glyphs, even when a pinyin match spans several characters.
+        let mut pos = 0;
+        for &(start, stop) in ranges {
+            if start >= end {
+                break;
+            }
+            if start > pos {
+                x = self
+                    .frame
+                    .text_in(font, (x, baseline), s, pos..start, ink, clip);
+                pos = start;
+            }
+            let stop = stop.min(end);
+            if stop > pos {
+                x = self.frame.text_in(
                     font,
-                    area.right - area.left,
-                    area.bottom - area.top,
-                ) {
-                    for (start, end) in ranges {
-                        let span = DWRITE_TEXT_RANGE {
-                            startPosition: start,
-                            length: end - start,
-                        };
-                        let _ = layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, span);
-                        let _ = layout.SetDrawingEffect(&self.accent, span);
-                    }
-                    self.target.DrawTextLayout(
-                        Vector2 {
-                            X: area.left,
-                            Y: area.top,
-                        },
-                        &layout,
-                        self.color(c),
-                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                    );
-                    return;
-                }
+                    (x, baseline),
+                    s,
+                    pos..stop,
+                    Color::hex(0x126bb5),
+                    clip,
+                );
+                pos = stop;
             }
         }
-        self.text(s, area, style, c);
+        if pos < end {
+            x = self
+                .frame
+                .text_in(font, (x, baseline), s, pos..end, ink, clip);
+        }
+        if end < s.len() {
+            self.frame.text(font, (x, baseline), "…", ink, clip);
+        }
     }
-    fn folder_icon(&self, x: i32, y: i32) {
+
+    fn folder_icon(&mut self, x: i32, y: i32) {
         self.shape(box_at(x - 10, y - 8, 10, 6), 2., 0xe6a02a, None);
         self.shape(box_at(x - 10, y - 6, 20, 13), 2., 0xf5b640, None);
         self.shape(box_at(x - 10, y - 4, 20, 12), 2., 0xffcb5a, None);
     }
-    fn file_icon(&self, hit: &Hit, x: i32, y: i32) {
+    fn file_icon(&mut self, hit: &Hit, x: i32, y: i32) {
         if hit.size().is_none() {
             self.folder_icon(x, y);
             return;
@@ -339,7 +272,7 @@ impl Painter {
             }
         }
     }
-    fn header(&self, u: &Ui) {
+    fn header(&mut self, u: &Ui) {
         let w = u.layout.width;
         self.circle(30, 32, 8.2, BLUE, 2.4);
         self.line((36, 38), (42, 44), BLUE, 2.6);
@@ -353,7 +286,7 @@ impl Painter {
             self.center(
                 if pinned { "\u{e840}" } else { "\u{e718}" },
                 area,
-                6,
+                SYMBOL,
                 if pinned { BLUE } else { SUB },
             );
         }
@@ -385,19 +318,11 @@ impl Painter {
         }
     }
 
-    fn body(&self, u: &Ui) {
+    fn results(&mut self, u: &Ui) {
         let l = u.layout;
-        if let Some(mode) = &u.preferences {
-            self.options(u, mode);
-            return;
-        }
-        self.header(u);
-        if l.rows == 0 {
-            return;
-        }
         let width = l.width;
         let cols = l.cols();
-        self.line((0, HEAD - 1), (width, HEAD - 1), LINE, 1.);
+        self.line((0, HEAD), (width, HEAD), LINE, 1.);
         if u.home() {
             self.shape(box_at(0, HEAD, width, BAR), 0., 0xf7f9fc, None);
             self.text(
@@ -726,17 +651,9 @@ impl Painter {
             }
         }
     }
-    pub(super) fn menu_row(
-        &self,
-        draw: &windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT,
-        item: &super::results::MenuItem,
-    ) -> Result<()> {
-        use windows_sys::Win32::UI::Controls::ODS_SELECTED;
-        let r = draw.rcItem;
-        let w = super::dip(r.right - r.left);
+    fn menu_row(&mut self, item: &super::results::MenuItem, selected: bool, w: i32, height: i32) {
         let gap = super::results::group_gap(item.id);
-        let h = super::dip(r.bottom - r.top) - gap;
-        let selected = !item.disabled && draw.itemState & ODS_SELECTED != 0;
+        let h = height - gap;
         let delete = item.id == super::actions::DELETE;
         let ink = if item.disabled {
             0xaab4c6
@@ -747,93 +664,30 @@ impl Painter {
         } else {
             INK
         };
-        unsafe {
-            self.target.BindDC(
-                HDC(draw.hDC),
-                &RECT {
-                    left: r.left,
-                    top: r.top,
-                    right: r.right,
-                    bottom: r.bottom,
-                },
-            )?;
-            let dpi = super::dpi() as f32;
-            self.target.SetDpi(dpi, dpi);
-            self.target.BeginDraw();
-            self.target.Clear(Some(&rgb(WHITE)));
-            if gap > 0 {
-                self.line((14, gap / 2), (w - 14, gap / 2), LINE, 1.);
-            }
-            if selected {
-                self.shape(
-                    box_at(4, gap + 1, w - 8, h - 2),
-                    7.,
-                    if delete { 0xffeef0 } else { SOFT },
-                    None,
-                );
-            }
-            self.center(
-                item.glyph,
-                box_at(10, gap, 26, h),
-                6,
-                if delete || item.disabled { ink } else { BLUE },
-            );
-            let key_width = if item.key.is_empty() { 0 } else { 108 };
-            self.text(
-                item.label.text(),
-                box_at(44, gap, w - 56 - key_width, h),
-                TEXT,
-                ink,
-            );
-            self.right(&item.key, box_at(w - 122, gap, 106, h), MINI, SUB);
-            self.target.EndDraw(None, None)
+        if gap > 0 {
+            self.line((14, gap / 2), (w - 14, gap / 2), LINE, 1.);
         }
-    }
-    pub fn draw(
-        &self,
-        dc: windows_sys::Win32::Graphics::Gdi::HDC,
-        width: i32,
-        height: i32,
-        u: &Ui,
-    ) -> Result<()> {
-        unsafe {
-            self.target.BindDC(
-                HDC(dc),
-                &RECT {
-                    left: 0,
-                    top: 0,
-                    right: width,
-                    bottom: height,
-                },
-            )?;
-            let scale = if u.preferences.is_some() {
-                u.layout.width as f32 / OPTIONS_W as f32
-            } else {
-                1.
-            };
-            let dpi = super::dpi() as f32 * scale;
-            self.target.SetDpi(dpi, dpi);
-            self.target.BeginDraw();
-            self.target.Clear(Some(&rgb(WHITE)));
-            self.body(u);
-            self.target.EndDraw(None, None)?;
-            if u.preferences.is_some() {
-                use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx};
-                // The Direct2D draw has completed and the same UI-owned DC is still bound.
-                let px = |n: f32| (n * dpi / 96.).round() as i32;
-                DrawIconEx(
-                    dc,
-                    px(21.),
-                    px(20.),
-                    u.icon,
-                    px(34.),
-                    px(34.),
-                    0,
-                    std::ptr::null_mut(),
-                    DI_NORMAL,
-                );
-            }
-            Ok(())
+        if selected {
+            self.shape(
+                box_at(4, gap + 1, w - 8, h - 2),
+                7.,
+                if delete { 0xffeef0 } else { SOFT },
+                None,
+            );
         }
+        self.center(
+            item.glyph,
+            box_at(10, gap, 26, h),
+            SYMBOL,
+            if delete || item.disabled { ink } else { BLUE },
+        );
+        let key_width = if item.key.is_empty() { 0 } else { 108 };
+        self.text(
+            item.label.text(),
+            box_at(44, gap, w - 56 - key_width, h),
+            TEXT,
+            ink,
+        );
+        self.right(&item.key, box_at(w - 122, gap, 106, h), MINI, SUB);
     }
 }

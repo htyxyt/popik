@@ -1938,7 +1938,7 @@ fn chinese_labels_are_filename_text_even_before_a_colon() {
     assert_eq!(query(&items, &q).len(), 1);
     assert_eq!(
         highlights("类型：图片", "类型：图片.txt", false),
-        vec![(0, 5)]
+        vec![(0, 15)]
     );
 }
 

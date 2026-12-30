@@ -247,7 +247,7 @@ macro_rules! wide_msg {
     (Follow)=>{localized!(w!("自动跳转"),w!("Auto jump"))};
     (Settings)=>{localized!(w!("设置…"),w!("Settings…"))};
     (Quit)=>{localized!(w!("退出 Popik"),w!("Quit Popik"))};
-    (GraphicsError)=>{localized!(w!("无法启动 Direct2D 和 DirectWrite。"),w!("Could not start Direct2D and DirectWrite."))};
+    (GraphicsError)=>{localized!(w!("无法启动 CPUI。"),w!("Could not start CPUI."))};
     (TrayError)=>{localized!(w!("无法创建托盘图标，程序将退出。"),w!("Could not create the tray icon. Popik will exit."))};
     (RegisterError)=>{localized!(w!("全局快捷键不可用，请从托盘打开设置并更换快捷键。"),w!("Shortcut unavailable. Open settings from the tray to change it."))};
     (HookError)=>{localized!(w!("文件对话框监听启动失败。"),w!("Could not monitor file dialogs."))};

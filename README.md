@@ -24,9 +24,9 @@
 
 **Popik** 取自 **pop**（弹出）和 **pick**（挑选）。想找一份表格时，弹出搜索框，输入几个字，选中就能打开。要把它作为附件发出去，也可以直接在文件对话框里搜。
 
-Popik 用 Rust 和 Win32 编写，**单个 EXE 即可运行**。无需安装、管理员权限、系统服务或其他搜索引擎。搜索和索引都在本机完成，支持简体中文和英文，采用 [MIT 许可](LICENSE)。
+Popik 使用 Rust、[CPUI](https://github.com/DEEIX-AI/cpui) 和 Win32 开发，**单个 EXE 即可运行**。无需安装、管理员权限、系统服务或其他搜索引擎。搜索和索引都在本机完成，支持简体中文和英文，采用 [MIT 许可](LICENSE)。
 
-Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在一次约 191 万条索引的[实测](#性能实测)中，唤起主窗口的中位耗时为 **7.86 ms**，搜索后收起窗口的私有工作集约 **132 MiB**。
+Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [100 万条合成记录的测试](#性能实测)中，唤起主窗口的中位耗时为 **2.59 ms**。
 
 ## 快速上手
 
@@ -163,6 +163,19 @@ Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在一次约 191 万条
 
 ## 性能实测
 
+在 Windows x64 上，Popik **0.5.0** 使用 [100 万条合成记录](src/search/index.rs)，启用索引缓存。在隔离桌面依次运行 3 个 Release 测试进程，每个进程预热 2 轮、测量 30 轮。从发送窗口消息到应用完成绘制计时，不含显示器刷新。表中两列分别取 3 组中位数的中位数和 3 组 P95 的中位数。P95 表示约 95% 的样本在该时间内完成。
+
+| 操作 | 命中数 | 中位数 | P95 |
+| --- | ---: | ---: | ---: |
+| 唤起主窗口 | — | 2.59 ms | 3.17 ms |
+| 输入 `sysj` | 100,000 | 32.74 ms | 35.39 ms |
+| 输入 `report 010` | 2,691 | 2.89 ms | 5.70 ms |
+
+窗口收起 1 秒后再空闲 60 秒，测试进程的私有工作集为 **54.05 MiB**，私有提交为 56.06 MiB，总工作集为 67.20 MiB。实际占用和耗时受目录数量、路径长度和后台更新等因素影响。
+
+<details>
+<summary>历史数据 · 0.4.4 版真实索引测试</summary>
+
 在一台 Windows x64 电脑上，Popik **0.4.4** 载入包含 **1,908,870 条记录**的本地索引并就绪，用时约 **0.70 秒**。搜索后收起窗口 10 秒，测试进程的私有工作集为 **132.26 MiB**，私有提交为 140.25 MiB，总工作集为 148.82 MiB。
 
 | 操作 | 命中数 | 中位数 | P95 |
@@ -175,25 +188,17 @@ Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在一次约 191 万条
 
 展开结果后，`pdf` 查询的私有工作集为 130.49 MiB。输入单个字母 `e`，命中 1,324,087 项时为 143.49 MiB。这些读数是结果就绪后的采样。实际占用和延迟受目录数量、路径长度、匹配范围、后台核对及磁盘状态影响，启动期间可能更高。
 
+</details>
+
 <details>
-<summary>可复现的百万条合成测试与运行命令</summary>
-
-同一版本使用 100 万条合成记录，启用索引缓存，采用相同的预热和采样轮数。
-
-| 操作 | 中位数 | P95 |
-| --- | ---: | ---: |
-| 唤起主窗口 | 8.40 ms | 12.02 ms |
-| `sysj`，命中 100,000 项 | 34.71 ms | 81.09 ms |
-| `report 010`，命中 2,691 项 | 11.29 ms | 14.20 ms |
-
-窗口隐藏 10 秒后，私有工作集为 55.68 MiB，私有提交为 60.68 MiB，总工作集为 71.76 MiB，磁盘缓存约 37.10 MiB。另测无界面的查询引擎，单条命中查询在增量更新和写入缓存时的 P95 分别为 1.45 ms 和 1.71 ms。
+<summary>复现合成测试</summary>
 
 复测入口见[窗口测试](src/ui/gui_tests.rs)、[缓存与连续输入测试](src/search/bench.rs)和[索引并发测试](src/search/index/latency.rs)。
 
 ```powershell
 $env:POPIK_BENCH_INDEX = "1m"
 $env:POPIK_BENCH_CACHE = "1"
-$env:POPIK_BENCH_REFRESH = "1"
+$env:POPIK_BENCH_IDLE_SECS = "60"
 cargo test --release --locked --bin popik desktop_latency -- --ignored --nocapture
 cargo test --release --locked --bin popik refresh_latency -- --ignored --nocapture
 cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --nocapture
@@ -249,11 +254,11 @@ cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --noc
 
 ## 构建与结构
 
-开发环境使用 Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools 和 Windows SDK。窗口和消息使用 Win32，绘制使用 Direct2D 和 DirectWrite。搜索、索引和目录跳转都在本机完成。
+开发环境使用 Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools 和 Windows SDK。[CPUI](https://github.com/DEEIX-AI/cpui) 在 CPU 上绘制搜索窗口、伴随搜索、设置页和结果菜单。Win32 处理窗口、输入法、系统菜单和全局快捷键。绘图缓冲区在首次绘制时创建，窗口收起后释放。搜索、索引和目录跳转都在本机完成。
 
 ```powershell
 cargo test --release --locked
-cargo build --release --locked --bin popik
+cargo rustc --release --locked --bin popik -- -C target-feature=+crt-static
 .\target\release\popik.exe
 ```
 

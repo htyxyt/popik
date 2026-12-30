@@ -1,20 +1,13 @@
 use super::*;
 use crate::ui::Draft;
 
-impl Painter {
-    fn begin_list(&self, d: &Draft) {
+impl Painter<'_, '_> {
+    fn begin_list(&mut self, d: &Draft) {
         let (y, _, height) = d.viewport();
-        unsafe {
-            self.target.PushAxisAlignedClip(
-                &box_at(LEFT - 1, y, 568, height),
-                D2D1_ANTIALIAS_MODE_ALIASED,
-            );
-        }
+        self.clip = self.bounds.intersect(box_at(LEFT - 1, y, 568, height));
     }
-    fn end_list(&self, d: &Draft) {
-        unsafe {
-            self.target.PopAxisAlignedClip();
-        }
+    fn end_list(&mut self, d: &Draft) {
+        self.clip = self.bounds;
         let (y, _, height) = d.viewport();
         let limit = d.limit();
         if limit > 0 {
@@ -24,7 +17,7 @@ impl Painter {
             self.shape(box_at(RIGHT + 7, top, 4, thumb), 2., 0x9ab3ca, None);
         }
     }
-    fn switch(&self, x: i32, y: i32, on: bool) {
+    fn switch(&mut self, x: i32, y: i32, on: bool) {
         self.shape(
             box_at(x, y, 40, 22),
             11.,
@@ -33,7 +26,7 @@ impl Painter {
         );
         self.circle(x + if on { 29 } else { 11 }, y + 11, 8., WHITE, 0.);
     }
-    fn index_page(&self, u: &Ui, d: &Draft) {
+    fn index_page(&mut self, u: &Ui, d: &Draft) {
         use crate::search::CacheState;
         let (color, label) = match u.index.state {
             CacheState::Checking => (BLUE, crate::i18n::Msg::Checking.text()),
@@ -112,7 +105,7 @@ impl Painter {
             Some(if hot { BLUE } else { LINE }),
         );
         self.center(&d.minimum_label(), box_at(662, 117, 83, 36), TEXT, INK);
-        self.center("\u{e70d}", box_at(742, 118, 24, 34), 6, BLUE);
+        self.center("\u{e70d}", box_at(742, 118, 24, 34), SYMBOL, BLUE);
         if d.priority {
             use crate::search::priority::Level;
             if d.count() == 0 {
@@ -164,7 +157,7 @@ impl Painter {
                     Some(if hot { BLUE } else { LINE }),
                 );
                 self.center(rule.level.label(), box_at(545, y + 9, 80, 33), TEXT, color);
-                self.center("\u{e70d}", box_at(624, y + 9, 24, 33), 6, color);
+                self.center("\u{e70d}", box_at(624, y + 9, 24, 33), SYMBOL, color);
                 self.switch(667, y + 14, rule.enabled);
                 self.center(
                     crate::i18n::Msg::Remove.text(),
@@ -266,7 +259,7 @@ impl Painter {
                     Some(LINE),
                 );
                 self.center(&label, box_at(541, y + 9, 145, 33), MINI, BLUE);
-                self.center("\u{e70d}", box_at(680, y + 9, 25, 33), 6, BLUE);
+                self.center("\u{e70d}", box_at(680, y + 9, 25, 33), SYMBOL, BLUE);
             }
             if fixed {
                 self.switch(729, y + 14, active);
@@ -299,7 +292,7 @@ impl Painter {
             );
         }
     }
-    fn language_picker(&self, u: &Ui, d: &Draft) {
+    fn language_picker(&mut self, u: &Ui, d: &Draft) {
         let expanded = d.language_focus.is_some();
         let hot = expanded || u.hover == Target::LanguageMenu;
         self.shape(
@@ -311,7 +304,7 @@ impl Painter {
         self.center(
             "\u{e774}",
             box_at(LANG_X + 6, LANG_Y, 26, LANG_ROW),
-            6,
+            SYMBOL,
             if hot { BLUE } else { SUB },
         );
         self.text(
@@ -346,7 +339,12 @@ impl Painter {
                     self.shape(box_at(LANG_X + 4, y, LANG_W - 8, LANG_ROW), 6., SOFT, None);
                 }
                 if active {
-                    self.center("\u{e73e}", box_at(LANG_X + 6, y, 26, LANG_ROW), 6, BLUE);
+                    self.center(
+                        "\u{e73e}",
+                        box_at(LANG_X + 6, y, 26, LANG_ROW),
+                        SYMBOL,
+                        BLUE,
+                    );
                 }
                 self.text(
                     language.native_name(),
@@ -357,13 +355,13 @@ impl Painter {
             }
         }
     }
-    pub(super) fn options(&self, u: &Ui, d: &Draft) {
+    pub(super) fn options(&mut self, u: &Ui, d: &Draft) {
         let page = d.page;
-        let button = |t: Target, label: &str, x, y, w| {
+        let button = |p: &mut Self, t: Target, label: &str, x, y, w| {
             let primary = matches!(t, Target::Done | Target::Confirm);
             let hot = u.hover == t;
             let rect = box_at(x, y, w, 38);
-            self.shape(
+            p.shape(
                 rect,
                 8.,
                 match (primary, hot) {
@@ -374,7 +372,7 @@ impl Painter {
                 },
                 if primary { None } else { Some(LINE) },
             );
-            self.center(
+            p.center(
                 label,
                 rect,
                 EMPH,
@@ -429,7 +427,7 @@ impl Painter {
             if selected {
                 self.shape(box_at(12, y + 11, 3, 20), 1.5, BLUE, None);
             }
-            self.center(icon, box_at(23, y, 28, 42), 6, c);
+            self.center(icon, box_at(23, y, 28, 42), SYMBOL, c);
             self.text(
                 name.text(),
                 box_at(59, y, 110, 42),
@@ -480,14 +478,23 @@ impl Painter {
                 INK,
             );
             button(
+                self,
                 Target::Browse,
                 crate::i18n::Msg::Browse.text(),
                 674,
                 254,
                 108,
             );
-            button(Target::Back, crate::i18n::Msg::Back.text(), 573, 336, 96);
             button(
+                self,
+                Target::Back,
+                crate::i18n::Msg::Back.text(),
+                573,
+                336,
+                96,
+            );
+            button(
+                self,
                 Target::Confirm,
                 crate::i18n::Msg::Confirm.text(),
                 680,
@@ -758,6 +765,7 @@ impl Painter {
             } else if page == Page::Folders {
                 self.index_page(u, d);
                 button(
+                    self,
                     Target::Reindex,
                     if u.busy {
                         crate::i18n::Msg::Working.text()
@@ -826,7 +834,7 @@ impl Painter {
                         },
                         if d.focus == i { Some(0xd4e1fa) } else { None },
                     );
-                    let pair = |title: &str, desc: &str| {
+                    let mut pair = |title: &str, desc: &str| {
                         self.text(title, box_at(232, y + 6, 390, 22), EMPH, INK);
                         self.text(desc, box_at(232, y + 28, 390, 22), MINI, SUB);
                     };
@@ -917,9 +925,10 @@ impl Painter {
                         }
                     }
                 };
-                button(Target::Add, label, LEFT, FOOTER, 142);
+                button(self, Target::Add, label, LEFT, FOOTER, 142);
                 if page == Page::Folders && d.priority {
                     button(
+                        self,
                         Target::RuleFile,
                         crate::i18n::Msg::RuleFile.text(),
                         366,
@@ -927,6 +936,7 @@ impl Painter {
                         112,
                     );
                     button(
+                        self,
                         Target::Reset,
                         crate::i18n::Msg::Restore.text(),
                         486,
@@ -936,6 +946,7 @@ impl Painter {
                 }
             } else if page == Page::Keys {
                 button(
+                    self,
                     Target::Reset,
                     crate::i18n::Msg::Restore.text(),
                     LEFT,
@@ -944,13 +955,21 @@ impl Painter {
                 );
             }
             button(
+                self,
                 Target::Cancel,
                 crate::i18n::Msg::Cancel.text(),
                 590,
                 FOOTER,
                 90,
             );
-            button(Target::Done, crate::i18n::Msg::Save.text(), 690, FOOTER, 92);
+            button(
+                self,
+                Target::Done,
+                crate::i18n::Msg::Save.text(),
+                690,
+                FOOTER,
+                92,
+            );
         }
         if let Some(err) = d.error {
             self.text(err, box_at(LEFT, 450, 565, 28), MINI, 0xbc3546);

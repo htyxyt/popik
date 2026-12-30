@@ -20,6 +20,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         39 => ui(|u| u.busy) as isize,
         40 => key(h, VK_F5, 0) as isize,
         47 => ui(|u| u.renaming.is_some()) as isize,
+        50 => ui(|u| u.surface.is_some() || u.menu_surface.is_some()) as isize,
         49 => {
             // Exercise dispatch on the window thread without synthesizing global input.
             assert!(!key(h, VK_OEM_COMMA, MOD_CONTROL));
@@ -363,6 +364,7 @@ fn attached_picker() {
             );
             close_dialog.0 = null_mut();
             wait(|| get(13) == 0 && IsWindowVisible(h) == 0);
+            assert_eq!(get(50), 0, "detaching releases the companion surface");
             SendMessageW(h, OPEN, 0, 0);
             wait(|| get(1) == 0 && get(0) == 0);
         });
@@ -437,10 +439,7 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
                 }
                 std::mem::replace(&mut u.hits, entries.into())
             });
-            let ok = u
-                .painter
-                .as_ref()
-                .is_some_and(|p| p.draw(mem, w, hgt, u).is_ok());
+            let ok = u.draw(mem, w, hgt);
             if let Some(old) = demo {
                 u.hits = old;
             }
@@ -527,6 +526,8 @@ unsafe fn scaled_window(h: HWND) {
     for d in [120, 144, 192, initial] {
         SendMessageW(h, WM_DPICHANGED, d | (d << 16), (&raw const r) as isize);
         assert_eq!(get(44) as usize, d);
+        get(21);
+        assert_eq!(get(50), 1, "visible window has a CPUI surface");
         if get(4) == 0 {
             let mut e = RECT::default();
             assert_ne!(GetWindowRect(GetDlgItem(h, 1), &mut e), 0);
@@ -670,6 +671,7 @@ fn search_window() {
                     SendMessageW(h, WM_EXITSIZEMOVE, 0, 0);
                     PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 0);
                     wait(|| IsWindowVisible(h) == 0);
+                    assert_eq!(get(50), 0, "hidden window released drawing buffers");
                     SendMessageW(h, OPEN, 0, 0);
                     let mut moved = RECT::default();
                     GetWindowRect(h, &mut moved);
@@ -1125,6 +1127,9 @@ fn desktop_latency() {
                     if pass >= 2 {
                         samples[1 + i].push(t.elapsed().as_micros());
                     }
+                    if corpus == 1_000_000 {
+                        assert_eq!(get(2), [100_000, 2691][i]);
+                    }
                     if pass == 31 {
                         println!("term={term}, hits={}", get(2));
                         counters(term);
@@ -1166,16 +1171,32 @@ fn desktop_latency() {
             toggle();
             thread::sleep(Duration::from_secs(1));
             let before = counters("hidden");
-            thread::sleep(Duration::from_secs(10));
+            let idle = std::env::var("POPIK_BENCH_IDLE_SECS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(10);
+            thread::sleep(Duration::from_secs(idle));
             let used = counters("idle") - before;
-            println!("10s idle CPU={used:.2} ms");
-            if corpus == usize::MAX {
+            println!("{idle}s idle CPU={used:.2} ms");
+            if matches!(corpus, usize::MAX | 1_000_000) {
                 let t = Instant::now();
                 toggle();
                 get(21);
                 let wake = t.elapsed();
-                SetWindowTextW(edit, w!("pdf"));
-                wait(|| get(8) == 0);
+                let term = if corpus == usize::MAX {
+                    w!("pdf")
+                } else {
+                    w!("sysj")
+                };
+                SetWindowTextW(edit, term);
+                while get(8) != 0 {
+                    assert!(t.elapsed().as_secs() < 5);
+                    thread::yield_now();
+                }
+                get(21);
+                if corpus == 1_000_000 {
+                    assert_eq!(get(2), 100_000);
+                }
                 println!(
                     "wake={wake:?} wake_to_results={:?} hits={}",
                     t.elapsed(),

@@ -8,7 +8,8 @@ try {
     if ((Test-Path -LiteralPath $release) -or (Test-Path -LiteralPath "$release.zip")) {
         throw "Release already exists. Preserve it and use a fresh version or output directory."
     }
-    cargo build --locked --release --bins
+    # Link the MSVC runtime into the portable executable as well.
+    cargo rustc --locked --release --bin popik -- -C target-feature=+crt-static
     if ($LASTEXITCODE) {throw "Build failed"}
     New-Item -ItemType Directory -Path $release | Out-Null
     Copy-Item -LiteralPath 'target\release\popik.exe' -Destination "$release\Popik.exe"
