@@ -37,6 +37,16 @@ unsafe extern "system" fn window(h: HWND, msg: u32, w: usize, l: isize) -> isize
     }
 }
 
+// The standalone viewer owns its message loop and posts WM_QUIT on close.
+// Run the existing --licenses entry point without disturbing the settings draft.
+pub(super) unsafe fn launch_reader(h: HWND) {
+    let child = std::env::current_exe()
+        .and_then(|exe| std::process::Command::new(exe).arg("--licenses").spawn());
+    if child.is_err() {
+        prompt::error(h, crate::i18n::Msg::LicenseError);
+    }
+}
+
 pub(super) unsafe fn show() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     let instance = GetModuleHandleW(null_mut());

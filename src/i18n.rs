@@ -49,11 +49,16 @@ macro_rules! catalog {
 }
 catalog! {
     About => "关于", "About";
-    AboutTerms => "版本 项目地址 主页 仓库 复制 链接 官网 github popik", "version project address repository link website copy github popik";
+    AboutTerms => "版本 项目地址 主页 仓库 复制 链接 官网 浏览器 协议 许可证 第三方声明 版权 MITNC github popik", "version project address repository link website browser copy license notices third party copyright MITNC github popik";
     Slogan => "一唤即现，一选即达。", "Pop it up. Pick a file.";
     NameStory => "Popik 取自 pop（弹出）和 pick（挑选）。", "Popik takes its name from “pop” and “pick”.";
     Introduction => "随时搜文件，在打开或另存为时直达目标目录。", "Find files and jump to folders in Open and Save As.";
     Repository => "项目地址", "Project repository";
+    OpenProject => "在默认浏览器中打开", "Open in default browser";
+    BrowserError => "无法打开默认浏览器，请复制项目地址后手动打开。", "Could not launch the default browser. Copy the URL and open it manually.";
+    LicenseNotices => "许可证与第三方声明", "License and third-party notices";
+    ShowLicenses => "查看许可", "View licenses";
+    LicenseError => "无法打开许可窗口。请检查程序文件或稍后重试。", "Could not open the license viewer. Check the executable or try again later.";
     CopyProject => "复制地址", "Copy URL";
     ProjectCopied => "已复制", "Copied";
     Settings => "设置", "Settings";

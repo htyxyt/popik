@@ -62,6 +62,22 @@ unsafe fn allocate(words: &[u16]) -> HGLOBAL {
 
 pub(super) const PROJECT_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
+pub(super) unsafe fn open_project(h: HWND) {
+    // The shell receives only the compiled HTTPS URL. No search or profile data.
+    let url = wide(PROJECT_URL);
+    let result = ShellExecuteW(
+        h,
+        w!("open"),
+        url.as_ptr(),
+        null_mut(),
+        null_mut(),
+        SW_SHOWNORMAL,
+    );
+    if result as isize <= 32 {
+        prompt::error(h, crate::i18n::Msg::BrowserError);
+    }
+}
+
 pub(super) unsafe fn copy_project(h: HWND) {
     // PATH uses the text format only. No shell actions or URL activation.
     if write_clip(h, Path::new(PROJECT_URL), PATH) {

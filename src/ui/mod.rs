@@ -701,7 +701,17 @@ unsafe fn feedback(h: HWND, msg: crate::i18n::Msg) {
     InvalidateRect(h, null_mut(), 0);
 }
 unsafe fn dispatch(h: HWND, t: Target, double: bool) {
+    #[cfg(test)]
+    if matches!(
+        t,
+        Target::OpenProject | Target::CopyProject | Target::ShowLicenses
+    ) {
+        *gui_tests::ABOUT_ACTION.lock().unwrap() = Some(t);
+        return;
+    }
     match t {
+        Target::OpenProject => actions::open_project(h),
+        Target::ShowLicenses => licenses::launch_reader(h),
         Target::CopyProject => actions::copy_project(h),
         Target::Aim => {
             if GetCapture() == h {

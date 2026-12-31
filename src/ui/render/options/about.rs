@@ -1,4 +1,4 @@
-//! All content is compiled into the binary. The address has no navigation action.
+//! Only a click on the fixed project URL hands off to the default browser.
 use super::*;
 use crate::ui::actions::PROJECT_URL;
 
@@ -38,9 +38,15 @@ pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
         .rounded(10)
         .border(1, color(LINE))
         .children(|ui| {
-            ui.column().w_fill().gap(4).children(|ui| {
+            ui.column().w_fill().gap(2).children(|ui| {
                 ui.text(Msg::Repository.text()).font_semibold();
-                ui.text(PROJECT_URL).text_size(14).text_color(color(SUB));
+                ev.response(
+                    ui.button(PROJECT_URL)
+                        .link()
+                        .tooltip(Msg::OpenProject.text())
+                        .response(),
+                    Target::OpenProject,
+                );
             });
             ev.response(
                 ui.button(
@@ -57,6 +63,30 @@ pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                 .tooltip("Ctrl + C")
                 .response(),
                 Target::CopyProject,
+            );
+        });
+    gap(ui, f.fit(12, 16));
+    ui.row()
+        .w_fill()
+        .h(f.fit(76, 90))
+        .px(20)
+        .gap(14)
+        .items_center()
+        .rounded(10)
+        .border(1, color(LINE))
+        .children(|ui| {
+            ui.column().w_fill().gap(4).children(|ui| {
+                ui.text(Msg::LicenseNotices.text()).font_semibold();
+                ui.text("MITNC-1.0  ·  © 2026 htyxyt")
+                    .text_size(14)
+                    .text_color(color(SUB));
+            });
+            ev.response(
+                ui.button(Msg::ShowLicenses.text())
+                    .outline()
+                    .w(123)
+                    .response(),
+                Target::ShowLicenses,
             );
         });
 }

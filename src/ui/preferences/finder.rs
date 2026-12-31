@@ -247,6 +247,8 @@ fn lookup_only_navigates() {
         ("Arke", Page::Managers),
         ("不跳转", Page::Exceptions),
         ("项目地址", Page::About),
+        ("协议", Page::About),
+        ("第三方声明", Page::About),
         ("版本", Page::About),
         ("最小", Page::Results),
         ("窗口样式", Page::Layout),

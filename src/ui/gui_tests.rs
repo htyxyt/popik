@@ -3,6 +3,9 @@ use std::{thread, time::Duration};
 use windows_sys::Win32::System::StationsAndDesktops::*;
 pub(super) static HOST_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 pub(super) static MENU_RESULT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+// Record About clicks on the private desktop without launching a browser or
+// modifying the interactive user's clipboard.
+pub(super) static ABOUT_ACTION: std::sync::Mutex<Option<Target>> = std::sync::Mutex::new(None);
 pub const INSPECT: u32 = WM_APP + 6;
 
 pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
@@ -1471,6 +1474,17 @@ fn search_window() {
                 tab(Page::About);
                 assert_eq!(get(72), Page::About as isize);
                 snap(41);
+                assert_eq!(ABOUT_ACTION.lock().unwrap().take(), None);
+                for (x, y, target) in [
+                    (LEFT + 110, 361, Target::OpenProject),
+                    (RIGHT - 80, 347, Target::CopyProject),
+                    (RIGHT - 80, 453, Target::ShowLicenses),
+                ] {
+                    click(x, y);
+                    get(21);
+                    assert_eq!(ABOUT_ACTION.lock().unwrap().take(), Some(target));
+                    assert_eq!(get(72), Page::About as isize);
+                }
                 SendMessageW(h, INSPECT, 64, 1);
                 snap(43);
                 SendMessageW(h, INSPECT, 64, 0);
