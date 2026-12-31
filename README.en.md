@@ -39,7 +39,7 @@ Choose either download for Windows x64. Both contain the same executable.
 | [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | Save it in a writable folder and double-click to run |
 | [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.6/Popik-v0.7.6-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
 
-Both license texts are embedded in the EXE. Run `.\Popik.exe --licenses` in PowerShell from the program folder to read them without starting the indexer. Change the interface language in the Settings sidebar.
+Both license texts are embedded in the EXE. To read them offline, select **Settings → About → View licenses**. You can also run `.\Popik.exe --licenses` in PowerShell from the program folder to read them without starting the indexer. Change the interface language in the Settings sidebar.
 
 | To do this | Try this |
 | --- | --- |
@@ -60,7 +60,7 @@ Open **Settings → Search layout** from the sliders icon in search or from the 
 
 Click **Find settings** in the sidebar or press `Ctrl + F` to search all settings pages for an option such as “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Use `Tab` or `Shift + Tab` to switch pages. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
 
-[Settings → About](assets/screenshots/about-en.png) shows the version, the story behind the name and the project URL. Click **Copy URL** or press `Ctrl + C` to copy the address. Popik does not open the site or check for updates.
+[Settings → About](assets/screenshots/about-en.png) shows the version, the story behind the name and the project URL. Click the URL to open the project in your default browser, or use **Copy URL** or `Ctrl + C` to copy the address. Popik does not check for updates.
 
 - **Main search** opens with `Alt + F`. Pick **Search bar** for a single line that expands as you type, or **File list** to compare paths, dates and sizes.
 - **Companion** follows standard file dialogs. Choose **Bottom bar** or **Side panel**, or turn off the companion without changing main search.
