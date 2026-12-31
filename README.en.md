@@ -134,6 +134,18 @@ To compare files with the same name, select **File list** in **Settings → Layo
 
 ![A file list with folders, dates and sizes](assets/screenshots/list.png)
 
+### Launch apps with commands
+
+Open **Settings → Actions → Commands** and select **Calculator** under **Quick add**. Keep the suggested name `calc` or choose your own. Click **Confirm**, then **Save**. Enter the full name in main search and press `Enter` to launch the app.
+
+- **From a result** — Right-click an app in main search and choose **Add command**. Right-click an existing command to edit it.
+- **From a running app** — Drag the crosshair from Commands onto the app window. Review the name and path. You can also choose **Add command → Browse** to select a local EXE.
+- **From a shortcut** — Choose a shortcut to a local EXE without arguments. Popik saves the executable path. If the app moves or is removed, launching the command opens the editor so you can choose a new target.
+
+Adding text after the name continues ordinary file search. Companion search skips commands.
+
+![Commands and four system tools available under Quick add](assets/screenshots/commands-en.png)
+
 ### Customize the context menu
 
 Right-click a result to open its menu at the pointer. Press `→` at the end of the query to open the menu below the selected item, or above it if space is limited. Use the menu to manage favorites, copy paths, cut, copy, paste, rename, delete or view properties. Delete shows the full path for confirmation and defaults to Cancel. Windows handles recycling and any further prompts.
