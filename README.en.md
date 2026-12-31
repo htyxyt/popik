@@ -50,6 +50,8 @@ Both license texts are embedded in the EXE. Run `.\Popik.exe --licenses` in Powe
 
 On first launch Popik gives Desktop, Downloads, Documents and Start menu folders an early pass, then fills in eligible internal fixed drives in batches. **You can search while indexing continues.** A full scan may take several minutes on a mechanical disk with many folders.
 
+Popik automatically releases the main search shortcut while a fullscreen app is in front and restores it when you leave fullscreen.
+
 If `Alt + F` conflicts with an app's File menu, open **Settings → Shortcuts** from the tray, click the first row, press a new combination and save. Upgrades preserve your shortcut.
 
 ## Window layouts
@@ -77,6 +79,8 @@ You can also type directly below the dialog. Here, pinyin initials, a file exten
 When you switch quickly between file managers, Popik follows only the last window you used. It skips automatic navigation if the lookup times out, the active path is ambiguous or you are editing the dialog's address bar.
 
 `Ctrl + G` shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended at the end. Click a folder or use the Up and Down arrow keys and press `Enter`. If a manager exposes only short tab names, visit the tab and wait for the address bar to update. Some custom tabs cannot be identified. See [file manager support](FILE_MANAGERS.md#支持范围). With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
+
+To keep an app’s default folder, open **Settings → Jump exceptions**. Drag the crosshair onto its window or click **Choose EXE**. Check the executable path and click **Save**. A matching full path disables automatic navigation for that app. Companion search and `Ctrl + G` stay available. Remove the entry and save to restore automatic navigation. [View Jump exceptions](assets/screenshots/jump-exceptions-en.png).
 
 <details>
 <summary>13 supported file managers and tab support</summary>
@@ -117,6 +121,8 @@ Explicit `size:` conditions override the default minimum for the current query. 
 Popik highlights matches, prioritizes apps for ordinary main-window queries and supports custom local commands.
 
 ## Working with results
+
+When you invoke main search from an enabled file manager, matches in its active folder and subfolders come first within each priority level. Companion search uses the current file dialog folder. Matches elsewhere remain available. If the folder cannot be identified, global ranking applies. Clicking a column header overrides this order.
 
 To compare files with the same name, select **File list** in **Settings → Search layout**. Check the folder, modification time and size, click a column to sort, or pin the list to keep it on top.
 
