@@ -28,6 +28,31 @@ pub struct Update {
 type Changes = std::collections::HashMap<PathBuf, bool>;
 
 #[derive(Default)]
+struct Pending {
+    revision: u64,
+    paths: Changes,
+}
+
+impl Pending {
+    fn record(&mut self, revision: u64, event: notify::Event) -> bool {
+        // Only an empty-to-nonempty transition wakes the scanner. An old
+        // callback must not claim that transition for a discarded revision.
+        if self.revision != revision {
+            return false;
+        }
+        let structural = !matches!(
+            event.kind,
+            notify::EventKind::Modify(notify::event::ModifyKind::Any)
+        );
+        let empty = self.paths.is_empty();
+        for p in event.paths {
+            *self.paths.entry(p).or_default() |= structural;
+        }
+        empty && !self.paths.is_empty()
+    }
+}
+
+#[derive(Default)]
 struct Live {
     trees: HashSet<PathBuf>,
     files: std::collections::HashMap<PathBuf, HashSet<std::ffi::OsString>>,
@@ -117,7 +142,7 @@ enum Event {
 pub(super) struct Scanner {
     revision: Arc<AtomicU64>,
     wake: mpsc::Sender<Event>,
-    pending: Arc<std::sync::Mutex<Changes>>,
+    pending: Arc<std::sync::Mutex<Pending>>,
 }
 impl Scanner {
     pub fn configure(&self) {
@@ -128,7 +153,7 @@ impl Scanner {
     }
     pub fn probe(&self, path: PathBuf) {
         // A stale hit can be reported before the reader reaches its drive.
-        self.pending.lock().unwrap().insert(path, true);
+        self.pending.lock().unwrap().paths.insert(path, true);
         let _ = self
             .wake
             .send(Event::Changes(self.revision.load(Ordering::Acquire)));
@@ -168,7 +193,7 @@ fn keep(path: &Path, meta: &fs::Metadata) -> bool {
 struct Scan<'a> {
     tx: &'a mpsc::Sender<Request>,
     active: &'a AtomicU64,
-    pending: Arc<std::sync::Mutex<Changes>>,
+    pending: Arc<std::sync::Mutex<Pending>>,
     scope: cache::Scope,
     info: IndexInfo,
     dirty: bool,
@@ -219,16 +244,7 @@ impl Scan<'_> {
                                     return;
                                 }
                             };
-                            let structural = !matches!(
-                                event.kind,
-                                notify::EventKind::Modify(notify::event::ModifyKind::Any)
-                            );
-                            let mut paths = pending.lock().unwrap();
-                            let empty = paths.is_empty();
-                            for p in event.paths {
-                                *paths.entry(p).or_default() |= structural;
-                            }
-                            if empty && !paths.is_empty() {
+                            if pending.lock().unwrap().record(revision, event) {
                                 let _ = send.send(Event::Changes(revision));
                             }
                         })
@@ -710,7 +726,7 @@ impl Scan<'_> {
     }
 
     fn take_changes(&self) -> Changes {
-        std::mem::take(&mut *self.pending.lock().unwrap())
+        std::mem::take(&mut self.pending.lock().unwrap().paths)
     }
 
     // Check only the parents touched by this burst instead of retaining a
@@ -815,7 +831,7 @@ pub(super) fn start(
 ) -> Scanner {
     let (wake, events) = mpsc::channel();
     let active = Arc::new(AtomicU64::new(0));
-    let pending = Arc::new(std::sync::Mutex::new(Changes::new()));
+    let pending = Arc::new(std::sync::Mutex::new(Pending::default()));
     let scanner = Scanner {
         pending: pending.clone(),
         revision: active.clone(),
@@ -887,7 +903,10 @@ pub(super) fn start(
             } else if dirs.is_empty() && file.is_none() {
                 update.entries = Table::from_hits(&fixtures::examples());
             }
-            pending.lock().unwrap().clear();
+            *pending.lock().unwrap() = Pending {
+                revision,
+                paths: Changes::new(),
+            };
             let mut scan = Scan {
                 tx: &tx,
                 active: &active,
@@ -1027,6 +1046,26 @@ pub(super) fn start(
         }
     });
     scanner
+}
+
+#[test]
+fn retired_watcher_cannot_swallow_the_first_wakeup_after_refresh() {
+    let mut pending = Pending {
+        revision: 1,
+        ..Default::default()
+    };
+    let change = |name: &str| notify::Event::new(notify::EventKind::Any).add_path(name.into());
+    // The old Windows watch may still deliver a callback after its handle
+    // was dropped. The scanner ignores wakeups tagged with the old revision.
+    let old = pending.record(0, change("old.txt"));
+    assert!(
+        pending.record(1, change("new.txt")),
+        "current watch did not wake the scanner"
+    );
+    assert!(!old);
+    assert!(!pending.record(1, change("second.txt")));
+    assert_eq!(pending.paths.len(), 2);
+    assert!(!pending.paths.contains_key(Path::new("old.txt")));
 }
 
 #[test]
