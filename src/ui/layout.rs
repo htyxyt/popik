@@ -4,8 +4,8 @@ pub const BAR: i32 = 34;
 pub const FOOT: i32 = 36;
 pub const ROW: i32 = 34;
 pub const ITEM: i32 = 54;
-pub const OPTIONS_W: i32 = 810;
-pub const OPTIONS_H: i32 = 548;
+pub const OPTIONS_W: i32 = 980;
+pub const OPTIONS_H: i32 = 664;
 
 #[derive(Clone, Copy, Default)]
 pub struct Layout {
@@ -150,7 +150,7 @@ impl Page {
         matches!(self, Self::Folders | Self::Favorites | Self::Commands)
     }
     pub fn y(self) -> i32 {
-        91 + self as i32 * 43 + if self as usize >= 4 { 32 } else { 0 }
+        110 + self as i32 * 50 + if self as usize >= 4 { 40 } else { 0 }
     }
 }
 pub const TABS: [(Page, crate::i18n::Msg); 7] = [
@@ -162,19 +162,23 @@ pub const TABS: [(Page, crate::i18n::Msg); 7] = [
     (Page::Favorites, crate::i18n::Msg::Favorites),
     (Page::Managers, crate::i18n::Msg::Managers),
 ];
-pub const INDEX_TOP: i32 = 163;
-pub const INDEX_ROW: i32 = 56;
-pub const MANAGER_TOP: i32 = 104;
-pub const MANAGER_ROW: i32 = 60;
-pub const LIST_TOP: i32 = 125;
-pub const LIST_ROW: i32 = 62;
-pub const LEFT: i32 = 216;
-pub const RIGHT: i32 = 782;
-pub const WINDOW_ROWS: [i32; 5] = [106, 170, 273, 337, 401];
-pub const LANG_Y: i32 = 445;
-pub const LANG_ROW: i32 = 36;
-pub const LANG_X: i32 = 16;
-pub const LANG_W: i32 = 156;
+pub const INDEX_TOP: i32 = 194;
+pub const INDEX_ROW: i32 = 68;
+pub const MANAGER_TOP: i32 = 126;
+pub const MANAGER_ROW: i32 = 72;
+pub const LIST_TOP: i32 = 148;
+pub const LIST_ROW: i32 = 76;
+pub const SIDEBAR: i32 = 212;
+pub const PADDING: i32 = 36;
+pub const LEFT: i32 = SIDEBAR + PADDING;
+pub const RIGHT: i32 = OPTIONS_W - PADDING;
+pub const HEADER: i32 = 72;
+pub const EDIT_Y: i32 = 176;
+pub const WINDOW_ROWS: [i32; 5] = [128, 206, 338, 416, 494];
+pub const LANG_Y: i32 = 548;
+pub const LANG_ROW: i32 = 40;
+pub const LANG_X: i32 = 20;
+pub const LANG_W: i32 = SIDEBAR - 2 * LANG_X;
 pub const LANG_VISIBLE: usize = 7;
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub enum Target {
@@ -194,6 +198,8 @@ pub enum Target {
     Minimum(u64),
     Level(usize, crate::search::priority::Level),
     Schedule(usize),
+    Plan(usize, crate::settings::Plan),
+    Scan(usize),
     LanguageMenu,
     DismissLanguage,
     Language(crate::i18n::Language),

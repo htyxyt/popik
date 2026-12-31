@@ -109,7 +109,7 @@ To compare files with the same name, select **File list** in **Settings → Appe
 
 ![A file list with folders, dates and sizes](assets/screenshots/list.png)
 
-Right-click a result or press `→` at the end of the query to manage favorites, copy paths, cut, copy, paste, rename, delete or view properties. Delete shows the full path for confirmation and defaults to No. Windows handles recycling and any further prompts.
+Right-click a result to open its menu at the pointer. Press `→` at the end of the query to open the menu below the selected item, or above it if space is limited. Use the menu to manage favorites, copy paths, cut, copy, paste, rename, delete or view properties. Delete shows the full path for confirmation and defaults to No. Windows handles recycling and any further prompts.
 
 <details>
 <summary>Result menu</summary>
@@ -217,6 +217,10 @@ Open **Settings → Indexing** to adjust three independent options.
 | Excluded | Skip a folder and all descendants. Saving a scope change rebuilds the index. |
 | Priority | Set files or folders to High, Normal, Low or Hide. Toggle or remove individual rules, or restore defaults. Changes apply on save and hidden items remain indexed. |
 
+In **Included**, choose an update mode for each folder. For **Interval**, enter a whole number and choose minutes, hours or days. Intervals range from 1 minute to 7 days. For **Daily**, enter a 24-hour time or use the plus and minus buttons to adjust it in 15-minute steps. Saving schedule changes alone does not rebuild the index.
+
+Click the refresh button in a row to update just that folder. Hover over it to check the last scan time for this session or see why the button is unavailable. Save changes to the folder list before refreshing.
+
 Both main and companion search rank by priority before relevance. Explicit column sorting overrides ranking and still respects Hide. Folder rules apply to descendants. The most specific path wins. For instance, give your project folder High priority and its archive Low priority.
 
 Windows, program folders, ProgramData, AppData, Windows.old and ordinary names starting with `.`, `~` or `$` default to Low. Start menu folders stay Normal. Recent is hidden. Only indexed items are affected.
@@ -224,9 +228,11 @@ Windows, program folders, ProgramData, AppData, Windows.old and ordinary names s
 <details>
 <summary>Priority settings, index updates and skipped folders</summary>
 
+![Per-folder update schedules](assets/screenshots/index-en.png)
+
 ![Result priority settings](assets/screenshots/priorities.png)
 
-- Include or exclude folders, choose automatic, manual, interval or daily updates per folder, or rebuild from Settings. Automatic updates use local change notifications where supported. For removable drives, use manual updates and wait for active scans to finish before ejecting.
+- Automatic updates use local change notifications where supported. For removable drives, use manual updates and wait for active scans to finish before ejecting.
 - Startup restores a valid snapshot. Hiding search releases drawing resources and keeps the index available. Normal checks and saves allow searches. Background updates coalesce while you type. If a selection disappears, Popik asks you to select again.
 - Turn off drive roots to retain a folders-only scope. Network paths are unsupported. External or unidentified drives are omitted from automatic whole-drive discovery.
 - The walker skips unreadable directories, hidden and system entries, reparse points, recycle bins, system volume information and directories such as `node_modules`, `target`, `.git`, `.venv`, `.cache` and `__pycache__`. Readable folders can also be added directly.
@@ -255,7 +261,7 @@ Hiding the window releases drawing resources while keeping the index in memory. 
 
 ## Build and architecture
 
-Use stable Rust for Windows x64 MSVC, Visual Studio C++ Build Tools and the Windows SDK. [CPUI](https://github.com/DEEIX-AI/cpui) renders [main and companion search](src/ui/render/search_view.rs), [settings](src/ui/render/options.rs) and [result menu rows](src/ui/render/surface.rs) on the CPU. The interface uses CPUI layouts, virtual lists, buttons, switches, radio buttons and drop-downs with Windows system fonts. Win32 handles windows and focus, native text inputs, IME, menu navigation, the system tray and global shortcuts. Popik allocates drawing buffers on first paint and releases them when the window hides.
+Use stable Rust for Windows x64 MSVC, Visual Studio C++ Build Tools and the Windows SDK. [CPUI](https://github.com/DEEIX-AI/cpui) renders [main and companion search](src/ui/render/search_view.rs), [settings](src/ui/render/options.rs) and [result menu rows](src/ui/render/surface.rs) on the CPU. The interface uses CPUI layouts, virtual lists, buttons, switches, radio buttons, drop-downs, number inputs and time inputs with Windows system fonts. Win32 handles windows and focus, native text inputs, IME, menu navigation, the system tray and global shortcuts. Popik allocates drawing buffers on first paint and releases them when the window hides.
 
 ```powershell
 cargo test --release --locked

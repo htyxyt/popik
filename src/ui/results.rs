@@ -42,7 +42,7 @@ unsafe extern "system" fn menu_filter(code: i32, w: usize, l: isize) -> isize {
     CallNextHookEx(null_mut(), code, w, l)
 }
 
-pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: bool) {
+pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) {
     let Some(path) = ui(|u| {
         let path = u.hits.get(index)?;
         u.select(index);
@@ -175,18 +175,36 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
         null_mut(),
         windows_sys::Win32::System::Threading::GetCurrentThreadId(),
     );
-    if keyboard {
+    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
+    let action = if let Some(at) = pointer {
+        TrackPopupMenu(menu, flags, at.x, at.y, 0, h, null_mut())
+    } else {
+        // Exclude the entire visible row. With just the lower edge as a point,
+        // Windows flips the popup over the filename when it runs out of space.
+        let (layout, row) = ui(|u| (u.layout, u.row(index).saturating_sub(u.offset)));
+        let top = layout.top + row as i32 * layout.row;
+        let mut origin = POINT::default();
+        ClientToScreen(h, &mut origin);
+        let row = RECT {
+            left: origin.x,
+            right: origin.x + px(layout.width),
+            top: origin.y + px(top - 2),
+            bottom: origin.y + px(top + layout.row + 2),
+        };
+        let params = TPMPARAMS {
+            cbSize: size_of::<TPMPARAMS>() as u32,
+            rcExclude: row,
+        };
         PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 1);
-    }
-    let action = TrackPopupMenu(
-        menu,
-        TPM_RETURNCMD | TPM_RIGHTBUTTON,
-        at.x,
-        at.y,
-        0,
-        h,
-        null_mut(),
-    );
+        TrackPopupMenuEx(
+            menu,
+            flags | TPM_VERTICAL | TPM_WORKAREA,
+            origin.x + px(56),
+            row.bottom,
+            h,
+            &params,
+        )
+    };
     if !filter.is_null() {
         UnhookWindowsHookEx(filter);
     }
@@ -196,7 +214,7 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
         u.menu_surface = None;
     });
     #[cfg(test)]
-    if keyboard {
+    if pointer.is_none() {
         super::gui_tests::MENU_RESULT.store(action, Ordering::SeqCst);
         return;
     }

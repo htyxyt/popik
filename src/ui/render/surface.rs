@@ -20,9 +20,14 @@ pub(in crate::ui) struct Interaction {
     pub canceled: bool,
     pub double: bool,
     pub key: Option<cpui::Key>,
+    pub digit: Option<char>,
+    pub schedule_edit: Option<usize>,
+    pub focus_control: Option<(usize, bool)>,
+    pub clear_focus: bool,
     pub select_open: Option<cpui::Id>,
     pub previous_select: Option<cpui::Id>,
     pub minimum_hover: bool,
+    pub scan_hover: Option<usize>,
     pub wheel: f32,
     pub action: Option<super::Target>,
     pub hand: bool,
@@ -35,6 +40,10 @@ impl App for Ui {
     fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
         let mut input = std::mem::take(&mut self.widgets);
         input.hand = false;
+        input.scan_hover = None;
+        if std::mem::take(&mut input.clear_focus) {
+            ui.clear_focus();
+        }
         if let Some(d) = &self.preferences {
             ui.key("preferences", |ui| {
                 super::options::settings(ui, self, d, &mut input)
@@ -43,6 +52,13 @@ impl App for Ui {
             ui.key("search", |ui| {
                 super::search_view::search(ui, self, &mut input)
             });
+        }
+        // A time stepper can repeat on timed frames and request another
+        // layout pass. Give it the updated draft value on that pass.
+        if let Some(t @ super::Target::Plan(..)) = input.action {
+            input.action = None;
+            self.draft().action(t);
+            ui.request_repaint();
         }
         self.widgets = input;
     }
@@ -136,6 +152,9 @@ impl Present for Ui {
         input.released = std::mem::take(&mut state.released);
         input.cancel = std::mem::take(&mut state.canceled);
         input.scroll = std::mem::take(&mut state.wheel);
+        if let Some(c) = state.digit.take() {
+            input.text.push(c);
+        }
         if let Some(k) = state.key.take() {
             input.push_key(k);
         }

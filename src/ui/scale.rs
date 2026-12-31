@@ -137,7 +137,14 @@ pub(super) unsafe fn controls() {
         InvalidateRect(edit, null_mut(), 1);
     }
     if form {
-        MoveWindow(field, scale(234), scale(158), scale(530), scale(32), 1);
+        MoveWindow(
+            field,
+            scale(LEFT + 18),
+            scale(EDIT_Y + 8),
+            scale(RIGHT - LEFT - 36),
+            scale(32),
+            1,
+        );
     } else if let Some(y) = rename {
         MoveWindow(field, px(55), px(y + 2), px(l.width - 85), px(27), 1);
     }

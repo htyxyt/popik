@@ -110,7 +110,7 @@ Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [100 万条合成�
 
 ![文件列表按列显示名称、所在文件夹、修改时间和大小](assets/screenshots/list.png)
 
-右键单击结果，或在搜索词末尾按 `→` 打开菜单，可以收藏、复制路径、剪切、复制、粘贴、重命名、删除或查看属性。删除前会显示完整路径，默认选择“否”。确认后由 Windows 处理回收站和系统提示。
+右键单击结果时，菜单在鼠标指针处打开。在搜索词末尾按 `→` 时，菜单贴着选中项下方展开，空间不足时向上展开。菜单中可以收藏、复制路径、剪切、复制、粘贴、重命名、删除或查看属性。删除前会显示完整路径，默认选择“否”。确认后由 Windows 处理回收站和系统提示。
 
 <details>
 <summary>查看右键菜单</summary>
@@ -218,6 +218,10 @@ cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --noc
 | 索引排除 | 跳过指定文件夹及全部子项。收录或排除范围变化后，保存会重建索引。 |
 | 结果优先级 | 给文件或文件夹设为高、正常、低或隐藏。可逐条开关、移除或恢复默认。保存立即生效，隐藏项仍在索引里。 |
 
+在“收录目录”中，每个目录都能单独选择更新方式。选“按间隔”后，输入整数并选择分钟、小时或天，范围为 1 分钟到 7 天。选“每天”后，按 24 小时制输入时分，也可以用加减按钮每次调整 15 分钟。只改更新计划，保存后无需重建索引。
+
+点击该行的刷新按钮可立即更新这个目录。悬停可查看本次运行的上次扫描时间，或了解按钮暂时不可用的原因。修改收录范围后请先保存。
+
 主搜索和伴随搜索共用优先级。默认排序先比较优先级，再按匹配程度等规则排序。手动点击列标题时按该列排序，隐藏仍有效。文件夹规则覆盖子项，路径越具体越优先。例如将工作目录设为高，将其中的归档目录设为低，就能让当前项目排在旧资料前面。
 
 默认降低 Windows、程序安装目录、ProgramData、AppData、Windows.old 和名称以 `.`、`~`、`$` 开头的普通项目的优先级。开始菜单保留正常优先级，Recent 目录默认隐藏。规则只对已收录的项目生效。
@@ -225,9 +229,11 @@ cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --noc
 <details>
 <summary>查看优先级设置、索引更新和默认跳过的目录</summary>
 
+![为收录目录设置更新间隔](assets/screenshots/intervals.png)
+
 ![调整结果优先级](assets/screenshots/priorities.png)
 
-- 可添加和排除目录，按目录选择自动、手动、间隔或每天定时更新。适用的本地固定盘使用目录变更通知。可移动盘建议选手动更新，拔盘前请等正在执行的扫描结束。
+- 适用的本地固定盘使用目录变更通知。可移动盘建议选手动更新，拔盘前请等正在执行的扫描结束。
 - 启动时复用有效缓存。收起主搜索时释放绘图资源，保留内存索引，下次唤醒无需重新加载。日常核对与写盘期间仍可搜索。连续打字时合并后台更新引起的重复排序。原结果移动时尽量保留选择，无法确认原项时提示重新选择，避免按回车打开其他文件。
 - 只想搜索几个文件夹时，可以关闭盘符并单独添加目录。网络路径不收录，外接或类型不明的盘不会自动整盘收录。
 - 遍历时跳过无权访问的目录、隐藏和系统项、重解析点，以及回收站、系统卷信息、`node_modules`、`target`、`.git`、`.venv`、`.cache`、`__pycache__` 等目录。可单独添加需要搜索的可读目录。
@@ -256,7 +262,7 @@ cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --noc
 
 ## 构建与结构
 
-开发环境使用 Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools 和 Windows SDK。[CPUI](https://github.com/DEEIX-AI/cpui) 在 CPU 上渲染[搜索与伴随窗口](src/ui/render/search_view.rs)、[设置页](src/ui/render/options.rs)和[结果菜单内容](src/ui/render/surface.rs)。界面使用内置布局、虚拟列表、按钮、开关、单选和下拉控件，字体从 Windows 加载。Win32 负责窗口与焦点、原生输入框和输入法、菜单交互、系统托盘及全局快捷键。绘图缓冲区在首次绘制时创建，窗口收起后释放。搜索、索引和目录跳转都在本机完成。
+开发环境使用 Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools 和 Windows SDK。[CPUI](https://github.com/DEEIX-AI/cpui) 在 CPU 上渲染[搜索与伴随窗口](src/ui/render/search_view.rs)、[设置页](src/ui/render/options.rs)和[结果菜单内容](src/ui/render/surface.rs)。界面使用内置布局、虚拟列表、按钮、开关、单选、下拉框、数字和时间输入控件，字体从 Windows 加载。Win32 负责窗口与焦点、原生文本框和输入法、菜单交互、系统托盘及全局快捷键。绘图缓冲区在首次绘制时创建，窗口收起后释放。搜索、索引和目录跳转都在本机完成。
 
 ```powershell
 cargo test --release --locked

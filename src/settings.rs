@@ -75,17 +75,6 @@ pub enum Plan {
     Daily(u16),
 }
 
-impl Plan {
-    pub fn label(self) -> String {
-        match self {
-            Self::Auto => crate::i18n::Msg::Auto.text().into(),
-            Self::Manual => crate::i18n::Msg::Manual.text().into(),
-            Self::Every(n) if n.is_multiple_of(60) => msg_format!(Hours, n / 60),
-            Self::Every(n) => msg_format!(Minutes, n),
-            Self::Daily(n) => msg_format!(Daily, n / 60, n % 60),
-        }
-    }
-}
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -202,6 +191,7 @@ fn persisted_settings_and_migration() {
     s.add_favorite(r"D:\实验".into(), true).unwrap();
     s.managers.explorer = false;
     s.set_plan(r"D:\资料".into(), Plan::Daily(1023));
+    s.set_plan(r"D:\示例".into(), Plan::Every(10080));
     s.folders.push(r"D:\资料".into());
     s.excluded.push(r"D:\资料\不收录".into());
     s.disabled_roots.push(r"C:\Documents".into());

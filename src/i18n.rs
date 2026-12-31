@@ -56,10 +56,19 @@ catalog! {
     DuplicateFolder => "目录已添加", "Folder already added";
     PickerError => "无法打开选择器", "Could not open the picker";
     AppPickerError => "无法打开程序选择器", "Could not open the application picker";
-    AutoMenu => "自动 · 外接盘转为手动", "Automatic · manual on external drives";
-    Manual => "仅手动", "Manual only";
-    Interval => "按间隔更新", "Repeat every";
-    DailyTime => "每天定时更新", "Daily at";
+    UpdateMode => "更新方式", "Update mode";
+    UpdateTime => "更新时间", "Update time";
+    Manual => "仅手动", "Manual";
+    Interval => "按间隔", "Interval";
+    DailyTime => "每天", "Daily";
+    SaveScopeFirst => "请先保存目录范围，再更新此目录。", "Save the folder list before updating this folder.";
+    EnableFirst => "请先启用此目录并保存。", "Enable this folder and save first.";
+    WaitScan => "索引处理完成后可更新此目录。", "Wait for indexing to finish before refreshing.";
+    UnitMinutes => "分钟", "Minutes";
+    UnitHours => "小时", "Hours";
+    UnitDays => "天", "Days";
+    IntervalUnit => "间隔单位", "Interval unit";
+    IntervalHint => "间隔可输入 1 分钟至 7 天，保存后生效。", "Set an interval from 1 minute to 7 days and save to apply.";
     ScanOne => "立即更新此目录", "Update this folder now";
     StarError => "收藏保存失败，请检查配置目录权限", "Could not save favorites. Check folder permissions.";
     Behavior => "窗口行为", "Behavior";
@@ -138,7 +147,7 @@ catalog! {
     Remove => "移除", "Remove";
     ScopeSave => "保存后将按新范围重建索引。", "Save to rebuild the index with the new folders.";
     ExcludeTip => "排除规则优先，对所选文件夹和全部子项生效。", "Exclusions apply to the entire folder and take priority.";
-    PlanTip => "点击更新方式可设频率或立即更新。外接盘建议手动或定时。", "Click a schedule to update now or set a timer. Use manual or timed updates for USB.";
+    PlanTip => "点击刷新图标立即更新该目录。外接盘建议手动或定时更新。", "Refresh scans one folder now. Use manual or timed updates on external drives.";
     General => "常规", "General";
     Storage => "文件与目录", "Files & folders";
     Version => "版本  ", "Version  ";
@@ -256,10 +265,7 @@ macro_rules! wide_msg {
 // Let Rust validate both sets of format parameters at compile time.
 macro_rules! msg_format {
     (ConfirmDelete $(,$arg:expr)* $(,)?)=>{localized!(format!("确定要删除以下项目吗？\n\n{}\n\n将请求 Windows 移到回收站。", $($arg),*),format!("Delete this item?\n\n{}\n\nWindows will be asked to move it to the Recycle Bin.", $($arg),*))};
-    (LastScan $(,$arg:expr)* $(,)?)=>{localized!(format!("本次运行上次扫描  {}" $(,$arg)*),format!("Last scan this session  {}" $(,$arg)*))};
-    (Hours $(,$arg:expr)* $(,)?)=>{localized!(format!("每 {} 小时" $(,$arg)*),format!("Every {} h" $(,$arg)*))};
-    (Minutes $(,$arg:expr)* $(,)?)=>{localized!(format!("每 {} 分钟" $(,$arg)*),format!("Every {} min" $(,$arg)*))};
-    (Daily $(,$arg:expr)* $(,)?)=>{localized!(format!("每天 {:02}:{:02}" $(,$arg)*),format!("Daily at {:02}:{:02}" $(,$arg)*))};
+    (LastScan $(,$arg:expr)* $(,)?)=>{localized!(format!("上次扫描  {}" $(,$arg)*),format!("Last scan this session  {}" $(,$arg)*))};
     (SearchKey $(,$arg:expr)* $(,)?)=>{localized!(format!("搜索     {}" $(,$arg)*),format!("Search     {}" $(,$arg)*))};
     (Items $(,$arg:expr)* $(,)?)=>{localized!(format!("{} 项" $(,$arg)*),format!("{} items" $(,$arg)*))};
     (EmptyStar $(,$arg:expr)* $(,)?)=>{localized!(format!("暂无收藏，选中搜索结果后按 {} 添加" $(,$arg)*),format!("No favorites yet. Select a result and press {} to add it." $(,$arg)*))};

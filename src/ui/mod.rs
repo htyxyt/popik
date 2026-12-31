@@ -112,7 +112,7 @@ impl Ui {
         if let Some(d) = &self.preferences {
             let width = self.layout.width.max(1);
             let (x, y) = (x * OPTIONS_W / width, y * OPTIONS_W / width);
-            if d.language_focus.is_none() && y < 56 && x < 735 {
+            if d.language_focus.is_none() && y < HEADER && x < RIGHT - 48 {
                 return Target::Move;
             }
             return Target::None;
@@ -695,7 +695,16 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
         Target::Settings => show(h, true),
         Target::Cancel => close_prefs(h, false),
         Target::Done => close_prefs(h, true),
-        Target::Schedule(i) => preferences::schedule(h, i),
+        Target::Schedule(i) => schedule_control(h, i, false),
+        Target::Scan(i) => ui(|u| {
+            let Some(d) = &u.preferences else { return };
+            if d.can_scan(i, u.busy, &u.shared.read().unwrap()) {
+                let _ = u
+                    .search
+                    .tx
+                    .send(search::Request::Check(d.index_path(i).to_owned()));
+            }
+        }),
         Target::Minimum(n) => ui(|u| u.draft().data.search_min_bytes = n),
         Target::Level(i, level) => ui(|u| {
             let d = u.draft();
@@ -710,7 +719,8 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
             SetWindowTextW(h, wide_msg!(PrefsTitle));
         }
         Target::Reindex => rebuild_index(),
-        Target::Behavior(_)
+        Target::Plan(..)
+        | Target::Behavior(_)
         | Target::LanguageMenu
         | Target::DismissLanguage
         | Target::Priorities
@@ -780,6 +790,41 @@ unsafe fn deliver(h: HWND) {
         dispatch(h, t, double);
     }
 }
+// The context-menu key opens the same CPUI selector as a mouse click.
+// With Shift, focus the interval or time instead.
+unsafe fn schedule_control(h: HWND, i: usize, detail: bool) {
+    let ready = ui(|u| {
+        let d = u.draft();
+        if d.excluding || i >= d.count() {
+            return false;
+        }
+        d.focus = i;
+        d.step(0);
+        let detail = detail
+            && !d.priority
+            && matches!(
+                d.data.plan(d.index_path(i)),
+                settings::Plan::Every(_) | settings::Plan::Daily(_)
+            );
+        u.widgets.focus_control = Some((i, detail));
+        true
+    });
+    if !ready {
+        return;
+    }
+    deliver(h);
+    let open = ui(|u| {
+        u.widgets.focus_control = None;
+        if u.widgets.select_open.is_none() {
+            return false;
+        }
+        u.widgets.key = Some(cpui::Key::Enter);
+        true
+    });
+    if open {
+        deliver(h);
+    }
+}
 unsafe fn modifiers() -> u32 {
     [
         (VK_CONTROL, MOD_CONTROL),
@@ -800,6 +845,43 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
     }
     let chord = keys::Chord(mods, k);
     if ui(|u| u.preferences.is_some()) {
+        if ui(|u| u.widgets.schedule_edit.is_some()) {
+            ui(|u| {
+                let numeric = u.widgets.schedule_edit.is_some_and(|i| {
+                    u.preferences.as_ref().is_some_and(|d| {
+                        d.included(i)
+                            && matches!(d.data.plan(d.index_path(i)), settings::Plan::Every(_))
+                    })
+                });
+                let w = &mut u.widgets;
+                match k {
+                    VK_A if numeric && mods == MOD_CONTROL => w.key = Some(cpui::Key::SelectAll),
+                    VK_BACK if numeric => w.key = Some(cpui::Key::Backspace),
+                    VK_DELETE if numeric => w.key = Some(cpui::Key::Delete),
+                    VK_HOME if numeric => w.key = Some(cpui::Key::Home),
+                    VK_END if numeric => w.key = Some(cpui::Key::End),
+                    VK_TAB if numeric => {
+                        w.schedule_edit = None;
+                        w.clear_focus = true;
+                    }
+                    VK_0..=VK_9 => w.digit = char::from_digit((k - VK_0) as u32, 10),
+                    VK_NUMPAD0..=VK_NUMPAD9 => {
+                        w.digit = char::from_digit((k - VK_NUMPAD0) as u32, 10)
+                    }
+                    VK_LEFT => w.key = Some(cpui::Key::Left),
+                    VK_RIGHT | VK_TAB => w.key = Some(cpui::Key::Right),
+                    VK_UP => w.key = Some(cpui::Key::Up),
+                    VK_DOWN => w.key = Some(cpui::Key::Down),
+                    VK_ESCAPE | VK_RETURN => {
+                        w.schedule_edit = None;
+                        w.clear_focus = true;
+                    }
+                    _ => {}
+                }
+            });
+            deliver(h);
+            return true;
+        }
         if ui(|u| u.widgets.select_open.is_some()) {
             let event = match k {
                 VK_UP => cpui::Key::Up,
@@ -864,10 +946,13 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
         } else {
             match k {
                 VK_ESCAPE => close_prefs(h, false),
+                VK_RETURN if mods == MOD_CONTROL && ui(|u| u.draft().page == Page::Folders) => {
+                    dispatch(h, Target::Scan(ui(|u| u.draft().focus)), false);
+                }
                 VK_RETURN => close_prefs(h, true),
                 VK_F4 if mods == 0 => ui(|u| u.draft().action(Target::LanguageMenu)),
                 VK_APPS if ui(|u| u.draft().page == Page::Folders) => {
-                    preferences::schedule(h, ui(|u| u.draft().focus))
+                    schedule_control(h, ui(|u| u.draft().focus), mods == MOD_SHIFT)
                 }
                 VK_INSERT if ui(|u| u.draft().page == Page::Commands) => {
                     preferences::form(h, Target::Add)
@@ -969,20 +1054,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                 if ui(|u| u.selection_lost || u.hits.is_empty()) {
                     return false;
                 }
-                let (i, y) = ui(|u| {
-                    (
-                        u.selected,
-                        u.layout.top
-                            + u.layout.row
-                                * (u.row(u.selected).saturating_sub(u.offset) as i32 + 1),
-                    )
-                });
-                let mut at = POINT {
-                    x: px(60),
-                    y: px(y),
-                };
-                ClientToScreen(h, &mut at);
-                result_menu(h, i, at, true);
+                result_menu(h, ui(|u| u.selected), None);
             }
 
             VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END => {
@@ -1124,6 +1196,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             actions::end(h, false);
             if ui(|u| u.preferences.is_some()) {
                 ui(|u| {
+                    u.widgets.clear_focus = u.widgets.schedule_edit.take().is_some();
                     if u.widgets.select_open.is_some() {
                         u.widgets.select_open = None;
                         u.widgets.key = Some(cpui::Key::Escape);
@@ -1184,6 +1257,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             }
             ui(|u| {
                 if let Some(d) = &mut u.preferences {
+                    u.widgets.clear_focus = u.widgets.schedule_edit.take().is_some();
                     if d.language_focus.is_some() {
                         d.step_language(if delta > 0 { -1 } else { 1 });
                         u.hover = Target::None;
@@ -1273,7 +1347,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             if let Target::Row(i) | Target::Locate(i) = ui(|u| u.hit(x, y)) {
                 let mut p = POINT::default();
                 GetCursorPos(&mut p);
-                result_menu(h, i, p, false);
+                result_menu(h, i, Some(p));
             }
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
@@ -1312,6 +1386,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 p.double = msg == WM_LBUTTONDBLCLK;
                 p.pressed = true;
                 p.down = true;
+                p.schedule_edit = None;
                 p.previous_select = p.select_open.take();
                 let (x, y) = p.pointer.unwrap();
                 p.scroll_drag = if let Some(d) = &u.preferences {

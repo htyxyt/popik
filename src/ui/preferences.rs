@@ -66,6 +66,19 @@ impl Draft {
             &self.data.folders[i - self.fixed()]
         }
     }
+    pub fn included(&self, i: usize) -> bool {
+        self.page == Page::Folders && !self.excluding && !self.priority && i < self.count()
+    }
+    pub fn can_scan(&self, i: usize, busy: bool, saved: &Settings) -> bool {
+        !busy
+            && self.included(i)
+            && self.data.same_index(saved)
+            && !self
+                .data
+                .disabled_roots
+                .iter()
+                .any(|p| p == self.index_path(i))
+    }
     pub fn count(&self) -> usize {
         match self.page {
             Page::Managers => crate::providers::ADAPTERS.len(),
@@ -87,9 +100,9 @@ impl Draft {
     }
     pub fn viewport(&self) -> (i32, i32, i32) {
         match self.page {
-            Page::Managers => (MANAGER_TOP, MANAGER_ROW, 365),
-            Page::Folders => (INDEX_TOP, INDEX_ROW, 280),
-            _ => (LIST_TOP, LIST_ROW, 316),
+            Page::Managers => (MANAGER_TOP, MANAGER_ROW, 444),
+            Page::Folders => (INDEX_TOP, INDEX_ROW, INDEX_ROW * 5),
+            _ => (LIST_TOP, LIST_ROW, 404),
         }
     }
     pub fn limit(&self) -> i32 {
@@ -151,6 +164,11 @@ impl Draft {
                 self.page = p;
                 self.focus = 0;
                 self.companion = false;
+            }
+            Target::Plan(i, plan) if self.included(i) => {
+                let path = self.index_path(i).to_owned();
+                self.data.set_plan(path, plan);
+                self.focus = i;
             }
             Target::Priorities => {
                 self.excluding = false;
@@ -505,6 +523,46 @@ fn favorites_edit_separate_groups() {
 }
 
 #[test]
+fn folder_plans_and_manual_scans_follow_the_saved_scope() {
+    use settings::Plan;
+    let mut d = Draft {
+        page: Page::Folders,
+        sources: Arc::new(vec![r"C:\Docs".into()]),
+        ..Default::default()
+    };
+    let saved = d.data.clone();
+    assert!(d.can_scan(0, false, &saved));
+    assert!(!d.can_scan(0, true, &saved));
+    assert!(!d.can_scan(1, false, &saved));
+    for next in [
+        Plan::Every(10080),
+        Plan::Daily(1439),
+        Plan::Daily(0),
+        Plan::Manual,
+        Plan::Auto,
+    ] {
+        d.action(Target::Plan(0, next));
+        assert_eq!(d.data.plan(d.index_path(0)), next);
+        assert!(d.can_scan(0, false, &saved));
+    }
+    assert_eq!(d.data, saved);
+    d.action(Target::Toggle(0));
+    assert!(!d.can_scan(0, false, &d.data));
+    d.action(Target::Toggle(0));
+    d.add(r"D:\Lab".into()).unwrap();
+    assert!(!d.can_scan(0, false, &saved));
+    d.action(Target::Plan(1, Plan::Every(10)));
+    assert_eq!(d.data.plan(d.index_path(1)), Plan::Every(10));
+    assert!(d.can_scan(1, false, &d.data));
+    d.action(Target::Remove(1));
+    assert_eq!(d.data, saved);
+    d.action(Target::Priorities);
+    assert!(!d.can_scan(0, false, &saved));
+    d.action(Target::Excluded(true));
+    assert!(!d.can_scan(0, false, &saved));
+}
+
+#[test]
 fn index_actions_keep_exclusions_separate() {
     let mut d = Draft {
         page: Page::Folders,
@@ -549,175 +607,4 @@ pub(super) fn minimum_label(n: u64) -> String {
         n if n.is_multiple_of(1024) => format!("{} KiB", n >> 10),
         _ => format!("{n} B"),
     }
-}
-
-// Native menus inherit keyboard navigation and scale with system DPI.
-pub(super) unsafe fn schedule(h: HWND, i: usize) {
-    use search::priority::Level;
-    use settings::Plan;
-    if ui(|u| u.draft().priority) {
-        let Some(current) = ui(|u| u.draft().data.priorities.0.get(i).map(|r| r.level)) else {
-            return;
-        };
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
-            return;
-        }
-        for (n, level) in Level::ALL.into_iter().enumerate() {
-            AppendMenuW(
-                menu,
-                if current == level { MF_CHECKED } else { 0 },
-                n + 1,
-                wide(level.label()).as_ptr(),
-            );
-        }
-        let mut pt = POINT::default();
-        GetCursorPos(&mut pt);
-        let id = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            pt.x,
-            pt.y,
-            0,
-            h,
-            null_mut(),
-        );
-        DestroyMenu(menu);
-        if id > 0
-            && let Some(&level) = Level::ALL.get(id as usize - 1)
-        {
-            ui(|u| {
-                if let Some(d) = &mut u.preferences
-                    && let Some(rule) = d.data.priorities.0.get_mut(i)
-                {
-                    rule.level = level;
-                    rule.enabled = true;
-                    d.focus = i;
-                }
-            });
-        }
-        return;
-    }
-    let Some((path, plan, can_update, last)) = ui(|u| {
-        let d = u.preferences.as_ref()?;
-        if d.excluding || i >= d.count() {
-            return None;
-        }
-        let path = d.index_path(i).to_owned();
-        let can_update = !u.busy
-            && !d.data.disabled_roots.contains(&path)
-            && d.data.same_index(&u.shared.read().unwrap());
-        Some((
-            path.clone(),
-            d.data.plan(&path),
-            can_update,
-            u.index.last.get(&path).cloned(),
-        ))
-    }) else {
-        return;
-    };
-    let menu = CreatePopupMenu();
-    if menu.is_null() {
-        return;
-    }
-    let check = |on| if on { MF_CHECKED } else { 0 };
-    AppendMenuW(
-        menu,
-        check(plan == Plan::Auto),
-        1,
-        wide(crate::i18n::Msg::AutoMenu.text()).as_ptr(),
-    );
-    AppendMenuW(
-        menu,
-        check(plan == Plan::Manual),
-        2,
-        wide(crate::i18n::Msg::Manual.text()).as_ptr(),
-    );
-    let intervals = CreatePopupMenu();
-    for n in [5u16, 15, 30, 60, 120, 180, 360, 720, 1440, 10080] {
-        let item = Plan::Every(n);
-        AppendMenuW(
-            intervals,
-            check(plan == item),
-            100 + n as usize,
-            wide(&item.label()).as_ptr(),
-        );
-    }
-    AppendMenuW(
-        menu,
-        MF_POPUP | check(matches!(plan, Plan::Every(_))),
-        intervals as usize,
-        wide(crate::i18n::Msg::Interval.text()).as_ptr(),
-    );
-    let daily = CreatePopupMenu();
-    for hour in 0..24 {
-        let times = CreatePopupMenu();
-        for minute in [0, 15, 30, 45] {
-            let n = hour * 60 + minute;
-            AppendMenuW(
-                times,
-                check(plan == Plan::Daily(n)),
-                20000 + n as usize,
-                wide(&format!("{hour:02}:{minute:02}")).as_ptr(),
-            );
-        }
-        AppendMenuW(
-            daily,
-            MF_POPUP | check(matches!(plan,Plan::Daily(t) if t/60==hour)),
-            times as usize,
-            wide(&format!("{hour:02}:00")).as_ptr(),
-        );
-    }
-    AppendMenuW(
-        menu,
-        MF_POPUP | check(matches!(plan, Plan::Daily(_))),
-        daily as usize,
-        wide(crate::i18n::Msg::DailyTime.text()).as_ptr(),
-    );
-    AppendMenuW(menu, MF_SEPARATOR, 0, null_mut());
-    if let Some(last) = last {
-        AppendMenuW(
-            menu,
-            MF_GRAYED,
-            0,
-            wide(&msg_format!(LastScan, last)).as_ptr(),
-        );
-    }
-    AppendMenuW(
-        menu,
-        if can_update { 0 } else { MF_GRAYED },
-        3,
-        wide(crate::i18n::Msg::ScanOne.text()).as_ptr(),
-    );
-    let mut point = POINT::default();
-    GetCursorPos(&mut point);
-    let id = TrackPopupMenu(
-        menu,
-        TPM_RETURNCMD | TPM_RIGHTBUTTON,
-        point.x,
-        point.y,
-        0,
-        h,
-        null_mut(),
-    );
-    DestroyMenu(menu);
-    ui(|u| {
-        let Some(d) = u.preferences.as_mut() else {
-            return;
-        };
-        let next = match id {
-            1 => Plan::Auto,
-            2 => Plan::Manual,
-            3 if can_update => {
-                let _ = u.search.tx.send(search::Request::Check(path));
-                return;
-            }
-            105..=10180 => Plan::Every((id - 100) as u16),
-            20000..=21439 => Plan::Daily((id - 20000) as u16),
-            _ => return,
-        };
-        d.data.set_plan(path, next);
-        d.focus = i;
-        d.error = None;
-    });
 }
