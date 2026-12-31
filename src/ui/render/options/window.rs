@@ -1,18 +1,5 @@
 use super::*;
 
-pub(super) fn section(ui: &mut View<'_>, d: &Draft, attached: bool) {
-    ui.text(
-        if attached {
-            Msg::Companion
-        } else {
-            Msg::MainSearch
-        }
-        .text(),
-    )
-    .text_size(17)
-    .font_semibold()
-    .text_color(color(if d.companion == attached { BLUE } else { INK }));
-}
 pub(super) fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     for attached in [false, true] {
         if attached {
@@ -23,15 +10,14 @@ pub(super) fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 .gap(12)
                 .items_center()
                 .children(|ui| {
-                    section(ui, d, true);
-                    caption(
+                    section(
                         ui,
+                        Msg::Companion,
                         if d.data.companion.enabled {
                             Msg::AttachTip
                         } else {
                             Msg::CompanionOff
-                        }
-                        .text(),
+                        },
                     );
                     switch(ui, ev, d.data.companion.enabled, Msg::Companion.text(), 0);
                 });
@@ -46,6 +32,12 @@ pub(super) fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     d.data.mode
                 };
                 let selected = choice == mode;
+                // The heavier outline marks the row controlled by the arrow keys.
+                let border = if selected && d.companion == attached {
+                    2
+                } else {
+                    1
+                };
                 let (name, desc, tag) = match (attached, mode) {
                     (false, Mode::Quick) => (Msg::Quick, Msg::QuickTip, 1),
                     (false, Mode::Files) => (Msg::List, Msg::ListTip, 2),
@@ -61,8 +53,8 @@ pub(super) fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     .gap(d.frame.fit(5, 8))
                     .rounded(11)
                     .bg(color(if selected { 0xf6faff } else { WHITE }))
-                    .border(1, color(if selected { BLUE } else { LINE }))
-                    .hover(|s| s.border(1, color(BLUE)))
+                    .border(border, color(if selected { BLUE } else { LINE }))
+                    .hover(|s| s.border(border, color(BLUE)))
                     .children_with_response(|ui| {
                         ui.row()
                             .w_fill()

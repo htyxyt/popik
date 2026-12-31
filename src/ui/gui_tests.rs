@@ -56,6 +56,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
             InvalidateRect(h, null_mut(), 0);
             1
         }),
+        93 => ui(|u| u.draft().companion as isize),
         67 => ui(|u| u.widgets.dragging as isize),
         65 => prompt::show(h, msg_format!(ConfirmDelete, r"D:\Demo\测试文档.txt"), true) as isize,
         64 => {
@@ -1111,6 +1112,9 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "about",
         "about-en",
         "compact-about",
+        "priorities-en",
+        "compact-results-en",
+        "layout-companion",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -1861,6 +1865,16 @@ fn search_window() {
                 tab(Page::Layout);
                 assert_eq!(get(23), 1);
                 snap(18);
+                key(VK_DOWN);
+                wait(|| get(93) == 1);
+                snap(46);
+                key(VK_UP);
+                wait(|| get(93) == 0);
+                tab(Page::Results);
+                snap(44);
+                SendMessageW(h, INSPECT, 64, 1);
+                snap(45);
+                SendMessageW(h, INSPECT, 64, 0);
                 tab(Page::Managers);
                 snap(19);
                 SendMessageW(h, WM_MOUSEWHEEL, (-360i32 << 16) as usize, 0);

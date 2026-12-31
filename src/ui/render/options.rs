@@ -34,6 +34,14 @@ fn caption(ui: &mut View<'_>, s: &str) {
     ui.text(s).text_size(13.5).muted().truncate().w_fill();
 }
 
+fn section(ui: &mut View<'_>, title: Msg, hint: Msg) {
+    ui.text(title.text())
+        .text_size(17)
+        .font_semibold()
+        .text_color(color(INK));
+    caption(ui, hint.text());
+}
+
 fn pair(ui: &mut View<'_>, name: &str, hint: &str) {
     ui.column().w_fill().gap(2).children(|ui| {
         ui.text(name)
@@ -170,10 +178,7 @@ fn header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                         .font_bold();
                     } else {
                         ui.key(("heading", d.page as u8), |ui| match d.page {
-                            Page::Layout => {
-                                window::section(ui, d, false);
-                                caption(ui, Msg::WakeTip.text());
-                            }
+                            Page::Layout => section(ui, Msg::MainSearch, Msg::WakeTip),
                             Page::Behavior => {
                                 ui.text(Msg::StartPosition.text())
                                     .text_size(17)

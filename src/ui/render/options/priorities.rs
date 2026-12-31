@@ -128,14 +128,9 @@ fn priority_heading(ui: &mut View<'_>) {
         .w_fill()
         .h(INDEX_TOP - HEADER)
         .pb(8)
-        .gap(14)
+        .gap(12)
         .items_center()
-        .children(|ui| {
-            ui.text(Msg::Priorities.text())
-                .font_semibold()
-                .text_size(16);
-            caption(ui, Msg::PriorityHint.text());
-        });
+        .children(|ui| section(ui, Msg::Priorities, Msg::PriorityHint));
 }
 
 pub(super) fn show(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
