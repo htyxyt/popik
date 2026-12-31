@@ -302,13 +302,21 @@ fn lookup_only_navigates() {
         ("版本", Page::About),
         ("最小", Page::Results),
         ("路径优先级", Page::Results),
-        ("English", Page::Layout),
     ] {
         Finder::search(query).hits[0].open(&mut d);
-        assert_eq!(d.page, page);
+        assert_eq!(d.page, page, "{query}");
         if query == "排除" {
             assert!(d.excluding)
         }
+        assert_eq!(d.data, before);
+    }
+    // A language match opens the selector and keeps the current tab.
+    for language in ["English", "简体中文", "界面语言"] {
+        let hit = Finder::search(language).hits[0];
+        assert!(matches!(hit.target, Location::Language));
+        let page = d.page;
+        hit.open(&mut d);
+        assert_eq!(d.page, page);
         assert_eq!(d.data, before);
     }
     for hidden in [
