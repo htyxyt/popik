@@ -60,6 +60,8 @@ Open **Settings → Search layout** from the sliders icon in search or from the 
 
 Click **Find settings** in the sidebar or press `Ctrl + F` to search all settings pages for an option such as “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Use `Tab` or `Shift + Tab` to switch pages. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
 
+[Settings → About](assets/screenshots/about-en.png) shows the version, the story behind the name and the project URL. Click **Copy URL** or press `Ctrl + C` to copy the address. Popik does not open the site or check for updates.
+
 - **Main search** opens with `Alt + F`. Pick **Search bar** for a single line that expands as you type, or **File list** to compare paths, dates and sizes.
 - **Companion** follows standard file dialogs. Choose **Bottom bar** or **Side panel**, or turn off the companion without changing main search.
 
