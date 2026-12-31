@@ -170,7 +170,7 @@ With results visible, use `Ctrl + Home` / `Ctrl + End` to move to the beginning 
 
 Open Settings from the sliders icon in the top right of the search window or from the tray menu. Toggle search, locate parent, favorite, rename and copy path are configurable. Only the toggle is global. Popik registers `Ctrl + G` temporarily for supported dialogs. No double-tap gestures are used.
 
-Press `Esc` in the companion search box or the Open or Save As dialog to cancel the dialog. If the `Ctrl + G` menu is open, press `Esc` once to close the menu and again to cancel the dialog.
+Press `Esc` in the companion search box or the Open or Save As dialog to cancel the dialog. The companion waits for you to release the key. If you switch windows while holding it, the dialog stays open. If the `Ctrl + G` menu is open, press `Esc` once to close the menu and again to cancel the dialog.
 
 <details>
 <summary>Shortcut settings</summary>

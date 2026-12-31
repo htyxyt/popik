@@ -356,18 +356,39 @@ fn attached_picker() {
             )
             .unwrap();
             dlg.SetFolder(&initial).unwrap();
-            let result = dlg.Show(None);
             if std::env::var_os("POPIK_CANCEL_PICKER").is_some() {
+                // Keep a real owner behind the modal picker, like a document window.
+                let host = CreateWindowExW(
+                    0,
+                    w!("STATIC"),
+                    w!("Popik test host"),
+                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                    10,
+                    10,
+                    600,
+                    480,
+                    null_mut(),
+                    null_mut(),
+                    GetModuleHandleW(null_mut()),
+                    null_mut(),
+                );
+                assert!(!host.is_null());
+                let result = dlg.Show(Some(windows::Win32::Foundation::HWND(host)));
                 assert_eq!(
                     result.unwrap_err().code(),
                     windows::core::HRESULT::from_win32(ERROR_CANCELLED)
                 );
+                assert_ne!(IsWindowVisible(host), 0);
+                assert_eq!(IsIconic(host), 0);
+                assert_ne!(IsWindowEnabled(host), 0);
+                assert_eq!(GetActiveWindow(), host);
+                DestroyWindow(host);
                 drop(initial);
                 drop(dlg);
                 com::CoUninitialize();
                 return;
             }
-            result.unwrap();
+            dlg.Show(None).unwrap();
             let result = dlg
                 .GetResult()
                 .unwrap()
@@ -584,13 +605,30 @@ fn attached_picker() {
             SetWindowTextW(edit, w!("test"));
             PostMessageW(h, WM_HOTKEY, manual::HOTKEY, 0);
             wait(|| in_menu(h));
-            PostMessageW(edit, WM_KEYDOWN, VK_ESCAPE as _, 1);
+            let escape = |message, flags| {
+                assert_ne!(PostMessageW(edit, message, VK_ESCAPE as _, flags), 0);
+            };
+            let release = || escape(WM_KEYUP, 0xc0010001u32 as isize);
+            escape(WM_KEYDOWN, 1);
             wait(|| !in_menu(h));
+            release();
             assert!(IsWindowVisible(picker) != 0 && helper.try_wait().unwrap().is_none());
-            PostMessageW(edit, WM_KEYDOWN, VK_ESCAPE as _, 1);
+            // A release after deactivation must never cancel a dialog.
+            escape(WM_KEYDOWN, 1);
+            PostMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
+            release();
+            thread::sleep(Duration::from_millis(80));
+            assert!(IsWindowVisible(picker) != 0);
+            // Holding Escape must not expose the host to the rest of the keystroke.
+            escape(WM_KEYDOWN, 1);
+            escape(WM_KEYDOWN, 0x40010001);
+            thread::sleep(Duration::from_millis(150));
+            let held_open = IsWindowVisible(picker) != 0;
+            release();
             wait(|| helper.try_wait().unwrap().is_some());
             assert!(helper.wait().unwrap().success());
             close_dialog.0 = null_mut();
+            assert!(held_open, "cancelled before Escape was released");
             wait(|| get(13) == 0 && IsWindowVisible(h) == 0);
             SendMessageW(h, OPEN, 0, 0);
             wait(|| get(1) == 0 && get(0) == 0);

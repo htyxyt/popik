@@ -9,6 +9,7 @@ pub(super) struct Dock {
     pub(super) previous: Query,
     resume: Option<(FileWindow, [i32; 4])>,
     bounds: [i32; 4],
+    pub(super) escape_down: bool,
     pub pending: bool,
     pub failed: bool,
 }
@@ -196,6 +197,7 @@ pub(super) unsafe fn sync(h: HWND, discovered: Option<Picker>) {
             previous,
             resume,
             bounds: [0; 4],
+            escape_down: false,
             pending: false,
             failed: false,
         });
@@ -208,17 +210,25 @@ pub(super) unsafe fn sync(h: HWND, discovered: Option<Picker>) {
     SetTimer(h, TIMER, 40, None);
 }
 
-// Escape in the attached edit has the same meaning as Cancel in the
-// original picker. Never redirect it to a new foreground window.
-pub(super) unsafe fn cancel_picker(h: HWND) {
-    let Some(p) = ui(|u| u.dock.as_ref().map(|d| d.picker)) else {
-        return;
+// Finish the entire keystroke here. If the picker closes on key-down,
+// its owner can receive the release or auto-repeat and handle Escape too.
+pub(super) unsafe fn release_escape(h: HWND) -> bool {
+    let Some(p) = ui(|u| {
+        let dock = u.dock.as_mut()?;
+        std::mem::take(&mut dock.escape_down).then_some(dock.picker)
+    }) else {
+        return false;
     };
     if !p.valid() {
         detach(h);
     } else if picker::active() == h {
-        PostMessageW(p.hwnd(), WM_COMMAND, IDCANCEL as usize, 0);
+        // Let the modal dialog restore its own owner on cancellation.
+        SetForegroundWindow(p.hwnd());
+        if p.valid() {
+            PostMessageW(p.hwnd(), WM_COMMAND, IDCANCEL as usize, 0);
+        }
     }
+    true
 }
 
 pub(super) unsafe fn return_to_picker(h: HWND) {

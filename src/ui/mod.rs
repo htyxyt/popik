@@ -1039,7 +1039,10 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
             }
         }
         _ => match k {
-            VK_ESCAPE if ui(|u| u.dock.is_some()) => companion::cancel_picker(h),
+            VK_ESCAPE if ui(|u| u.dock.is_some()) => {
+                let active = crate::jump::picker::active() == h;
+                ui(|u| u.dock.as_mut().unwrap().escape_down = active);
+            }
             VK_ESCAPE => hide(h),
             VK_RETURN if mods == 0 => activate(h, false),
             VK_RETURN => {}
@@ -1091,6 +1094,13 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
 unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     if !UI.with(|c| c.try_borrow().is_ok_and(|v| v.is_some())) {
         return DefWindowProcW(h, msg, w, l);
+    }
+    if msg == WM_ACTIVATE && w & 0xffff == 0 {
+        ui(|u| {
+            if let Some(dock) = &mut u.dock {
+                dock.escape_down = false;
+            }
+        });
     }
     if matches!(msg, WM_ACTIVATE | WM_HOTKEY | OPEN | PREFS | TRAY) && ui(|u| u.picking) {
         return 0;
@@ -1609,6 +1619,13 @@ unsafe fn run(config: std::path::PathBuf) {
     show(h, false);
     let mut msg = MSG::default();
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+        if (msg.hwnd == edit || msg.hwnd == h)
+            && matches!(msg.message, WM_KEYUP | WM_SYSKEYUP)
+            && msg.wParam == VK_ESCAPE as usize
+            && companion::release_escape(h)
+        {
+            continue;
+        }
         if (msg.hwnd == edit || msg.hwnd == h || msg.hwnd == keyword)
             && matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN)
         {
