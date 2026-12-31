@@ -58,7 +58,9 @@ If `Alt + F` conflicts with an app's File menu, open **Settings → Shortcuts** 
 
 Open **Settings → Layout** from the sliders icon in search or from the tray. Choose a layout in each row, then click **Save**. The two choices are independent.
 
-Click **Find settings** in the sidebar or press `Ctrl + F` to search the names and descriptions of settings across all pages. Try “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Use `Tab` or `Shift + Tab` to switch pages. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
+Settings has four sections, **Appearance**, **Index & search**, **Auto jump** and **Actions**. **About** appears separately at the bottom of the sidebar.
+
+Click **Find settings** in the sidebar or press `Ctrl + F` to search names, descriptions and current shortcuts across all pages. Try “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Use `Tab` or `Shift + Tab` to switch pages. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
 
 [Settings → About](assets/screenshots/about-en.png) shows the version, the story behind the name and the project URL. Click the URL to open the project in your default browser, or use **Copy URL** or `Ctrl + C` to copy the address. Popik does not check for updates.
 
@@ -175,12 +177,15 @@ The main menu and its submenus have a thin border and no shadow. Available comma
 | `Ctrl + D` | Toggle favorite |
 | `F2` | Rename the selected item |
 | `Ctrl + Shift + C` | Copy its path |
+| `Ctrl + ,` | Open Settings from search |
+| `Shift + F10` | Open the selected result’s menu. The Menu key also works. |
+| `Alt + Enter` | Show file or folder properties |
 | `Ctrl + G` | Choose an open folder or favorite folder in a supported file dialog |
 | `Esc` | Close the result menu or cancel renaming first. Press again to hide main search or cancel the file dialog from companion search. |
 
 With results visible, use `Ctrl + Home` / `Ctrl + End` to move to the beginning or end of the query. During text composition the input method handles arrow keys.
 
-Open Settings from the sliders icon in the top right of the search window or from the tray menu. Toggle search, locate parent, favorite, rename and copy path are configurable. Only the toggle is global. Popik registers `Ctrl + G` temporarily for supported dialogs. No double-tap gestures are used.
+In **Settings → Actions → Shortcuts**, you can change the keys for toggling search, locating the parent folder, favorites, renaming, copying paths, the folder menu, Settings, properties and the result menu. Click a binding, press the new keys and select **Save**. Press `Esc` to cancel recording. Fixed shortcuts appear below. Only the search toggle is global. Popik temporarily registers the folder menu shortcut in supported file dialogs. This guide shows the defaults.
 
 Press `Esc` in the companion search box or the Open or Save As dialog to cancel the dialog. The companion waits for you to release the key. If you switch windows while holding it, the dialog stays open. If the `Ctrl + G` menu is open, press `Esc` once to close the menu and again to cancel the dialog.
 
@@ -246,7 +251,7 @@ Choose folders to include or exclude in **Settings → File index**. Adjust the 
 | --- | --- |
 | Included | Toggle drives and common folders separately. Turning off a drive still allows separately enabled folders and custom roots on that drive. |
 | Excluded | Skip a folder and all descendants. Saving a scope change rebuilds the index. |
-| Path priorities | Set files or folders to High, Normal, Low or Hide. Toggle or remove individual rules, or restore defaults. Changes apply on save and hidden items remain indexed. |
+| Path priorities | Set files or folders to High, Normal, Low or Hide. Drag a rule to a group or press Esc to cancel the drag. Use ↑ ↓ to select, ← → to change priority and Delete to remove a rule. Reset rules restores defaults. Changes apply on save and hidden items remain indexed. |
 
 In **Included**, choose an update mode for each folder. For **Interval**, enter a whole number and choose minutes, hours or days. Intervals range from 1 minute to 7 days. For **Daily**, enter a 24-hour time or use the plus and minus buttons to adjust it in 15-minute steps. Saving schedule changes alone does not rebuild the index.
 
