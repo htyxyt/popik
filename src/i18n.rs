@@ -108,7 +108,7 @@ catalog! {
     RankLow => "低", "Low";
     RankHide => "隐藏", "Hide";
     PriorityHint => "拖动规则到其他分组即可换级。更具体的路径优先，隐藏项仍在索引中。", "Drag rules between groups. More specific paths win. Hidden items stay indexed.";
-    PriorityKeys => "↑ ↓ 选择   ← → 换级", "↑ ↓ Select   ← → Move";
+    PriorityKeys => "←→ 换级", "←→ Move";
     RuleFile => "+  添加文件", "+  Add file";
     NoMinimum => "不限", "Any size";
     MinimumHint => "只过滤普通文件，文件夹和应用仍会显示。", "Folders and apps always stay visible.";
