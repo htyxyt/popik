@@ -40,7 +40,7 @@ impl SettingsFrame {
         self.fit(60, 84)
     }
     pub fn nav_row(self) -> i32 {
-        self.fit(28, 44)
+        self.fit(27, 40)
     }
     pub fn brand(self) -> i32 {
         self.fit(46, 64)
@@ -222,6 +222,7 @@ pub enum Page {
     Results,
     Folders,
     Managers,
+    Exceptions,
     Menu,
     Favorites,
     Commands,
@@ -230,7 +231,7 @@ impl Page {
     pub fn collection(self) -> bool {
         matches!(
             self,
-            Self::Folders | Self::Favorites | Self::Commands | Self::Results
+            Self::Exceptions | Self::Folders | Self::Favorites | Self::Commands | Self::Results
         )
     }
     pub fn title(self) -> crate::i18n::Msg {
@@ -250,13 +251,14 @@ impl Page {
     }
 }
 use crate::i18n::Msg;
-pub const TABS: [(Page, Msg, Option<Msg>); 9] = [
+pub const TABS: [(Page, Msg, Option<Msg>); 10] = [
     (Page::Layout, Msg::Layout, Some(Msg::Windows)),
     (Page::Behavior, Msg::Behavior, None),
     (Page::Keys, Msg::Keys, None),
     (Page::Results, Msg::Results, Some(Msg::SearchFolders)),
     (Page::Folders, Msg::Index, None),
     (Page::Managers, Msg::Managers, None),
+    (Page::Exceptions, Msg::Exceptions, None),
     (Page::Menu, Msg::ResultMenu, Some(Msg::ActionsGroup)),
     (Page::Favorites, Msg::Favorites, None),
     (Page::Commands, Msg::Commands, None),
@@ -303,6 +305,7 @@ pub enum Target {
     Excluded(bool),
     FindSettings,
     Found(usize),
+    Aim,
     RuleFile,
     Reindex,
     Minimum(u64),

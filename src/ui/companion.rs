@@ -191,6 +191,7 @@ pub(super) unsafe fn sync(h: HWND, discovered: Option<Picker>) {
     };
     let edit = ui(|u| {
         u.mode = config.mode;
+        u.nearby = None;
         let previous = std::mem::take(&mut u.query);
         u.dock = Some(Dock {
             picker: p,
@@ -205,6 +206,7 @@ pub(super) unsafe fn sync(h: HWND, discovered: Option<Picker>) {
         u.edit
     });
     SetWindowTextW(edit, w!(""));
+    probe_folder(h, p.hwnd(), Some(p));
     place_attached(h, p);
     ShowWindow(h, SW_SHOWNOACTIVATE);
     SetTimer(h, TIMER, 40, None);
@@ -320,6 +322,9 @@ pub(super) unsafe fn finish(h: HWND, id: usize, success: bool) {
             SetWindowTextW(edit, w!(""));
         }
         sync(h, None);
+        if success && let Some(p) = ui(|u| u.dock.as_ref().map(|d| d.picker)) {
+            probe_folder(h, p.hwnd(), Some(p));
+        }
         InvalidateRect(h, null_mut(), 0);
     }
 }

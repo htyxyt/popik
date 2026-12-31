@@ -1,6 +1,7 @@
 use crate::{jump, keys, search, settings};
 mod actions;
 mod companion;
+mod fullscreen;
 #[cfg(test)]
 mod gui_tests;
 mod layout;
@@ -40,6 +41,7 @@ use windows_sys::{
     core::w,
 };
 
+const CONTEXT: u32 = WM_APP + 16;
 const RESULTS: u32 = WM_APP + 1;
 const TRAY: u32 = WM_APP + 2;
 const OPEN: u32 = WM_APP + 3;
@@ -56,6 +58,7 @@ struct Ui {
     keyword: HWND,
     renaming: Option<std::path::PathBuf>,
     hotkey_id: i32,
+    fullscreen: fullscreen::Watch,
     font: HFONT,
     font_height: i32,
     search: search::Search,
@@ -75,10 +78,12 @@ struct Ui {
     paused: bool,
     preferences: Option<Draft>,
     dock: Option<companion::Dock>,
+    nearby: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
     detected: std::sync::mpsc::Receiver<Option<jump::picker::Picker>>,
     manual: manual::State,
     shared: settings::Shared,
     picking: bool,
+    aiming: bool,
     feedback: Option<crate::i18n::Msg>,
     layout: Layout,
     hover: Target,
@@ -386,6 +391,8 @@ unsafe fn hide(h: HWND) {
     ShowWindow(h, SW_HIDE);
     ui(|u| {
         u.feedback = None;
+        u.nearby = None;
+        u.query.nearby = None;
         u.surface = None;
         u.widgets = Default::default();
         u.file_window = u.shared.read().unwrap().file_window;
@@ -423,6 +430,25 @@ unsafe fn settings_style(h: HWND, active: bool) {
         },
     );
 }
+fn probe_folder(h: HWND, source: HWND, picker: Option<jump::picker::Picker>) {
+    let managers = ui(|u| u.shared.read().unwrap().managers);
+    let popup = h as usize;
+    let rx = jump::probe(source, picker, managers, move || {
+        // The callback never dereferences the window or carries a pointer.
+        unsafe {
+            PostMessageW(popup as HWND, CONTEXT, 0, 0);
+        }
+    });
+    ui(|u| {
+        if picker.is_some() && rx.is_none() {
+            return;
+        }
+        u.nearby = rx;
+        if picker.is_none() && u.query.nearby.take().is_some() && !u.query.term.trim().is_empty() {
+            u.search.find(u.query.clone());
+        }
+    });
+}
 unsafe fn show(h: HWND, prefs: bool) {
     actions::end(h, false);
     if ui(|u| u.preferences.is_some()) {
@@ -431,8 +457,10 @@ unsafe fn show(h: HWND, prefs: bool) {
         return;
     }
     if !prefs {
+        let source = GetForegroundWindow();
         manual::bind(h, None);
         companion::detach(h);
+        probe_folder(h, source, None);
     }
     let edit = ui(|u| {
         u.widgets = Default::default();
@@ -505,8 +533,13 @@ unsafe fn close_prefs(h: HWND, save: bool) {
             }
             let aliases = d.data.language != u.shared.read().unwrap().language
                 || d.data.commands != u.shared.read().unwrap().commands;
-            let filter_changed = d.data.search_min_bytes
-                != u.shared.read().unwrap().search_min_bytes
+            let sources_changed = d.data.managers != u.shared.read().unwrap().managers;
+            if sources_changed && u.dock.is_none() {
+                u.nearby = None;
+                u.query.nearby = None;
+            }
+            let filter_changed = sources_changed
+                || d.data.search_min_bytes != u.shared.read().unwrap().search_min_bytes
                 || d.data.priorities != u.shared.read().unwrap().priorities;
             let reschedule = d.data.schedules != u.shared.read().unwrap().schedules;
             let refresh = !d.data.same_index(&u.shared.read().unwrap());
@@ -527,7 +560,10 @@ unsafe fn close_prefs(h: HWND, save: bool) {
             }
             if u.mode != m {
                 u.mode = m;
-                u.query = Query::default();
+                u.query = Query {
+                    nearby: u.query.nearby.take(),
+                    ..Default::default()
+                };
                 u.issue();
                 changed = true;
             } else if !refresh
@@ -666,6 +702,12 @@ unsafe fn feedback(h: HWND, msg: crate::i18n::Msg) {
 }
 unsafe fn dispatch(h: HWND, t: Target, double: bool) {
     match t {
+        Target::Aim => {
+            if GetCapture() == h {
+                ui(|u| u.aiming = true);
+                SetCursor(LoadCursorW(null_mut(), IDC_CROSS));
+            }
+        }
         Target::Input => {
             SetFocus(ui(|u| u.edit));
         }
@@ -852,6 +894,12 @@ unsafe fn modifiers() -> u32 {
     .fold(0, |m, f| m | f)
 }
 unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
+    if ui(|u| u.aiming) {
+        if k == VK_ESCAPE {
+            ReleaseCapture();
+        }
+        return true;
+    }
     if ui(|u| u.renaming.is_some()) {
         if matches!(k, VK_ESCAPE | VK_RETURN) {
             actions::end(h, k == VK_RETURN);
@@ -1116,6 +1164,24 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     match msg {
         #[cfg(test)]
         gui_tests::INSPECT => return gui_tests::inspect(h, w, l),
+        CONTEXT => ui(|u| {
+            let Some(path) = u.nearby.as_ref().and_then(|rx| rx.try_recv().ok()) else {
+                return;
+            };
+            u.nearby = None;
+            if u.query.nearby.as_deref() != path.as_ref() {
+                u.query.nearby = path.map(Arc::new);
+                // Keep the current selection on late replies, just like an index refresh.
+                if !u.query.term.trim().is_empty() {
+                    u.search.find(u.query.clone());
+                }
+            }
+        }),
+        WM_COMMAND if (w >> 16) as u32 == EN_SETFOCUS && l as HWND == ui(|u| u.edit) => {
+            if let Some(p) = ui(|u| u.dock.as_ref().map(|d| d.picker)) {
+                probe_folder(h, p.hwnd(), Some(p));
+            }
+        }
         shelf::LOADED => shelf::loaded(h),
         companion::CHECK => {
             if let Some(latest) = ui(|u| u.detected.try_iter().last()) {
@@ -1126,6 +1192,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         manual::READY => manual::show(h),
         preferences::COMMANDS_READY => preferences::commands_ready(h),
         WM_HOTKEY if w == manual::HOTKEY => manual::request(h),
+        fullscreen::CHECK => fullscreen::sync(h),
+        WM_HOTKEY if !cfg!(test) && fullscreen::active(GetForegroundWindow()) => return 0,
         companion::FINISHED => companion::finish(h, w, l != 0),
         WM_TIMER if w == FEEDBACK => {
             KillTimer(h, FEEDBACK);
@@ -1189,6 +1257,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         WM_HOTKEY | OPEN => {
             companion::detach(h);
             if IsWindowVisible(h) != 0 && ui(|u| u.keep_open()) && GetForegroundWindow() != h {
+                probe_folder(h, GetForegroundWindow(), None);
                 SetForegroundWindow(h);
                 SetFocus(ui(|u| u.edit));
             } else if IsWindowVisible(h) != 0 && msg == WM_HOTKEY {
@@ -1318,6 +1387,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 }
             });
         }
+        WM_MOUSEMOVE | WM_SETCURSOR if ui(|u| u.aiming) => {
+            SetCursor(LoadCursorW(null_mut(), IDC_CROSS));
+            return 1;
+        }
         WM_MOUSEMOVE => {
             let (x, y) = coords(l);
             let mut tracking = TRACKMOUSEEVENT {
@@ -1418,6 +1491,31 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                     t == Target::Scroll
                 };
             });
+            deliver(h);
+        }
+        WM_LBUTTONUP | WM_CAPTURECHANGED if ui(|u| u.aiming) => {
+            // Resolve before releasing capture. A lost capture or Escape cancels the pick.
+            let image = (msg == WM_LBUTTONUP && GetCapture() == h)
+                .then(|| preferences::aimed_program(h, l));
+            ui(|u| {
+                u.aiming = false;
+                u.widgets.down = false;
+                u.widgets.released = true;
+                u.widgets.canceled = true;
+                if let Some(d) = u.preferences.as_mut()
+                    && d.page == Page::Exceptions
+                    && let Some(image) = image
+                {
+                    d.error = image
+                        .ok_or(crate::i18n::Msg::AimError.text())
+                        .and_then(|path| d.add(path))
+                        .err();
+                }
+            });
+            if GetCapture() == h {
+                ReleaseCapture();
+            }
+            SetCursor(LoadCursorW(null_mut(), IDC_ARROW));
             deliver(h);
         }
         WM_LBUTTONUP | WM_CAPTURECHANGED => {
@@ -1565,11 +1663,13 @@ unsafe fn run(config: std::path::PathBuf) {
     let shared = Arc::new(std::sync::RwLock::new(Arc::new(saved)));
     let (detector, detected) = std::sync::mpsc::channel();
     let mut state = Ui {
+        nearby: None,
         detected,
         manual: Default::default(),
         keyword,
         renaming: None,
         hotkey_id: 1,
+        fullscreen: Default::default(),
         edit,
         font,
         font_height: px(21),
@@ -1598,6 +1698,7 @@ unsafe fn run(config: std::path::PathBuf) {
         dock: None,
         shared: shared.clone(),
         picking: false,
+        aiming: false,
         feedback: None,
         layout: Layout::default(),
         hover: Target::None,
@@ -1635,7 +1736,12 @@ unsafe fn run(config: std::path::PathBuf) {
     if !cfg!(test) && hook.is_null() {
         MessageBoxW(h, wide_msg!(HookError), w!("Popik"), MB_ICONWARNING);
     }
-    show(h, false);
+    if !cfg!(test) {
+        fullscreen::start(h);
+    }
+    if cfg!(test) || !fullscreen::active(GetForegroundWindow()) {
+        show(h, false);
+    }
     let mut msg = MSG::default();
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
         if (msg.hwnd == edit || msg.hwnd == h)

@@ -44,6 +44,7 @@ impl Draft {
                     || data.priorities != saved.priorities
             }
             Page::Folders => !data.same_index(saved) || data.schedules != saved.schedules,
+            Page::Exceptions => data.jump_exceptions != saved.jump_exceptions,
             Page::Managers => data.managers != saved.managers,
             Page::Menu => data.result_menu != saved.result_menu,
             Page::Keys => data.keys != saved.keys,
@@ -120,6 +121,7 @@ impl Draft {
     }
     pub fn count(&self) -> usize {
         match self.page {
+            Page::Exceptions => self.data.jump_exceptions.len(),
             Page::Managers => crate::providers::ADAPTERS.len(),
             Page::Favorites => self.favorites().count(),
             Page::Results => self.data.priorities.0.len(),
@@ -263,6 +265,10 @@ impl Draft {
                 self.focus = 0;
             }
             Target::Reset if self.page == Page::Keys => self.data.keys = Default::default(),
+            Target::Remove(i) if self.page == Page::Exceptions && i < self.count() => {
+                self.data.jump_exceptions.remove(i);
+                self.step(0);
+            }
             Target::Remove(i) if self.page == Page::Commands && i < self.count() => {
                 self.data.commands.0.remove(i);
                 self.step(0);
@@ -300,7 +306,15 @@ impl Draft {
         }
     }
     pub fn add(&mut self, path: PathBuf) -> Result<(), &'static str> {
-        if self.page == Page::Favorites {
+        if self.page == Page::Exceptions {
+            if !Settings::executable(&path) {
+                return Err(crate::i18n::Msg::AimError.text());
+            }
+            if self.data.excepts(&path) {
+                return Err(crate::i18n::Msg::DuplicateApp.text());
+            }
+            self.data.jump_exceptions.push(path);
+        } else if self.page == Page::Favorites {
             self.data.add_favorite(path, !self.favorite_files)?;
         } else if matches!(self.page, Page::Folders | Page::Results) {
             let same = |p: &PathBuf| {
@@ -345,7 +359,7 @@ impl Ui {
 }
 
 pub(super) fn add(h: HWND, file_rule: bool) {
-    let (folders, favorite, excluding, priority) = ui(|u| {
+    let (folders, favorite, excluding, priority, program) = ui(|u| {
         u.picking = true;
         let d = u.draft();
         let favorite = d.page == Page::Favorites;
@@ -355,10 +369,11 @@ pub(super) fn add(h: HWND, file_rule: bool) {
             favorite,
             d.page == Page::Folders && d.excluding,
             d.page == Page::Results,
+            d.page == Page::Exceptions,
         )
     });
     // The modal picker pumps messages. Do not hold RefCell borrows across Show.
-    let result = pick(h, folders, favorite, false, excluding, priority, false);
+    let result = pick(h, folders, favorite, program, excluding, priority, false);
     ui(|u| {
         u.picking = false;
         if let Some(d) = u.preferences.as_mut() {
@@ -807,4 +822,46 @@ fn settings_sidebar_and_list_fit_all_heights() {
             assert!(top + visible + 30 + 1 + f.footer() <= f.height);
         }
     }
+}
+
+pub(super) fn aimed_program(h: HWND, release: isize) -> Option<PathBuf> {
+    let mut pt = POINT {
+        x: release as i16 as i32,
+        y: (release >> 16) as i16 as i32,
+    };
+    // Mouse capture supplies signed client coordinates, including on secondary monitors.
+    // Window handles are borrowed only during this message. Never activate the target.
+    let root = unsafe {
+        if ClientToScreen(h, &mut pt) == 0 {
+            return None;
+        }
+        GetAncestor(WindowFromPoint(pt), GA_ROOT)
+    };
+    if matches!(
+        crate::providers::class(root).as_str(),
+        "WorkerW" | "Progman" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+    ) {
+        return None;
+    }
+    let pid = crate::providers::owner(root)?;
+    if pid == std::process::id() {
+        return None;
+    }
+    let path = crate::providers::process_path(root)?;
+    (crate::providers::owner(root) == Some(pid)).then(|| path.into())
+}
+
+#[test]
+fn jump_exceptions_edit_only_the_draft() {
+    let mut d = Draft::default();
+    let saved = d.data.clone();
+    d.action(Target::Tab(Page::Exceptions));
+    assert!(d.add("relative.exe".into()).is_err());
+    assert!(d.add("C:/Demo/file.txt".into()).is_err());
+    d.add("C:/Demo/host.exe".into()).unwrap();
+    assert!(d.add("c:/demo/HOST.EXE".into()).is_err());
+    assert!(d.changed(Page::Exceptions, &saved));
+    assert!(d.data.same_index(&saved));
+    d.action(Target::Remove(0));
+    assert_eq!(d.data, saved);
 }

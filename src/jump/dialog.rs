@@ -544,7 +544,18 @@ pub(crate) mod tests {
                         );
                         let mut visits = super::super::Visits::default();
                         visits.dispatch(manager, &managers, || true);
-                        let sent = visits.dispatch(h, &managers, || true);
+                        let mut policy = crate::settings::Settings::default();
+                        policy
+                            .jump_exceptions
+                            .push(std::env::current_exe().unwrap());
+                        let blocked = !super::super::allows_jump(h, &policy)
+                            && !visits
+                                .dispatch(h, &managers, || super::super::allows_jump(h, &policy))
+                            && picker_info.folder().as_ref() == Some(&initial_path);
+                        policy.jump_exceptions.clear();
+                        let sent = blocked
+                            && visits
+                                .dispatch(h, &managers, || super::super::allows_jump(h, &policy));
                         let repeated = visits.dispatch(h, &managers, || true);
                         // Same HWND, different active tab, no intervening foreground event.
                         let first_verified = check_picker(h, &target);

@@ -464,6 +464,13 @@ fn settled_folder(
     None
 }
 
+fn allows_jump(h: HWND, settings: &crate::settings::Settings) -> bool {
+    settings.jump_exceptions.is_empty()
+        || class(h) != "#32770"
+        || crate::providers::process_path(h)
+            .is_some_and(|p| !settings.excepts(std::path::Path::new(&p)))
+}
+
 pub fn listen(
     settings: Shared,
     notice: Option<Box<dyn Fn(Option<picker::Picker>) + Send>>,
@@ -496,9 +503,16 @@ pub fn listen(
                 continue;
             }
             let snapshot = settings.read().unwrap().clone();
+            // Exclusions apply to the dialog's host, never to the source manager.
+            // If a configured policy cannot be checked, leave the dialog untouched.
+            let host = owner(h);
+            let allowed = allows_jump(h, &snapshot);
             let started = std::time::Instant::now();
             let current = || {
-                ENABLED.load(Ordering::Relaxed)
+                allowed
+                    && host.is_some()
+                    && owner(h) == host
+                    && ENABLED.load(Ordering::Relaxed)
                     && SEQUENCE.load(Ordering::Acquire) == sequence
                     && Arc::ptr_eq(&snapshot, &settings.read().unwrap())
                     && foreground_target(GetForegroundWindow()) == h
@@ -587,6 +601,51 @@ fn worker(slot: &'static AtomicBool, shell: bool, f: impl FnOnce() + Send + 'sta
     {
         slot.store(false, Ordering::Release);
     }
+}
+
+// A slow or unresponsive provider cannot block the popup or automatic navigation.
+// Limit outstanding probes per source. The caller drops the receiver on every new session.
+pub(crate) fn probe(
+    window: HWND,
+    picker: Option<picker::Picker>,
+    managers: Managers,
+    notify: impl FnOnce() + Send + 'static,
+) -> Option<mpsc::Receiver<Option<std::path::PathBuf>>> {
+    static PROBES: [AtomicBool; COUNT + 1] = [const { AtomicBool::new(false) }; COUNT + 1];
+    let name = class(window);
+    let slot = if picker.is_some() || name == "#32770" {
+        COUNT
+    } else {
+        ADAPTERS.iter().position(|a| a.accepts_class(&name))?
+    };
+    if PROBES[slot].load(Ordering::Acquire) {
+        return None;
+    }
+    let pid = owner(window)?;
+    let id = window as usize;
+    let (tx, rx) = mpsc::channel();
+    let start = std::time::Instant::now();
+    worker(&PROBES[slot], slot == 0, move || {
+        let window = id as HWND;
+        let folder = if owner(window) != Some(pid) || class(window) != name {
+            None
+        } else if slot == COUNT {
+            picker
+                .or_else(|| picker::Picker::detect(window))
+                .and_then(picker::Picker::folder)
+        } else {
+            managers.resolve(&name, window)
+        };
+        let folder = folder.filter(|_| {
+            start.elapsed() < Duration::from_millis(750)
+                && owner(window) == Some(pid)
+                && class(window) == name
+        });
+        if tx.send(folder).is_ok() {
+            notify();
+        }
+    });
+    Some(rx)
 }
 
 fn observe_tab(managers: &Managers, id: usize, path: std::path::PathBuf, sequence: u64) {

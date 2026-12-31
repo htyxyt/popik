@@ -47,6 +47,7 @@ impl Finder {
                 Page::Layout => Msg::LayoutTerms.text(),
                 Page::Folders => Msg::FolderTerms.text(),
                 Page::Managers => Msg::ManagerTerms.text(),
+                Page::Exceptions => Msg::ExceptionTerms.text(),
                 Page::Results => Msg::ResultTerms.text(),
                 _ => "",
             };
@@ -93,6 +94,7 @@ impl Finder {
                     item(Msg::ShowWindows, Location::Page, Msg::Star);
                 }
                 Page::Commands => item(Msg::NewCommand, Location::Page, Msg::CommandTip),
+                Page::Exceptions => item(Msg::ChooseExe, Location::Page, Msg::AimTip),
                 Page::Managers => {
                     for (i, a) in crate::providers::ADAPTERS.iter().enumerate() {
                         let name = if i == 0 { Msg::Explorer.text() } else { a.name };
@@ -241,6 +243,7 @@ fn lookup_only_navigates() {
         ("排除", Page::Folders),
         ("重建", Page::Folders),
         ("Arke", Page::Managers),
+        ("不跳转", Page::Exceptions),
         ("最小", Page::Results),
         ("窗口样式", Page::Layout),
         ("索引管理", Page::Folders),

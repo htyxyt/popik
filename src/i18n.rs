@@ -101,6 +101,15 @@ catalog! {
     NoMinimum => "不限", "Any size";
     MinimumHint => "只过滤普通文件，文件夹和应用仍会显示。", "Folders and apps always stay visible.";
     Favorites => "收藏夹", "Favorites";
+    Exceptions => "跳转例外", "Jump exceptions";
+    ExceptionTerms => "禁用 不跳转 自动跳转 应用 程序 黑名单 exe 瞄准", "disable auto jump app program exclude exe target";
+    ExceptionHint => "以下应用不自动跳转。伴随搜索和 Ctrl + G 仍可使用。", "Skip auto jump in these apps. Companion search and Ctrl + G remain available.";
+    NoExceptions => "尚未添加应用", "No apps added";
+    AimTip => "拖动下方的准星到应用窗口，或选择程序文件。", "Drag the crosshair onto an app window or choose an executable.";
+    Aim => "拖到应用窗口", "Drag to window";
+    ChooseExe => "选择 EXE 文件…", "Choose EXE…";
+    AimError => "无法识别此窗口，请选择应用的 EXE 文件。", "Could not identify this window. Choose its EXE file.";
+    DuplicateApp => "此应用已在例外列表中。", "This app is already on the list.";
     Managers => "文件管理器", "File managers";
     KeywordRule => "指令请用 1–32 个字母、数字、汉字、短横线或下划线", "Use 1–32 letters, numbers, Chinese characters, hyphens or underscores";
     ExeRequired => "请先选择一个 .exe 程序", "Choose an .exe file first";
@@ -286,7 +295,7 @@ macro_rules! localized {
 }
 macro_rules! wide_msg {
     (Apps)=>{localized!(w!("应用程序"),w!("Applications"))};
-    (ChooseApp)=>{localized!(w!("选择启动程序"),w!("Choose an application"))};
+    (ChooseApp)=>{localized!(w!("选择应用程序"),w!("Choose an application"))};
     (StarFolder)=>{localized!(w!("收藏文件夹"),w!("Add a favorite folder"))};
     (PickExclude)=>{localized!(w!("选择要排除的目录"),w!("Choose a folder to exclude"))};
     (PickPriority)=>{localized!(w!("选择要调整搜索优先级的项目"),w!("Choose an item for search priority"))};

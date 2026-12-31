@@ -75,6 +75,52 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
             UpdateWindow(h);
             1
         }
+        80 => {
+            // Two different source HWNDs on the isolated UI thread. The asynchronous
+            // provider must read the requested one, even while the other still exists.
+            let instance = GetModuleHandleW(null_mut());
+            let (class, title) = if l == 0 {
+                (w!("Explorer++"), w!("D:\\Demo\\Project - Explorer++"))
+            } else {
+                (w!("ThunderRT6FormDC"), w!("E:\\Demo\\Other - XYplorer"))
+            };
+            RegisterClassW(&WNDCLASSW {
+                hInstance: instance,
+                lpszClassName: class,
+                lpfnWndProc: Some(DefWindowProcW),
+                ..Default::default()
+            });
+            let source = CreateWindowExW(
+                0,
+                class,
+                title,
+                0,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                instance,
+                null_mut(),
+            );
+            probe_folder(h, source, None);
+            source as isize
+        }
+        81 => ui(|u| match u.query.nearby.as_deref() {
+            Some(p) if p == std::path::Path::new("D:/Demo/Project") => 1,
+            Some(p) if p == std::path::Path::new("E:/Demo/Other") => 2,
+            Some(_) => -1,
+            None => 0,
+        }),
+        82 => {
+            DestroyWindow(l as HWND);
+            probe_folder(h, h, None);
+            1
+        }
+        77 => ui(|u| u.aiming as isize),
+        78 => ui(|u| u.draft().data.excepts(&std::env::current_exe().unwrap()) as isize),
+        79 => ui(|u| u.query.nearby.as_deref() == Some(&std::env::current_dir().unwrap())) as isize,
         76 => ui(|u| (u.draft().data.mode == Mode::Files) as isize),
         75 => {
             let (config, saved) = ui(|u| {
@@ -412,7 +458,25 @@ fn attached_picker() {
                 com::CoUninitialize();
                 return;
             }
+            // Foreign borderless window for fullscreen detection on this desktop only.
+            let screen = CreateWindowExW(
+                0,
+                w!("STATIC"),
+                w!("Popik display fixture"),
+                WS_POPUP,
+                0,
+                0,
+                300,
+                200,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null_mut()),
+                null_mut(),
+            );
+            assert!(!screen.is_null());
+            ShowWindow(screen, SW_SHOWNOACTIVATE);
             dlg.Show(None).unwrap();
+            DestroyWindow(screen);
             let result = dlg
                 .GetResult()
                 .unwrap()
@@ -501,7 +565,64 @@ fn attached_picker() {
                 );
             };
             move_to(12);
+            let screen = FindWindowW(w!("STATIC"), w!("Popik display fixture"));
+            assert!(!screen.is_null());
+            assert!(!fullscreen::active(screen));
+            let mut mi = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            assert_ne!(
+                GetMonitorInfoW(MonitorFromWindow(screen, MONITOR_DEFAULTTONEAREST), &mut mi),
+                0
+            );
+            let r = mi.rcMonitor;
+            let resize = |width, height| {
+                SetWindowPos(
+                    screen,
+                    HWND_BOTTOM,
+                    r.left,
+                    r.top,
+                    width,
+                    height,
+                    SWP_NOACTIVATE,
+                )
+            };
+            assert_ne!(resize(r.right - r.left, r.bottom - r.top), 0);
+            assert!(fullscreen::active(screen));
+            assert_ne!(resize(300, 200), 0);
+            assert!(!fullscreen::active(screen));
+            // Pick a real window belonging to the isolated helper process.
+            SendMessageW(h, PREFS, 0, 0);
+            let pos = |x: i32, y: i32| ((px(y) << 16) | px(x)) as isize;
+            let tab = pos(64, Page::Exceptions.y() + 15);
+            SendMessageW(h, WM_LBUTTONDOWN, 1, tab);
+            SendMessageW(h, WM_LBUTTONUP, 0, tab);
+            assert_eq!(get(72), Page::Exceptions as isize);
+            SetWindowPos(
+                h,
+                null_mut(),
+                px(160),
+                0,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            let mut pt = POINT {
+                x: rect(picker).left + 25,
+                y: rect(picker).top + 15,
+            };
+            assert_ne!(ScreenToClient(h, &mut pt), 0);
+            let release = ((pt.y << 16) | (pt.x & 0xffff)) as isize;
+            SendMessageW(h, WM_LBUTTONDOWN, 1, pos(LEFT + 206, OPTIONS_H - 42));
+            assert_eq!(get(77), 1);
+            SendMessageW(h, WM_MOUSEMOVE, 1, release);
+            SendMessageW(h, WM_LBUTTONUP, 0, release);
+            assert_eq!(get(78), 1);
+            PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+            wait(|| get(4) == 0);
             assert_eq!(front(picker), 1);
+            wait(|| get(79) == 1);
             wait(|| get(0) == 0 && get(8) == 0);
             assert_eq!(get(1), 0);
             let old = rect(h);
@@ -846,6 +967,8 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "find-settings",
         "compact-layout",
         "compact-results",
+        "jump-exceptions",
+        "jump-exceptions-en",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -1022,6 +1145,8 @@ fn search_window() {
         let mut seed = settings::Settings::default();
         // Keep account-specific application paths out of screenshots.
         seed.commands.0[0].path = r"C:\Program Files\PowerShell\7\pwsh.exe".into();
+        seed.jump_exceptions
+            .push(r"C:\Program Files\Demo\Editor.exe".into());
         seed.save(&path).unwrap();
         for files in [false, true] {
             let t = thread::spawn(move || {
@@ -1042,6 +1167,30 @@ fn search_window() {
                 };
                 let edit = GetDlgItem(h, 1);
                 wait(|| get(8) == 0);
+                if !files {
+                    let mut windows = vec![];
+                    for i in 0..2 {
+                        let t = std::time::Instant::now();
+                        let source = SendMessageW(h, INSPECT, 80, i);
+                        assert_ne!(source, 0);
+                        windows.push(source);
+                        while get(81) != i + 1 {
+                            assert!(
+                                t.elapsed() < Duration::from_secs(3),
+                                "wrong active folder for source {i}"
+                            );
+                            thread::yield_now();
+                        }
+                        println!(
+                            "synthetic manager {i} folder available after {:?} including test polling",
+                            t.elapsed()
+                        );
+                    }
+                    for source in windows {
+                        SendMessageW(h, INSPECT, 82, source);
+                    }
+                    assert_eq!(get(81), 0);
+                }
                 if files {
                     assert_eq!(get(37), 1, "language restored on restart");
                     wait(|| get(2) == 6);
@@ -1315,6 +1464,14 @@ fn search_window() {
                 wait(|| get(41) == 0);
                 assert_eq!(get(4), 1);
                 let tab = |p: Page| click(69, p.y() + 20);
+                tab(Page::Exceptions);
+                snap(39);
+                let aim = ((px(OPTIONS_H - 42) << 16) | px(LEFT + 206)) as isize;
+                SendMessageW(h, WM_LBUTTONDOWN, 1, aim);
+                assert_eq!(get(77), 1);
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(77) == 0);
+                assert_eq!(get(72), Page::Exceptions as isize);
                 tab(Page::Menu);
                 wait(|| get(70) >= 0);
                 assert!(get(70) > 0, "Windows commands should load without a picker");
@@ -1508,6 +1665,9 @@ fn search_window() {
                 choose(1);
                 assert_eq!(get(37), 1);
                 snap(17);
+                tab(Page::Exceptions);
+                snap(40);
+                tab(Page::Folders);
                 tab(Page::Layout);
                 assert_eq!(get(23), 1);
                 snap(18);

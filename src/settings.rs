@@ -88,6 +88,7 @@ pub struct Settings {
     pub mode: Mode,
     pub companion: Companion,
     pub managers: Managers,
+    pub jump_exceptions: Vec<PathBuf>,
     pub folders: Vec<PathBuf>,
     pub excluded: Vec<PathBuf>,
     // Query preference only. Keep snapshots and watchers independent of it.
@@ -112,6 +113,18 @@ impl Settings {
             self.schedules.push((path, plan));
         }
     }
+    pub fn excepts(&self, image: &Path) -> bool {
+        let key = image.to_string_lossy().replace('/', "\\").to_lowercase();
+        self.jump_exceptions
+            .iter()
+            .any(|p| p.to_string_lossy().replace('/', "\\").to_lowercase() == key)
+    }
+    pub fn executable(path: &Path) -> bool {
+        path.is_absolute()
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    }
     pub fn same_index(&self, other: &Self) -> bool {
         self.folders == other.folders
             && self.excluded == other.excluded
@@ -125,6 +138,7 @@ impl Settings {
                     .chain(&s.excluded)
                     .chain(&s.disabled_roots)
                     .all(|p| p.is_absolute())
+                && s.jump_exceptions.iter().all(|p| Self::executable(p))
                 && s.favorites.iter().all(|f| f.path.is_absolute())
             {
                 s.schedules.retain(|(p, plan)| {
@@ -182,6 +196,11 @@ fn persisted_settings_and_migration() {
     let legacy: Settings = serde_json::from_str(r#"{"mode":"Files"}"#).unwrap();
     assert_eq!(legacy.companion.mode, Mode::Quick);
     assert_eq!(legacy.search_min_bytes, 0);
+    assert!(legacy.jump_exceptions.is_empty());
+    s.jump_exceptions.push(r"D:\工具\Editor.exe".into());
+    assert!(s.excepts(Path::new("d:/工具/EDITOR.EXE")));
+    assert!(!s.excepts(Path::new("d:/其他/Editor.exe")));
+    assert!(s.same_index(&legacy));
     s.search_min_bytes = 4096;
     assert_eq!(legacy.language, crate::i18n::Language::ZhCn);
     assert_eq!(s.file_window, FileWindow::AutoHide);

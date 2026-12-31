@@ -85,6 +85,13 @@ pub(super) fn heading(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction
             ui.text(Msg::ShowWindows.text()).text_size(13).muted();
             switch(ui, ev, d.data.show_windows, Msg::ShowWindows.text(), 0);
         }
+        Page::Exceptions => {
+            if u.aiming {
+                caption(ui, Msg::AimTip.text());
+            } else {
+                caption(ui, Msg::ExceptionHint.text());
+            }
+        }
         Page::Keys => caption(ui, Msg::KeyTip.text()),
         Page::Commands => caption(ui, Msg::CommandTip.text()),
         Page::Managers => {
@@ -121,6 +128,7 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
             Page::Results => (Msg::EmptyPriority, Some(Msg::AddFolderTip)),
             Page::Folders if d.excluding => (Msg::EmptyExclude, Some(Msg::ExclusionTip)),
             Page::Folders => (Msg::EmptyIndex, Some(Msg::AddFolderTip)),
+            Page::Exceptions => (Msg::NoExceptions, Some(Msg::AimTip)),
             Page::Commands => (Msg::CommandEmpty, None),
             _ => (Msg::StarEmpty, None),
         };
@@ -407,16 +415,28 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
                         Target::Edit(i),
                     );
                 }
-                Page::Favorites => {
-                    let path = &d.favorites().nth(i).unwrap().1.path;
-                    pair(
-                        ui,
-                        &path
-                            .file_name()
-                            .unwrap_or(path.as_os_str())
-                            .to_string_lossy(),
-                        &path.to_string_lossy(),
-                    );
+                Page::Favorites | Page::Exceptions => {
+                    let path = if d.page == Page::Exceptions {
+                        &d.data.jump_exceptions[i]
+                    } else {
+                        &d.favorites().nth(i).unwrap().1.path
+                    };
+                    let full = path.to_string_lossy();
+                    let (_, label) =
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .children_with_response(|ui| {
+                                pair(
+                                    ui,
+                                    &path
+                                        .file_name()
+                                        .unwrap_or(path.as_os_str())
+                                        .to_string_lossy(),
+                                    &full,
+                                );
+                            });
+                    ui.tooltip(&label, &full);
                 }
                 Page::Results => {
                     use crate::search::priority::Level;

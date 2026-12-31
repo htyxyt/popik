@@ -70,7 +70,7 @@ pub(crate) fn owner(h: HWND) -> Option<u32> {
     (pid != 0).then_some(pid)
 }
 
-fn process_path(window: HWND) -> Option<String> {
+pub(crate) fn process_path(window: HWND) -> Option<String> {
     use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::*};
     // Only request image-name access and close the process handle on both paths.
     unsafe {
@@ -98,7 +98,7 @@ fn process_name(window: HWND) -> Option<String> {
     )
 }
 
-fn local_path(path: &str) -> Option<PathBuf> {
+pub(crate) fn local_path(path: &str) -> Option<PathBuf> {
     let bytes = path.as_bytes();
     if bytes.len() < 3
         || !bytes[0].is_ascii_alphabetic()
@@ -344,7 +344,7 @@ impl Adapter {
     pub(super) fn observe_tabs(&self, h: HWND) -> bool {
         self.inspect_tabs() && (self.name == "Files" || tabs::native_strips(h).next().is_some())
     }
-    fn accepts_class(&self, class: &str) -> bool {
+    pub(crate) fn accepts_class(&self, class: &str) -> bool {
         self.classes.iter().any(|c| match c.strip_suffix('*') {
             Some(prefix) => class.starts_with(prefix),
             None => c.eq_ignore_ascii_case(class),

@@ -31,6 +31,31 @@ impl Picker {
     pub(crate) fn hwnd(self) -> HWND {
         self.id as HWND
     }
+    // Only query the read-only toolbar of the original address band. Never
+    // inspect the filename edit, focus a control or navigate to discover a path.
+    pub(crate) fn folder(self) -> Option<std::path::PathBuf> {
+        if !self.valid() {
+            return None;
+        }
+        for child in dialog::children(self.band as HWND) {
+            if class(child) != "ToolbarWindow32" || unsafe { IsWindowVisible(child) } == 0 {
+                continue;
+            }
+            let mut buf = [0u16; 4096];
+            let n = dialog::send(child, WM_GETTEXT, buf.len(), buf.as_mut_ptr() as isize)?;
+            if n >= buf.len() - 1 {
+                continue;
+            }
+            let text = String::from_utf16(&buf[..n]).ok()?;
+            if let Some(i) = text.find(":\\").and_then(|i| i.checked_sub(1))
+                && let Some(path) = text.get(i..).and_then(crate::providers::local_path)
+                && self.valid()
+            {
+                return Some(path);
+            }
+        }
+        None
+    }
     pub(crate) fn can_open(self) -> bool {
         self.open.is_some()
     }

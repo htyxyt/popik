@@ -283,6 +283,34 @@ fn snapshot_and_typing() {
             }
         }
     }
+    // Compare the same broad query on the same table, alternating order.
+    let mut samples = [Vec::new(), Vec::new()];
+    let mut m = Matcher::default();
+    let base = Arc::new(root.join("run-9000"));
+    for i in 0..22 {
+        for b in [i % 2, 1 - i % 2] {
+            let q = Query {
+                term: "xlsx".into(),
+                nearby: (b == 1).then(|| base.clone()),
+                ..Default::default()
+            };
+            m.clear();
+            let start = Instant::now();
+            let hits = m.rank(&table, &q, &|| false).unwrap();
+            if i > 0 {
+                samples[b].push(start.elapsed().as_micros());
+            }
+            assert_eq!(hits.len(), 250000);
+            assert_eq!(hits[0] >= 900000 && hits[0] < 900100, b == 1);
+        }
+    }
+    for (i, values) in samples.iter_mut().enumerate() {
+        values.sort_unstable();
+        println!(
+            "nearby={i} hits=250000 median={} p95={} us",
+            values[10], values[19]
+        );
+    }
     println!("snapshot={crc:?}");
     for (name, mut values) in ["save", "load", "refine", "sort"].into_iter().zip(times) {
         values.sort_unstable();

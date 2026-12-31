@@ -35,6 +35,7 @@ pub struct Query {
     pub term: String,
     pub attached: bool,
     pub min_bytes: u64,
+    pub nearby: Option<Arc<PathBuf>>,
     pub sort: Option<(Column, bool)>,
 }
 impl Query {
@@ -110,6 +111,13 @@ impl Matcher {
         }
         let expr = Expr::parse(&text);
         let plain = matches!(expr, Expr::Plain(_));
+        // Normalize once per query. FolderKey already folds each distinct parent.
+        let nearby = q.nearby.as_deref().filter(|_| q.sort.is_none()).map(|p| {
+            normalize(&p.to_string_lossy())
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_owned()
+        });
         let boost = !q.attached && q.sort.is_none() && plain;
         // Scans and cached candidates both visit rows in snapshot order.
         // Within a (rank, length) group that is already the final tie order.
@@ -134,10 +142,11 @@ impl Matcher {
         const BATCH: usize = 512;
         let part = |range: std::ops::Range<usize>| {
             let mut groups =
-                std::collections::BTreeMap::<(priority::Level, u32, u32), Vec<usize>>::new();
+                std::collections::BTreeMap::<(priority::Level, bool, u32, u32), Vec<usize>>::new();
             let mut last = None;
             let mut folder = record::FolderKey::default();
             let mut policy = self.priorities.group("");
+            let mut outside = false;
             let mut visit = |id: usize, e: record::Record<&Block>| {
                 let score = if let Some(expr) = &residual {
                     let Some(score) = expr.score_with(&e, &mut folder) else {
@@ -159,19 +168,26 @@ impl Matcher {
                 let ptr = dir.id();
                 if last != Some(ptr) {
                     last = Some(ptr);
-                    policy = self.priorities.group(folder.get(dir));
+                    let parent = folder.get(dir);
+                    policy = self.priorities.group(parent);
+                    outside = nearby.as_deref().is_some_and(|base| {
+                        !parent
+                            .strip_prefix(base)
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+                    });
                 }
                 let level = policy.level(e.lower());
                 if level == priority::Level::Hide {
                     return;
                 }
                 let key = if q.sort.is_some() {
-                    (priority::Level::Normal, 0, 0)
+                    (priority::Level::Normal, false, 0, 0)
                 } else {
                     let app = boost && e.kind() == Kind::Application;
                     let exact = app && e.lower().get(..e.lower().len() - 4) == Some(text.as_str());
                     (
                         level,
+                        outside,
                         if exact {
                             0
                         } else {
@@ -1459,6 +1475,43 @@ mod tests {
         m.configure(&rules);
         assert_eq!(m.run(&entries, &q).len(), 4);
     }
+    #[test]
+    fn nearby_folder_keeps_all_matches_and_respects_boundaries() {
+        let entries = [
+            r"D:\workshop\item.pdf",
+            r"D:\work\next\item-long.pdf",
+            r"D:\work\item-a.pdf",
+            r"E:\work\item-b.pdf",
+        ]
+        .map(|p| Entry::new(p.into(), false, 1, 10));
+        let mut m = Matcher::default();
+        let mut q = Query {
+            term: "item".into(),
+            nearby: Some(Arc::new("d:/WORK/".into())),
+            ..Default::default()
+        };
+        for attached in [false, true] {
+            q.attached = attached;
+            let hits = m.run(&entries, &q);
+            assert_eq!(hits.len(), 4);
+            assert_eq!(hits[0].title(), "item-a.pdf");
+            assert_eq!(hits[1].title(), "item-long.pdf");
+            assert_eq!(hits[2].title(), "item.pdf");
+        }
+        q.nearby = Some(Arc::new("E:/".into()));
+        assert_eq!(m.run(&entries, &q)[0].title(), "item-b.pdf");
+        q.sort = Some((Column::Name, false));
+        let explicit = m.run(&entries, &q);
+        q.nearby = None;
+        let global = m.run(&entries, &q);
+        assert!(
+            explicit
+                .iter()
+                .map(Hit::path)
+                .eq(global.iter().map(Hit::path))
+        );
+    }
+
     #[test]
     fn launch_ranking_and_picker_isolation() {
         let list = [

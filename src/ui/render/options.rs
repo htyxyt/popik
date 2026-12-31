@@ -243,6 +243,7 @@ fn sidebar(
                     Page::Results => Icon::Search,
                     Page::Folders => Icon::HardDrive,
                     Page::Managers => Icon::Folders,
+                    Page::Exceptions => Icon::Ban,
                     Page::Menu => Icon::Mouse,
                     Page::Favorites => Icon::Star,
                     Page::Commands => Icon::Terminal,
@@ -360,6 +361,7 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
         .children(|ui| {
             if d.page.collection() {
                 let add = match d.page {
+                    Page::Exceptions => Msg::ChooseExe,
                     Page::Commands => Msg::PlusCommand,
                     Page::Folders if d.excluding => Msg::PlusExclude,
                     Page::Folders | Page::Results => Msg::PlusFolder,
@@ -370,6 +372,18 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     ui.button(add.text()).outline().w(139).response(),
                     Target::Add,
                 );
+            }
+            if d.page == Page::Exceptions {
+                let r = ui
+                    .button(Msg::Aim.text())
+                    .icon(Icon::Locate)
+                    .outline()
+                    .w(175)
+                    .response();
+                ev.hand |= r.hovered();
+                if r.pressed() && ui.input().pressed {
+                    ev.action = Some(Target::Aim);
+                }
             }
             if d.page == Page::Results {
                 ev.response(
