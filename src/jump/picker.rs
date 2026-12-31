@@ -7,7 +7,7 @@ use windows_sys::Win32::{
 
 // The window and its address band must still belong to the original process
 // and UI thread when the user acts. HWND values are borrowed, never owned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Picker {
     id: usize,
     band: usize,
@@ -34,9 +34,18 @@ impl Picker {
     // Only query the read-only toolbar of the original address band. Never
     // inspect the filename edit, focus a control or navigate to discover a path.
     pub(crate) fn folder(self) -> Option<std::path::PathBuf> {
+        self.address_labels()?.iter().find_map(|text| {
+            let i = text.find(":\\")?.checked_sub(1)?;
+            crate::providers::local_path(text.get(i..)?)
+        })
+    }
+
+    // Compare the visible address even for virtual folders without a drive path.
+    pub(super) fn address_labels(self) -> Option<Vec<String>> {
         if !self.valid() {
             return None;
         }
+        let mut labels = Vec::new();
         for child in dialog::children(self.band as HWND) {
             if class(child) != "ToolbarWindow32" || unsafe { IsWindowVisible(child) } == 0 {
                 continue;
@@ -44,22 +53,24 @@ impl Picker {
             let mut buf = [0u16; 4096];
             let n = dialog::send(child, WM_GETTEXT, buf.len(), buf.as_mut_ptr() as isize)?;
             if n >= buf.len() - 1 {
-                continue;
+                return None;
             }
-            let text = String::from_utf16(&buf[..n]).ok()?;
-            if let Some(i) = text.find(":\\").and_then(|i| i.checked_sub(1))
-                && let Some(path) = text.get(i..).and_then(crate::providers::local_path)
-                && self.valid()
-            {
-                return Some(path);
+            if n > 0 {
+                labels.push(String::from_utf16(&buf[..n]).ok()?);
             }
         }
-        None
+        (!labels.is_empty() && self.valid()).then_some(labels)
     }
     pub(crate) fn can_open(self) -> bool {
         self.open.is_some()
     }
     pub(crate) fn detect(h: HWND) -> Option<Self> {
+        let mut p = Self::navigation_target(h)?;
+        p.open = open_controls(h);
+        p.valid().then_some(p)
+    }
+
+    pub(super) fn navigation_target(h: HWND) -> Option<Self> {
         let band = dialog::address(h)?;
         let mut pid = 0;
         // Win32 fills the local PID, no references retained.
@@ -69,9 +80,13 @@ impl Picker {
             band: band as usize,
             pid,
             tid,
-            open: open_controls(h),
+            open: None,
         };
         p.valid().then_some(p)
+    }
+
+    pub(super) fn band(self) -> HWND {
+        self.band as HWND
     }
 
     pub(crate) fn valid(self) -> bool {
@@ -173,4 +188,42 @@ fn open_controls(h: HWND) -> Option<(usize, usize)> {
             .iter()
             .any(|s| title.contains(s)))
     .then_some(pair)
+}
+
+#[test]
+fn first_open_and_return_with_reused_handles() {
+    let mut v = super::Visits::default();
+    let first = Path::new(r"D:\one");
+    let second = Path::new(r"D:\two");
+    let a = Picker {
+        id: 1,
+        band: 2,
+        pid: 3,
+        tid: 4,
+        open: None,
+    };
+    let b = Picker {
+        id: 5,
+        band: 6,
+        ..a
+    };
+    assert!(v.should_jump(a, first));
+    v.seen.insert(a, (v.visits, first.into()));
+    assert!(!v.should_jump(a, first));
+    assert!(v.should_jump(a, second));
+    // Reusing the top-level HWND must not inherit another picker's history.
+    for replacement in [
+        b,
+        Picker { band: 7, ..a },
+        Picker { tid: 8, ..a },
+        Picker { pid: 9, ..a },
+    ] {
+        assert!(v.should_jump(replacement, first));
+    }
+    v.visit(9);
+    assert!(v.should_jump(a, first));
+    assert!(v.should_jump(b, first));
+    v.seen.insert(b, (v.visits, first.into()));
+    assert!(!v.should_jump(b, first));
+    assert!(v.should_jump(a, first));
 }

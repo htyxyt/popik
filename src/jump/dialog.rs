@@ -50,7 +50,16 @@ pub(super) fn address(dialog: HWND) -> Option<HWND> {
     if view { band } else { None }
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEXT_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn send(h: HWND, msg: u32, w: usize, l: isize) -> Option<usize> {
+    #[cfg(test)]
+    if msg == WM_SETTEXT {
+        TEXT_WRITES.set(TEXT_WRITES.get() + 1);
+    }
     let mut r = 0;
     (unsafe { SendMessageTimeoutW(h, msg, w, l, SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &mut r) } != 0)
         .then_some(r)
@@ -155,7 +164,11 @@ pub(super) fn navigate_folder(
                 }
                 continue;
             }
-            if send(edit, WM_SETTEXT, 0, wide.as_ptr() as isize) != Some(1) {
+            if !current()
+                || focus(dialog) != edit
+                || IsChild(band, edit) == 0
+                || send(edit, WM_SETTEXT, 0, wide.as_ptr() as isize) != Some(1)
+            {
                 return false;
             }
             let mut check = vec![0u16; wide.len() + 1];
@@ -544,6 +557,33 @@ pub(crate) mod tests {
                         );
                         let mut visits = super::super::Visits::default();
                         visits.dispatch(manager, &managers, || true);
+                        // The dialog stays foreground throughout a slow source read.
+                        // A completed manual change must win even without a focus event.
+                        let manual = initial_path.join("assets");
+                        let mut changed = false;
+                        let stale = visits.dispatch_resolved(
+                            h,
+                            &managers,
+                            || true,
+                            |_, _| {
+                                changed = picker_info.apply(&manual, false, || true)
+                                    && check_picker(h, &manual);
+                                TEXT_WRITES.set(0);
+                                Some(target.clone())
+                            },
+                        );
+                        if !changed || stale || TEXT_WRITES.get() != 0 || !check_picker(h, &manual)
+                        {
+                            eprintln!("manual change={changed}, obsolete navigation sent={stale}");
+                            PostMessageW(h, WM_CLOSE, 0, 0);
+                            return false;
+                        }
+                        if !picker_info.apply(&initial_path, false, || true)
+                            || !check_picker(h, &initial_path)
+                        {
+                            PostMessageW(h, WM_CLOSE, 0, 0);
+                            return false;
+                        }
                         let mut policy = crate::settings::Settings::default();
                         policy
                             .jump_exceptions
@@ -603,6 +643,21 @@ pub(crate) mod tests {
                         let skipped =
                             !visits.dispatch(h, &disabled, || true) && check_picker(h, &target);
                         visits.dispatch(other, &managers, || true);
+                        let active = std::cell::Cell::new(true);
+                        TEXT_WRITES.set(0);
+                        let late = visits.dispatch_resolved(
+                            h,
+                            &managers,
+                            || active.get(),
+                            |id, _| {
+                                active.set(id != other as usize);
+                                Some(initial_path.clone())
+                            },
+                        );
+                        let canceled = !active.get()
+                            && !late
+                            && TEXT_WRITES.get() == 0
+                            && check_picker(h, &target);
                         let cross = visits.dispatch(h, &managers, || true)
                             && check_picker(h, &initial_path);
                         visits.dispatch(manager, &managers, || true);
@@ -612,7 +667,7 @@ pub(crate) mod tests {
                             visits.dispatch(h, &managers, || true) && check_picker(h, &target);
                         DestroyWindow(other);
                         DestroyWindow(manager);
-                        sent && !repeated && switched && skipped && cross && last
+                        sent && !repeated && switched && skipped && canceled && cross && last
                     } else {
                         let mut visits = super::super::Visits::default();
                         let request = |id, switch| {

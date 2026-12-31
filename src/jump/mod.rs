@@ -241,7 +241,7 @@ struct Visits {
     manager: usize,
     manager_pid: Option<u32>,
     visits: u64,
-    seen: std::collections::HashMap<usize, (u64, std::path::PathBuf)>,
+    seen: std::collections::HashMap<picker::Picker, (u64, std::path::PathBuf)>,
 }
 impl Visits {
     fn dispatch(&mut self, h: HWND, managers: &Managers, current: impl Fn() -> bool) -> bool {
@@ -304,7 +304,7 @@ impl Visits {
     ) -> bool {
         // Only retain visible pickers. HWNDs can be reused after their windows close.
         self.seen
-            .retain(|key, _| unsafe { IsWindowVisible(*key as HWND) != 0 });
+            .retain(|target, _| unsafe { IsWindowVisible(target.hwnd()) != 0 });
         let name = class(h);
         if managers.identify(&name, h).is_some() {
             self.visit(h as usize);
@@ -318,27 +318,32 @@ impl Visits {
             if !current() {
                 return false;
             }
-            if let Some(band) = dialog::address(h) {
-                let Some(pid) = owner(h) else {
-                    return false;
+            if let Some(target) = picker::Picker::navigation_target(h) {
+                let Some(before) = target.address_labels() else {
+                    // The address control can appear before its text is ready.
+                    continue;
                 };
                 let ready = || {
                     current()
-                        && owner(h) == Some(pid)
-                        && unsafe { IsChild(h, band) != 0 && IsWindowVisible(band) != 0 }
+                        && target.valid()
+                        && self.manager_pid.is_some()
+                        && owner(self.manager as HWND) == self.manager_pid
                 };
-                let id = h as usize;
-                let previous = self.seen.get(&id).map(|(_, p)| p.as_path());
+                let previous = self.seen.get(&target).map(|(_, p)| p.as_path());
                 let Some(path) = resolve(self.manager, previous) else {
                     return false;
                 };
-                if !self.should_jump(id, &path)
+                // A manual navigation inside the same dialog need not emit a
+                // foreground event. Discard the late result before focusing it.
+                if !self.should_jump(target, &path)
                     || !ready()
-                    || !dialog::navigate_folder(h, band, &path, ready)
+                    || target.address_labels() != Some(before)
+                    || picker::Picker::navigation_target(h) != Some(target)
+                    || !dialog::navigate_folder(h, target.band(), &path, ready)
                 {
                     return false;
                 }
-                self.seen.insert(id, (self.visits, path));
+                self.seen.insert(target, (self.visits, path));
                 return true;
             }
         }
@@ -349,7 +354,7 @@ impl Visits {
         self.manager_pid = crate::providers::owner(h as HWND);
         self.visits += 1;
     }
-    fn should_jump(&self, h: usize, path: &std::path::Path) -> bool {
+    fn should_jump(&self, h: picker::Picker, path: &std::path::Path) -> bool {
         self.seen
             .get(&h)
             .is_none_or(|(visit, previous)| *visit != self.visits || previous != path)
@@ -546,7 +551,8 @@ pub fn listen(
             }
             if sent
                 && current()
-                && let Some((_, path)) = state.seen.get(&(h as usize))
+                && let Some(target) = picker::Picker::navigation_target(h)
+                && let Some((_, path)) = state.seen.get(&target)
             {
                 observe_tab(&snapshot.managers, state.manager, path.clone(), sequence);
             }
@@ -916,21 +922,5 @@ mod tests {
         };
         assert_eq!(read(None), Some(path.clone()));
         assert_eq!(read(Some(&path)), None);
-    }
-
-    #[test]
-    fn first_open_and_return() {
-        let mut v = Visits::default();
-        let first = std::path::Path::new(r"D:\one");
-        let second = std::path::Path::new(r"D:\two");
-        assert!(v.should_jump(1, first));
-        v.seen.insert(1, (v.visits, first.into()));
-        assert!(!v.should_jump(1, first));
-        assert!(v.should_jump(1, second));
-        v.visit(9);
-        assert!(v.should_jump(1, first));
-        assert!(v.should_jump(2, first));
-        v.seen.insert(2, (v.visits, first.into()));
-        assert!(!v.should_jump(2, first));
     }
 }

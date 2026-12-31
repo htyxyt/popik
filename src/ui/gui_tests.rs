@@ -12,6 +12,7 @@ const REFRESH: usize = 101;
 const ACTIVATE: usize = 102;
 const PRESS: usize = 103;
 const EMPTY_DOWN: usize = 104;
+const BOUND_PICKER: usize = 105;
 const ORIGINAL: &str = r"D:\alpha\report.txt";
 thread_local! {
     static ACTIVATION: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
@@ -94,6 +95,7 @@ fn hotkey_param(mods: u32, vk: u16) -> isize {
 
 pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
     match cmd {
+        BOUND_PICKER => ui(|u| u.dock.as_ref().map_or(0, |d| d.picker.hwnd() as isize)),
         PRESS if l == 0 => {
             ACTIVATION.set(Some(0));
             let y = ui(|u| u.layout.top + u.layout.row / 2);
@@ -628,6 +630,10 @@ fn attached_picker() {
             .unwrap();
             dlg.SetFolder(&initial).unwrap();
             if std::env::var_os("POPIK_CANCEL_PICKER").is_some() {
+                if std::env::var_os("POPIK_SECOND_PICKER").is_some() {
+                    dlg.SetTitle(windows::core::w!("Popik second open"))
+                        .unwrap();
+                }
                 // Keep a real owner behind the modal picker, like a document window.
                 let host = CreateWindowExW(
                     0,
@@ -852,6 +858,39 @@ fn attached_picker() {
             wait(|| rect(h).left != old.left);
             assert!((rect(h).left - rect(picker).left).abs() <= 2);
             assert_eq!(get(25), 1, "default folder menu binding");
+            // Two independent host processes on this desktop. Only the foreground
+            // signal is simulated. Both dialogs and their address controls are real.
+            let mut second = command
+                .env("POPIK_CANCEL_PICKER", "1")
+                .env("POPIK_SECOND_PICKER", "1")
+                .spawn()
+                .unwrap();
+            command
+                .env_remove("POPIK_CANCEL_PICKER")
+                .env_remove("POPIK_SECOND_PICKER");
+            let mut other = null_mut();
+            wait(|| {
+                other = FindWindowW(w!("#32770"), w!("Popik second open"));
+                crate::providers::owner(other) == Some(second.id())
+                    && Picker::detect(other).is_some()
+            });
+            let mut close_other = Closer(other);
+            let second_target = Picker::detect(other).unwrap();
+            let old_target = Picker::detect(picker).unwrap();
+            assert_eq!(front(other), 1);
+            assert_eq!(get(BOUND_PICKER), other as isize);
+            assert!(!old_target.apply(&sub, false, || get(BOUND_PICKER) == picker as isize));
+            let start = std::env::current_dir().unwrap();
+            assert!(check_picker(picker, &start) && check_picker(other, &start));
+            assert_eq!(front(picker), 1);
+            assert_eq!(get(BOUND_PICKER), picker as isize);
+            PostMessageW(other, WM_CLOSE, 0, 0);
+            wait(|| second.try_wait().unwrap().is_some());
+            close_other.0 = null_mut();
+            assert!(second.wait().unwrap().success());
+            assert!(!second_target.valid());
+            assert!(!second_target.apply(&sub, false, || true));
+            assert!(old_target.valid());
             assert_eq!(front(null_mut()), 0);
             assert_eq!(get(25), 0, "released outside a picker");
             assert_eq!(IsWindowVisible(h), 0);
