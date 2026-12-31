@@ -46,7 +46,7 @@ Both license texts are embedded in the EXE. To read them offline, select **Setti
 | Open a spreadsheet | Press `Alt + F`, type part of the name, select a result with ↑ ↓ and press `Enter`. For Chinese names such as 实验数据, try `sysj` or `shiyanshuju` |
 | Go to the containing folder | Press `Ctrl + Enter` on a result. To copy its path, press `Ctrl + Shift + C` |
 | Save a document in the folder you were browsing | Open the folder in your file manager, switch back to your editor and choose Save As. Popik tries to take the Windows dialog there |
-| Choose among open folders | Press `Ctrl + G` in a standard file dialog to choose an open folder or a favorite |
+| Choose among open folders | Open the folder menu (default `Ctrl + G`) in a standard file dialog to choose an open folder or a favorite |
 
 On first launch Popik gives Desktop, Downloads, Documents and Start menu folders an early pass, then fills in eligible internal fixed drives in batches. **You can search while indexing continues.** A full scan may take several minutes on a mechanical disk with many folders.
 
@@ -82,9 +82,11 @@ You can also type directly below the dialog. Here, pinyin initials, a file exten
 
 When you switch quickly between file managers, Popik follows only the last window you used. It skips automatic navigation if the lookup times out, the active path is ambiguous or you are editing the dialog's address bar.
 
-`Ctrl + G` shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended at the end. Click a folder or use the Up and Down arrow keys and press `Enter`. If a manager exposes only short tab names, visit the tab and wait for the address bar to update. Some custom tabs cannot be identified. See [file manager support](FILE_MANAGERS.md#支持范围). With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
+Change the default `Ctrl + G` in **Settings → Actions → Shortcuts → Show folder menu**. Once saved, the new shortcut works in both the file dialog and its companion search box.
 
-To keep an app’s default folder, open **Settings → Excluded apps**. Drag the crosshair onto its window or click **Choose EXE**. Check the executable path and click **Save**. A matching full path disables automatic navigation for that app. Companion search and `Ctrl + G` stay available. Remove the entry and save to restore automatic navigation. [View Excluded apps](assets/screenshots/jump-exceptions-en.png).
+The folder menu shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended at the end. Click a folder or use the Up and Down arrow keys and press `Enter`. If a manager exposes only short tab names, visit the tab and wait for the address bar to update. Some custom tabs cannot be identified. See [file manager support](FILE_MANAGERS.md#支持范围). With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
+
+To keep an app’s default folder, open **Settings → Excluded apps**. Drag the crosshair onto its window or click **Choose EXE**. Check the executable path and click **Save**. A matching full path disables automatic navigation for that app. Companion search and the folder menu stay available. Remove the entry and save to restore automatic navigation. [View Excluded apps](assets/screenshots/jump-exceptions-en.png).
 
 <details>
 <summary>13 supported file managers and tab support</summary>
@@ -92,7 +94,7 @@ To keep an app’s default folder, open **Settings → Excluded apps**. Drag the
 Supported sources include File Explorer, Arke, Total Commander, Directory Opus, Explorer++, xplorer², Files, OneCommander, FreeCommander XE, XYplorer, Double Commander, Q-Dir and Pulse. Each can be disabled independently in **Settings → File managers**.
 
 - Popik can follow window switches. Following a tab switch in the same window was also verified in all 12 third-party managers. Native Windows 11 tabs remain unverified.
-- `Ctrl + G` can list background folders directly in Arke, Directory Opus (standard installation at normal privileges) and Pulse. File Explorer lists the folder views Windows exposes.
+- The folder menu can list background folders directly in Arke, Directory Opus (standard installation at normal privileges) and Pulse. File Explorer lists the folder views Windows exposes.
 - Visit tabs first in Files, Explorer++, Q-Dir, Total Commander and Double Commander. OneCommander, FreeCommander XE, XYplorer and xplorer² usually expose only the current folder of each window.
 - Enable **Show current directory in the main window title bar** in Double Commander. In FreeCommander XE, set **Main window title** to `[path]`.
 - Some managers require a visible address bar or a specific title format. Custom pickers, virtual folders and windows at different privilege levels may not work. See [file manager setup and limitations (Chinese)](FILE_MANAGERS.md).
@@ -187,7 +189,7 @@ With results visible, use `Ctrl + Home` / `Ctrl + End` to move to the beginning 
 
 In **Settings → Actions → Shortcuts**, you can change the keys for toggling search, locating the parent folder, favorites, renaming, copying paths, the folder menu, Settings, properties and the result menu. Click a binding, press the new keys and select **Save**. Press `Esc` to cancel recording. Fixed shortcuts appear below. Only the search toggle is global. Popik temporarily registers the folder menu shortcut in supported file dialogs. This guide shows the defaults.
 
-Press `Esc` in the companion search box or the Open or Save As dialog to cancel the dialog. The companion waits for you to release the key. If you switch windows while holding it, the dialog stays open. If the `Ctrl + G` menu is open, press `Esc` once to close the menu and again to cancel the dialog.
+Press `Esc` in the companion search box or the Open or Save As dialog to cancel the dialog. The companion waits for you to release the key. If you switch windows while holding it, the dialog stays open. If the folder menu is open, press `Esc` once to close the menu and again to cancel the dialog.
 
 <details>
 <summary>Shortcut settings</summary>
