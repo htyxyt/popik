@@ -268,7 +268,7 @@ Windows, program folders, ProgramData, AppData, Windows.old and ordinary names s
 
 ![Per-folder update schedules](assets/screenshots/index-en.png)
 
-![Result priority settings](assets/screenshots/priorities.png)
+![Minimum file size and path priorities](assets/screenshots/priorities-en.png)
 
 - Automatic updates use local change notifications where supported. For removable drives, use manual updates and wait for active scans to finish before ejecting.
 - Startup restores a valid snapshot. Hiding search releases drawing resources and keeps the index available. Normal checks and saves allow searches. Background updates coalesce while you type. If a selection disappears, Popik asks you to select again.

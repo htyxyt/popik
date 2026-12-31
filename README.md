@@ -269,7 +269,7 @@ cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --noc
 
 ![为收录目录设置更新间隔](assets/screenshots/intervals.png)
 
-![调整结果优先级](assets/screenshots/priorities.png)
+![最小文件大小和路径优先级](assets/screenshots/priorities.png)
 
 - 适用的本地固定盘使用目录变更通知。可移动盘建议选手动更新，拔盘前请等正在执行的扫描结束。
 - 启动时复用有效缓存。收起主搜索时释放绘图资源，保留内存索引，下次唤醒无需重新加载。日常核对与写盘期间仍可搜索。连续打字时合并后台更新引起的重复排序。原结果移动时尽量保留选择，无法确认原项时提示重新选择，避免按回车打开其他文件。
