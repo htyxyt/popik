@@ -28,7 +28,7 @@ Popik 使用 Rust、[CPUI](https://github.com/DEEIX-AI/cpui) 和 Win32 开发，
 
 Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [100 万条合成记录的测试](#性能实测)中，唤起主窗口的中位耗时为 **2.40 ms**。
 
-**0.7.0 更新**　搜索、伴随窗口和设置已切换到 CPUI。现在可以[拖动命令定制右键菜单](#自定义右键菜单)，在索引管理页直接设置每个目录的更新频率，也可以按 `Ctrl + G` 在伴随搜索栏旁选择目录。
+**0.7.6 更新**　快速切换文件管理器或标签后，切回对话框会重新核对最后使用的目录。`Ctrl + G` 先显示可用目录和收藏，再补充后台标签。查看[各管理器的支持范围](FILE_MANAGERS.md#支持范围)。
 
 ## 快速上手
 
@@ -37,7 +37,7 @@ Windows x64 提供两种下载方式，任选其一。两者使用完全相同�
 | 下载 | 使用方法 |
 | --- | --- |
 | [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | 保存到可写目录，双击即可运行 |
-| [完整 ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.0/Popik-v0.7.0-win-x64.zip) | 解压后运行 `Popik.exe`，另含 `LICENSE` 和 `THIRD_PARTY_NOTICES.txt` |
+| [完整 ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.6/Popik-v0.7.6-win-x64.zip) | 解压后运行 `Popik.exe`，另含 `LICENSE` 和 `THIRD_PARTY_NOTICES.txt` |
 
 两份许可文本也已嵌入 EXE。在程序目录打开 PowerShell，运行 `.\Popik.exe --licenses` 即可查看。这个命令不启动索引。
 
@@ -74,17 +74,17 @@ Windows x64 提供两种下载方式，任选其一。两者使用完全相同�
 
 快速切换多个管理器时，Popik 只跟随最后使用的窗口。如果读取超时、活动路径不明确，或你正在编辑对话框的地址栏，Popik 会跳过这次自动跳转。
 
-`Ctrl + G` 列出来源和路径，相同目录合并显示。先显示已读取的目录和收藏，较慢的标签页会追加到末尾。单击目录即可跳转，也可以用上下方向键选中后按 `Enter`。有些管理器只提供标签短名称，先访问一次对应标签，等地址栏更新后再试。具体支持范围见[文件管理器说明](FILE_MANAGERS.md#标签页与活动路径)。伴随搜索可见时，菜单贴着搜索栏展开，空间不足时会避让。关闭伴随搜索后，同样的无阴影菜单会在对话框附近展开。选择目录不会提交文件。自动跳转可以从托盘菜单暂停。
+`Ctrl + G` 列出来源和路径，相同目录合并显示。先显示已读取的目录和收藏，较慢的标签页会追加到末尾。单击目录即可跳转，也可以用上下方向键选中后按 `Enter`。有些管理器只提供标签短名称，先访问一次对应标签，等地址栏更新后再试。具体支持范围见[文件管理器说明](FILE_MANAGERS.md#支持范围)。伴随搜索可见时，菜单贴着搜索栏展开，空间不足时会避让。关闭伴随搜索后，同样的无阴影菜单会在对话框附近展开。选择目录不会提交文件。自动跳转可以从托盘菜单暂停。
 
 <details>
 <summary>支持的 13 款文件管理器与标签页范围</summary>
 
 支持 Windows 文件资源管理器、Arke、Total Commander、Directory Opus、Explorer++、xplorer²、Files、OneCommander、FreeCommander XE、XYplorer、Double Commander、Q-Dir 和 Pulse。可在 **设置 → 文件管理器** 中逐项开关。
 
-- Arke 可列出所有文件夹标签和分栏。资源管理器按系统公开的标签列出。Q-Dir、Directory Opus 可列出可读窗格，Total Commander 可列出源面板和目标面板。Pulse 可列出共享数据中标记为打开的目录。
-- 对 Files、OneCommander、Explorer++ 等管理器，Popik 尝试读取标签公开的完整路径。只显示短名称的标签，可能要先切到该标签一次。重名或无法核对的标签可能不显示。
+- 切换窗口后可自动跟随。12 款第三方管理器也已验证同一窗口切换标签后的跟随。Windows 11 原生标签页待验证。
+- `Ctrl + G` 可直接列出 Arke、Directory Opus（普通权限下的标准安装）和 Pulse 提供的后台目录。资源管理器按 Windows 提供的文件夹视图列出。
+- Files、Explorer++、Q-Dir、Total Commander 和 Double Commander 的后台标签通常要先访问一次。OneCommander、FreeCommander XE、XYplorer 和 xplorer² 通常只能列出各窗口的当前目录。
 - Double Commander 需要开启“在主窗口标题栏显示当前目录”，FreeCommander XE 需要把主窗口标题设为 `[path]`。
-- 同一窗口切换标签页已在 Arke 和 Explorer++ 实测。多栏切换已在 Q-Dir 四栏及 Arke、Directory Opus、Double Commander、FreeCommander XE 双栏实测。
 - 部分管理器需要调整标题或地址栏。应用自绘的选择器、虚拟目录、不同权限级别的窗口可能无法跟随。详见[文件管理器设置与兼容说明](FILE_MANAGERS.md)。
 
 </details>

@@ -28,7 +28,7 @@ Built with Rust, [CPUI](https://github.com/DEEIX-AI/cpui) and Win32, Popik runs 
 
 Popik supports [13 file managers](FILE_MANAGERS.md). In a [test with one million synthetic entries](#performance), main search opened in **2.40 ms** at the median.
 
-**New in 0.7.0**　CPUI now renders search, the companion and settings. You can [drag commands to customize the context menu](#customize-the-context-menu), set each folder’s update schedule directly in Indexing and press `Ctrl + G` to choose a folder beside the companion search bar.
+**New in 0.7.6**　When you return to a file dialog after switching tabs or file managers, Popik rechecks the last folder you used. `Ctrl + G` shows available folders and favorites first, then adds more tabs as they become available. See [support by file manager](FILE_MANAGERS.md#支持范围).
 
 ## Quick start
 
@@ -37,7 +37,7 @@ Choose either download for Windows x64. Both contain the same executable.
 | Download | How to use it |
 | --- | --- |
 | [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | Save it in a writable folder and double-click to run |
-| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.0/Popik-v0.7.0-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
+| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.6/Popik-v0.7.6-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
 
 Both license texts are embedded in the EXE. Run `.\Popik.exe --licenses` in PowerShell from the program folder to read them without starting the indexer. Change the interface language in the Settings sidebar.
 
@@ -74,17 +74,17 @@ You can also type directly below the dialog. Here, pinyin initials, a file exten
 
 When you switch quickly between file managers, Popik follows only the last window you used. It skips automatic navigation if the lookup times out, the active path is ambiguous or you are editing the dialog's address bar.
 
-`Ctrl + G` shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended at the end. Click a folder or use the Up and Down arrow keys and press `Enter`. If a manager exposes only short tab names, visit the tab and wait for the address bar to update. Some custom tabs cannot be identified. See [file manager support](FILE_MANAGERS.md#标签页与活动路径). With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
+`Ctrl + G` shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended at the end. Click a folder or use the Up and Down arrow keys and press `Enter`. If a manager exposes only short tab names, visit the tab and wait for the address bar to update. Some custom tabs cannot be identified. See [file manager support](FILE_MANAGERS.md#支持范围). With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
 
 <details>
 <summary>13 supported file managers and tab support</summary>
 
 Supported sources include File Explorer, Arke, Total Commander, Directory Opus, Explorer++, xplorer², Files, OneCommander, FreeCommander XE, XYplorer, Double Commander, Q-Dir and Pulse. Each can be disabled independently in **Settings → File managers**.
 
-- Arke can list all folder tabs and panes. File Explorer lists the tabs exposed by Windows. Q-Dir and Directory Opus can list readable panes, Total Commander can list source and target panels, and Pulse can list folders marked as open.
-- Popik also checks for full paths on tabs in Files, OneCommander, Explorer++ and other managers. You may need to visit a tab first if it only shows a folder name. Ambiguous or unverified tabs may be omitted.
+- Popik can follow window switches. Following a tab switch in the same window was also verified in all 12 third-party managers. Native Windows 11 tabs remain unverified.
+- `Ctrl + G` can list background folders directly in Arke, Directory Opus (standard installation at normal privileges) and Pulse. File Explorer lists the folder views Windows exposes.
+- Visit tabs first in Files, Explorer++, Q-Dir, Total Commander and Double Commander. OneCommander, FreeCommander XE, XYplorer and xplorer² usually expose only the current folder of each window.
 - Enable **Show current directory in the main window title bar** in Double Commander. In FreeCommander XE, set **Main window title** to `[path]`.
-- Same-window tab switching has been tested in Arke and Explorer++. Pane tests covered four panes in Q-Dir and two panes in Arke, Directory Opus, Double Commander and FreeCommander XE.
 - Some managers require a visible address bar or a specific title format. Custom pickers, virtual folders and windows at different privilege levels may not work. See [file manager setup and limitations (Chinese)](FILE_MANAGERS.md).
 
 </details>
