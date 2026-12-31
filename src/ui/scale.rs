@@ -92,7 +92,7 @@ pub(super) unsafe fn apply(next: i32) {
     }
 }
 
-// Settings shrink proportionally on short screens. Keep their native editor
+// Settings reflow first and scale only below the minimum layout. Keep the editor
 // aligned with CPUI and the hit testing transform, without resetting IME text.
 pub(super) unsafe fn controls() {
     let (edit, field, l, prefs, rename, form) = ui(|u| {
@@ -109,7 +109,7 @@ pub(super) unsafe fn controls() {
     });
     let scale = |v: i32| {
         if prefs {
-            (v * l.width * dpi() + OPTIONS_W * 48) / (OPTIONS_W * 96)
+            (v as f32 * l.frame.scale(l.width) * dpi() as f32 / 96.).round() as i32
         } else {
             px(v)
         }
@@ -139,9 +139,9 @@ pub(super) unsafe fn controls() {
     if form {
         MoveWindow(
             field,
-            scale(LEFT + 18),
+            scale(l.frame.left() + 18),
             scale(EDIT_Y + 8),
-            scale(RIGHT - LEFT - 36),
+            scale(l.frame.right() - l.frame.left() - 36),
             scale(32),
             1,
         );
@@ -162,6 +162,17 @@ fn conversions_and_companions() {
             assert_eq!(dip(px(i)), i);
         }
         assert!(px(fit(1918)) <= 1918);
+        for (w, h) in [(1920, 1032), (1366, 720), (3840, 2100), (1024, 720)] {
+            let layout = Layout::measure(Mode::Quick, true, 0, true, (fit(w), fit(h)), (0, 0));
+            assert!(px(layout.width) <= w && px(layout.height) <= h);
+            let frame = layout.frame;
+            assert!(frame.right() - frame.left() >= 662);
+            let factor = frame.scale(layout.width);
+            assert!((frame.height as f32 * factor - layout.height as f32).abs() < 2.);
+            if fit(w) >= 900 && fit(h) >= 512 {
+                assert_eq!(factor, 1.);
+            }
+        }
         companion::fits_work_area_and_keeps_buttons_clear();
     }
     CURRENT.set(old);

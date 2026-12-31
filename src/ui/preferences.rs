@@ -1,5 +1,4 @@
 use super::*;
-use crate::i18n::Language;
 use crate::settings::Settings;
 use std::path::PathBuf;
 pub(super) struct Form {
@@ -10,7 +9,9 @@ pub(super) struct Form {
 #[derive(Default)]
 pub(super) struct Draft {
     pub data: Settings,
-    pub language_focus: Option<usize>,
+    pub frame: SettingsFrame,
+    pub sample: Vec<settings::MenuCommand>,
+    pub sample_type: Option<String>,
     pub form: Option<Form>,
     pub recording: Option<usize>,
     pub companion: bool,
@@ -25,20 +26,10 @@ pub(super) struct Draft {
     pub error: Option<&'static str>,
 }
 impl Draft {
-    pub fn language_rows(&self) -> Option<(i32, std::ops::Range<usize>)> {
-        let focus = self.language_focus?;
-        let count = Language::ALL.len().min(LANG_VISIBLE);
-        let first = focus
-            .saturating_sub(count / 2)
-            .min(Language::ALL.len() - count);
-        Some((LANG_Y - 10 - LANG_ROW * count as i32, first..first + count))
-    }
-    pub fn step_language(&mut self, by: i32) {
-        if let Some(i) = &mut self.language_focus {
-            *i = i
-                .saturating_add_signed(by as isize)
-                .min(Language::ALL.len() - 1);
-        }
+    pub fn menu(&self) -> settings::ResultMenu {
+        let mut menu = self.data.result_menu.clone();
+        menu.include(&self.sample);
+        menu
     }
     pub fn favorites(&self) -> impl Iterator<Item = (usize, &crate::favorites::Favorite)> {
         self.data
@@ -96,21 +87,26 @@ impl Draft {
             Page::Behavior => WINDOW_ROWS.len(),
             Page::Commands => self.data.commands.0.len(),
             Page::Keys => keys::LABELS.len(),
+            Page::Menu => self.menu().0.len(),
         }
     }
     pub fn viewport(&self) -> (i32, i32, i32) {
-        match self.page {
+        let (top, row, h) = match self.page {
+            Page::Menu => (126, 49, 441),
             Page::Managers => (MANAGER_TOP, MANAGER_ROW, 444),
             Page::Folders => (INDEX_TOP, INDEX_ROW, INDEX_ROW * 5),
             _ => (LIST_TOP, LIST_ROW, 404),
-        }
+        };
+        (top, row, h - self.frame.short() + 84 - self.frame.footer())
     }
     pub fn limit(&self) -> i32 {
         let (_, row, height) = self.viewport();
         (self.count() as i32 * row - height).max(0)
     }
     pub fn wheel(&mut self, delta: i32) -> bool {
-        if self.form.is_some() || !(self.page.collection() || self.page == Page::Managers) {
+        if self.form.is_some()
+            || !(self.page.collection() || matches!(self.page, Page::Managers | Page::Keys))
+        {
             return false;
         }
         self.goal = (self.goal - delta).clamp(0, self.limit());
@@ -138,16 +134,9 @@ impl Draft {
             self.goal = 0;
             self.scroll_y = 0;
         }
-        self.language_focus = None;
-        if t == Target::DismissLanguage {
-            return;
-        }
         self.error = None;
         self.recording = None;
         match t {
-            Target::LanguageMenu => {
-                self.language_focus = Language::ALL.iter().position(|&l| l == self.data.language);
-            }
             Target::Language(language) => {
                 self.data.language = language;
                 crate::i18n::set(language);
@@ -218,6 +207,25 @@ impl Draft {
                 self.data.priorities = Default::default();
                 self.focus = 0;
                 self.step(0);
+            }
+            Target::MenuFocus(i) if self.page == Page::Menu && i < self.count() => self.focus = i,
+            Target::DropCommand(i, p, slot) if self.page == Page::Menu && i < self.count() => {
+                let mut m = self.menu();
+                self.focus = m.relocate(i, p, slot);
+                m.0.truncate((self.focus + 1).max(
+                    self.data.result_menu.0.len() + usize::from(i >= self.data.result_menu.0.len()),
+                ));
+                self.data.result_menu = m;
+            }
+            Target::Shift(i, down) if self.page == Page::Menu && i < self.count() => {
+                let mut m = self.menu();
+                self.focus = m.shift(i, down);
+                m.0.truncate((self.focus.max(i) + 1).max(self.data.result_menu.0.len()));
+                self.data.result_menu = m;
+            }
+            Target::Reset if self.page == Page::Menu => {
+                self.data.result_menu = Default::default();
+                self.focus = 0;
             }
             Target::Reset => self.data.keys = Default::default(),
             Target::Remove(i) if self.page == Page::Commands && i < self.count() => {
@@ -314,7 +322,7 @@ pub(super) fn add(h: HWND, file_rule: bool) {
         )
     });
     // The modal picker pumps messages. Do not hold RefCell borrows across Show.
-    let result = pick(h, folders, favorite, false, excluding, priority);
+    let result = pick(h, folders, favorite, false, excluding, priority, false);
     ui(|u| {
         u.picking = false;
         if let Some(d) = u.preferences.as_mut() {
@@ -334,6 +342,7 @@ fn pick(
     program: bool,
     excluding: bool,
     priority: bool,
+    sample: bool,
 ) -> windows::core::Result<Option<PathBuf>> {
     use windows::{
         Win32::{
@@ -349,7 +358,22 @@ fn pick(
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         let mut flags =
             picker.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT | FOS_NOCHANGEDIR;
-        if priority {
+        if sample {
+            if folders {
+                flags |= FOS_PICKFOLDERS;
+            }
+            picker.SetTitle(windows::core::PCWSTR(
+                wide(
+                    if folders {
+                        crate::i18n::Msg::SampleDir
+                    } else {
+                        crate::i18n::Msg::SampleFile
+                    }
+                    .text(),
+                )
+                .as_ptr(),
+            ))?;
+        } else if priority {
             if folders {
                 flags |= FOS_PICKFOLDERS;
             }
@@ -389,7 +413,7 @@ pub(super) unsafe fn form(h: HWND, t: Target) {
     let field = ui(|u| u.keyword);
     if t == Target::Browse {
         ui(|u| u.picking = true);
-        let result = pick(h, false, false, true, false, false);
+        let result = pick(h, false, false, true, false, false, false);
         ui(|u| {
             u.picking = false;
             let d = u.draft();
@@ -449,20 +473,6 @@ pub(super) unsafe fn form(h: HWND, t: Target) {
         SendMessageW(field, EM_SETSEL, 0, -1);
     }
     InvalidateRect(h, null_mut(), 0);
-}
-
-#[test]
-fn language_selector_closes_without_selecting() {
-    let mut d = Draft::default();
-    for (page, _) in TABS {
-        d.action(Target::Tab(page));
-        d.action(Target::LanguageMenu);
-        d.step_language(1);
-        assert!(d.language_rows().unwrap().1.contains(&1));
-        d.action(Target::DismissLanguage);
-        assert_eq!(d.data.language, Language::ZhCn);
-        assert!(d.language_rows().is_none());
-    }
 }
 
 #[test]
@@ -607,4 +617,36 @@ pub(super) fn minimum_label(n: u64) -> String {
         n if n.is_multiple_of(1024) => format!("{} KiB", n >> 10),
         _ => format!("{n} B"),
     }
+}
+
+pub(super) unsafe fn sample(h: HWND, folder: bool) {
+    ui(|u| u.picking = true);
+    let result = pick(h, folder, false, false, false, false, true).map(|path| {
+        path.map(|p| {
+            let kind = if folder {
+                crate::i18n::Msg::SampleFolder.text().to_owned()
+            } else {
+                p.extension()
+                    .map(|s| format!(".{}", s.to_string_lossy()))
+                    .unwrap_or_else(|| crate::i18n::Msg::Files.text().to_owned())
+            };
+            (kind, shell_menu::sample(&p))
+        })
+    });
+    ui(|u| {
+        u.picking = false;
+        let Some(d) = &mut u.preferences else {
+            return;
+        };
+        match result {
+            Ok(Some((name, Some(entries)))) => {
+                d.sample_type = Some(name);
+                d.sample = entries;
+                d.focus = 0;
+                d.error = None;
+            }
+            Ok(None) => {}
+            _ => d.error = Some(crate::i18n::Msg::NoShell.text()),
+        }
+    });
 }

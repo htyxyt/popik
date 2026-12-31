@@ -114,10 +114,35 @@ catalog! {
     EnterFolder => "进入文件夹", "Open folder";
     EnterFile => "打开", "Open";
     LocateItem => "打开所在文件夹", "Open containing folder";
+    ResultMenu => "右键菜单", "Context menu";
+    MenuHint => "拖动操作可分区或排序。置顶最多 4 项，超出时末项移入普通区。", "Drag to move or reorder. A fifth pin moves the last one to the list.";
+    QuickBar => "常用置顶", "Pinned";
+    MenuList => "普通外部", "Main menu";
+    SampleFile => "选择示例文件", "Sample file";
+    SampleDir => "选择示例文件夹", "Sample folder";
+    SampleTip => "选择文件或文件夹，查看可移出的 Windows 命令。不会执行任何操作。", "Choose a file or folder to see its available Windows commands. No command runs.";
+    NativeTip => "其余 Windows 命令按所选项目自动显示。", "Other Windows commands depend on the selected item.";
+    DropHere => "拖到这里", "Drop here";
+    SampleFolder => "文件夹", "Folder";
+    Jump => "跳转到目录    Ctrl + G", "Jump to folder    Ctrl + G";
+    NoFolders => "没有可用目录，请打开文件管理器或收藏文件夹", "Open a file manager or add a favorite folder first";
+    MoreOptions => "更多选项", "More options";
+    NoShell => "此项没有可用的 Windows 菜单", "Windows menu unavailable for this item";
+    ShortPaste => "粘贴", "Paste";
+    ShortFolder => "定位", "Locate";
+    ShortUnstar => "取消收藏", "Unfavorite";
     Cut => "剪切", "Cut";
     Copy => "复制", "Copy";
     PasteFolder => "粘贴到此文件夹", "Paste into this folder";
     PasteParent => "粘贴到所在文件夹", "Paste into containing folder";
+    Failure => "操作未完成", "Could not complete the action";
+    DeleteTitle => "删除此项目？", "Delete this item?";
+    PathCopied => "路径已复制", "Path copied";
+    StarAdded => "已加入收藏夹", "Added to favorites";
+    StarRemoved => "已取消收藏", "Removed from favorites";
+    ActionError => "请检查路径、剪贴板内容及访问权限。", "Check the path, clipboard contents and access permissions.";
+    RenameError => "无法重命名，请检查文件名及访问权限。", "Could not rename the item. Check its name and permissions.";
+    OpenError => "无法打开此项目，请检查路径或刷新索引。", "Could not open this item. Check the path or refresh the index.";
     Delete => "删除", "Delete";
     Properties => "属性", "Properties";
     Rename => "重命名", "Rename";
@@ -246,12 +271,7 @@ macro_rules! wide_msg {
     (PickPriority)=>{localized!(w!("选择要调整搜索优先级的项目"),w!("Choose an item for search priority"))};
     (PickIndex)=>{localized!(w!("添加搜索目录"),w!("Add a search folder"))};
     (StarFile)=>{localized!(w!("收藏文件"),w!("Add a favorite file"))};
-    (ActionError)=>{localized!(w!("操作未完成，请检查路径、剪贴板内容及访问权限。"),w!("Check the path, clipboard contents and access permissions."))};
-    (RenameError)=>{localized!(w!("无法重命名，请检查文件名及访问权限。"),w!("Could not rename the item. Check its name and permissions."))};
-    (NoFolders)=>{localized!(w!("没有可用目录，请打开文件管理器或收藏文件夹"),w!("Open a file manager or add a favorite folder first"))};
-    (Jump)=>{localized!(w!("跳转到目录    Ctrl + G"),w!("Jump to folder    Ctrl + G"))};
     (ReadOnly)=>{localized!(w!("无法在程序目录写入配置和索引。请将 EXE 移到可写的本地文件夹后运行。"),w!("Cannot save settings and index. Move Popik to a writable local folder."))};
-    (OpenError)=>{localized!(w!("无法打开此项目，请检查路径或刷新索引。"),w!("Could not open this item. Check the path or refresh the index."))};
     (Placeholder)=>{localized!(w!("搜索文件、文件夹和应用"),w!("Search files, folders and apps"))};
     (PrefsTitle)=>{localized!(w!("Popik 设置"),w!("Popik settings"))};
     (Follow)=>{localized!(w!("自动跳转"),w!("Auto jump"))};
@@ -264,7 +284,7 @@ macro_rules! wide_msg {
 }
 // Let Rust validate both sets of format parameters at compile time.
 macro_rules! msg_format {
-    (ConfirmDelete $(,$arg:expr)* $(,)?)=>{localized!(format!("确定要删除以下项目吗？\n\n{}\n\n将请求 Windows 移到回收站。", $($arg),*),format!("Delete this item?\n\n{}\n\nWindows will be asked to move it to the Recycle Bin.", $($arg),*))};
+    (ConfirmDelete $(,$arg:expr)* $(,)?)=>{localized!(format!("{}\n\n将请求 Windows 移到回收站。", $($arg),*),format!("{}\n\nWindows will be asked to move it to the Recycle Bin.", $($arg),*))};
     (LastScan $(,$arg:expr)* $(,)?)=>{localized!(format!("上次扫描  {}" $(,$arg)*),format!("Last scan this session  {}" $(,$arg)*))};
     (SearchKey $(,$arg:expr)* $(,)?)=>{localized!(format!("搜索     {}" $(,$arg)*),format!("Search     {}" $(,$arg)*))};
     (Items $(,$arg:expr)* $(,)?)=>{localized!(format!("{} 项" $(,$arg)*),format!("{} items" $(,$arg)*))};

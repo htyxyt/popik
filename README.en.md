@@ -63,7 +63,7 @@ You can also type directly below the dialog. Here, pinyin initials, a file exten
 > [!IMPORTANT]
 > Pressing `Enter` on a file in the companion submits it to the application's Open dialog. **The app may immediately send or upload the file.** Press `Ctrl + Enter` to go to the folder without submitting. In Save As and unconfirmed dialogs, Popik only navigates.
 
-`Ctrl + G` shows source names and paths, merging duplicate folders. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
+`Ctrl + G` shows source names and paths, merging duplicate folders. With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same shortcut opens a native Windows menu. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
 
 <details>
 <summary>13 supported file managers and tab support</summary>
@@ -109,12 +109,18 @@ To compare files with the same name, select **File list** in **Settings → Appe
 
 ![A file list with folders, dates and sizes](assets/screenshots/list.png)
 
-Right-click a result to open its menu at the pointer. Press `→` at the end of the query to open the menu below the selected item, or above it if space is limited. Use the menu to manage favorites, copy paths, cut, copy, paste, rename, delete or view properties. Delete shows the full path for confirmation and defaults to No. Windows handles recycling and any further prompts.
+Right-click a result to open its menu at the pointer. Press `→` at the end of the query to open the menu below the selected item, or above it if space is limited. Use the menu to manage favorites, copy paths, cut, copy, paste, rename, delete or view properties. Delete shows the full path for confirmation and defaults to Cancel. Windows handles recycling and any further prompts.
+
+In **Settings → Context menu**, drag commands between sections or reorder them within a section, then select **Save**. The top row holds four commands. Adding a fifth moves the previous last command to the main list. Open stays first in the list. You can also select a command with the arrow keys, use `Ctrl + ↑ / ↓` to reorder it and press Space to change sections.
+
+Choose a sample file or folder to see which Windows commands you can drag out of **More options**. Popik reads the menu without running a command or saving the sample path in settings. Commands identified in the outer menu disappear from More options. Submenus and extensions without a unique command identifier stay in the Windows menu. The available commands depend on the selected item.
 
 <details>
 <summary>Result menu</summary>
 
 ![Result menu with keyboard shortcuts](assets/screenshots/result-menu.png)
+
+![Drag commands between the top row, main list and More options](assets/screenshots/menu-settings.png)
 
 </details>
 

@@ -1,6 +1,6 @@
 //! CPUI owns layout, text and the CPU pixel buffer. The Win32 host keeps the
 //! edit controls, menu loop and picker ownership on its existing UI thread.
-use super::{OPTIONS_W, Ui};
+use super::Ui;
 use crate::ui::{dpi, results::MenuItem};
 use cpui::{App, Context, FontSet, Frame, Offscreen, Rect, Theme};
 use windows_sys::Win32::{
@@ -22,6 +22,8 @@ pub(in crate::ui) struct Interaction {
     pub key: Option<cpui::Key>,
     pub digit: Option<char>,
     pub schedule_edit: Option<usize>,
+    pub focus_language: bool,
+    pub dragging: bool,
     pub focus_control: Option<(usize, bool)>,
     pub clear_focus: bool,
     pub select_open: Option<cpui::Id>,
@@ -69,6 +71,8 @@ impl App for Ui {
 }
 
 struct MenuRow {
+    bar: Vec<MenuItem>,
+    column: usize,
     item: MenuItem,
     selected: bool,
 }
@@ -76,6 +80,54 @@ struct MenuRow {
 impl App for MenuRow {
     fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
         use super::{BLUE, INK, LINE, SOFT, WHITE, color};
+        if !self.bar.is_empty() {
+            ui.column()
+                .w_fill()
+                .h_fill()
+                .gap(0)
+                .bg(color(WHITE))
+                .children(|ui| {
+                    ui.row().w_fill().h_fill().gap(0).py(5).children(|ui| {
+                        for (i, b) in self.bar.iter().enumerate() {
+                            let on = self.selected && self.column == i && !b.disabled;
+                            let danger = b.id == crate::ui::actions::DELETE;
+                            let ink = if b.disabled {
+                                0xaab4c6
+                            } else if danger {
+                                0xb52d44
+                            } else if on {
+                                BLUE
+                            } else {
+                                INK
+                            };
+                            let bg = if !on {
+                                WHITE
+                            } else if danger {
+                                0xffeef0
+                            } else {
+                                SOFT
+                            };
+                            ui.column()
+                                .w_fill()
+                                .h_fill()
+                                .gap(4)
+                                .items_center()
+                                .justify_center()
+                                .bg(color(bg))
+                                .rounded(7)
+                                .children(|ui| {
+                                    ui.icon(b.glyph).size(18).text_color(color(ink));
+                                    ui.text(&b.label)
+                                        .truncate()
+                                        .text_size(13)
+                                        .text_color(color(ink));
+                                });
+                        }
+                    });
+                    ui.row().w_fill().h(1).bg(color(LINE)).children(|_| {});
+                });
+            return;
+        }
         let item = &self.item;
         let gap = crate::ui::results::group_gap(item.id);
         let delete = item.id == crate::ui::actions::DELETE;
@@ -119,7 +171,7 @@ impl App for MenuRow {
                             ui.icon(item.glyph).size(17).text_color(color(
                                 if delete || item.disabled { ink } else { BLUE },
                             ));
-                            ui.text(item.label.text())
+                            ui.text(&item.label)
                                 .text_color(color(ink))
                                 .w_fill()
                                 .truncate();
@@ -136,7 +188,7 @@ pub(in crate::ui) struct Surface {
     scale: f32,
 }
 
-trait Present: App + Sized {
+pub(in crate::ui) trait Present: App + Sized {
     fn render_frame(&mut self, ctx: &mut Context, buffer: &mut Offscreen) {
         ctx.frame(buffer, self);
     }
@@ -203,7 +255,7 @@ impl Surface {
         Ok(Offscreen::with_fonts(logical(width), logical(height), scale, &fonts)?.with_threads(1))
     }
 
-    fn present(
+    pub(in crate::ui) fn present(
         slot: &mut Option<Box<Self>>,
         dc: HDC,
         rect: RECT,
@@ -279,7 +331,7 @@ impl Ui {
     pub(in crate::ui) fn draw(&mut self, dc: HDC, width: i32, height: i32) -> bool {
         let mut scale = dpi() as f32 / 96.;
         if self.preferences.is_some() {
-            scale *= self.layout.width as f32 / OPTIONS_W as f32;
+            scale *= self.layout.frame.scale(self.layout.width);
         }
         let rect = RECT {
             left: 0,
@@ -303,6 +355,12 @@ impl Ui {
         };
         let r = draw.rcItem;
         let mut row = MenuRow {
+            bar: if item.id == crate::ui::results::BAR_ID {
+                self.toolbar.buttons.clone()
+            } else {
+                Vec::new()
+            },
+            column: self.toolbar.index,
             item: item.clone(),
             selected: !item.disabled && draw.itemState & ODS_SELECTED != 0,
         };

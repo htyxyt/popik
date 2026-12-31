@@ -83,6 +83,7 @@ pub struct Settings {
     pub file_window: FileWindow,
     pub language: crate::i18n::Language,
     pub keys: crate::keys::Keys,
+    pub result_menu: ResultMenu,
     pub commands: crate::launcher::Commands,
     pub mode: Mode,
     pub companion: Companion,
@@ -133,6 +134,9 @@ impl Settings {
                             Plan::Manual | Plan::Every(1..=10080) | Plan::Daily(0..=1439)
                         )
                 });
+                if !s.result_menu.valid() {
+                    s.result_menu = ResultMenu::default();
+                }
                 if !s.keys.valid() {
                     s.keys = Default::default();
                 }
@@ -203,4 +207,141 @@ fn persisted_settings_and_migration() {
     fs::remove_file(p).unwrap();
     fs::remove_file(old).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize, Hash)]
+pub enum Placement {
+    Top,
+    List,
+    More,
+}
+impl Placement {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Top => Self::List,
+            Self::List => Self::More,
+            Self::More => Self::Top,
+        }
+    }
+}
+
+// Shell command offsets are valid only for one IContextMenu. Persist a canonical
+// verb and its last label instead. The label is never used to invoke a command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MenuCommand {
+    Builtin(i32),
+    Windows { verb: String, label: String },
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResultMenu(pub Vec<(MenuCommand, Placement)>);
+impl Default for ResultMenu {
+    fn default() -> Self {
+        use Placement::*;
+        Self(
+            [
+                (4, Top),
+                (5, Top),
+                (7, Top),
+                (9, Top),
+                (2, List),
+                (3, List),
+                (8, List),
+                (6, List),
+                (10, List),
+            ]
+            .into_iter()
+            .map(|(id, p)| (MenuCommand::Builtin(id), p))
+            .collect(),
+        )
+    }
+}
+impl ResultMenu {
+    pub fn valid(&self) -> bool {
+        let mut ids = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for (entry, _) in &self.0 {
+            match entry {
+                MenuCommand::Builtin(id) => ids.push(*id),
+                MenuCommand::Windows { verb, label } => {
+                    if verb.is_empty()
+                        || label.is_empty()
+                        || !seen.insert(verb.to_ascii_lowercase())
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        ids.sort_unstable();
+        ids == [2, 3, 4, 5, 6, 7, 8, 9, 10]
+            && self.0.windows(2).all(|p| p[0].1 <= p[1].1)
+            && self.0.iter().filter(|v| v.1 == Placement::Top).count() <= 4
+    }
+    pub fn include(&mut self, available: &[MenuCommand]) {
+        for cmd in available {
+            if let MenuCommand::Windows { verb, .. } = cmd
+                && !self
+                    .0
+                    .iter()
+                    .any(|(c, _)| matches!(c,MenuCommand::Windows{verb:v,..} if v==verb))
+            {
+                self.0.push((cmd.clone(), Placement::More));
+            }
+        }
+    }
+    // 'before' is a slot in the original list, before removing the source.
+    pub fn relocate(&mut self, from: usize, p: Placement, before: usize) -> usize {
+        let (cmd, _) = self.0.remove(from);
+        let start = self.0.partition_point(|v| v.1 < p);
+        let end = self.0.partition_point(|v| v.1 <= p);
+        let mut to = before
+            .saturating_sub(usize::from(from < before))
+            .clamp(start, end);
+        if p == Placement::Top && end == 4 {
+            self.0[3].1 = Placement::List;
+            to = to.min(3);
+        }
+        self.0.insert(to, (cmd, p));
+        to
+    }
+    pub fn shift(&mut self, i: usize, down: bool) -> usize {
+        let j = i.saturating_add_signed(if down { 1 } else { -1 });
+        if self.0.get(j).is_some_and(|v| v.1 == self.0[i].1) {
+            self.0.swap(i, j);
+            j
+        } else {
+            i
+        }
+    }
+}
+#[test]
+fn result_menu_pins_preserve_all_commands() {
+    use MenuCommand::*;
+    let mut m = ResultMenu::default();
+    assert_eq!(m.relocate(6, Placement::Top, usize::MAX), 3);
+    assert_eq!(m.0[3].0, Builtin(8));
+    assert_eq!(m.0[4], (Builtin(9), Placement::List));
+    assert_eq!(m.shift(3, false), 2);
+    assert_eq!(m.relocate(2, Placement::More, usize::MAX), 8);
+    assert!(m.valid());
+    let windows = Windows {
+        verb: "print".into(),
+        label: "Print".into(),
+    };
+    m.include(&[windows.clone(), windows.clone()]);
+    assert_eq!(m.0.len(), 10);
+    assert_eq!(m.relocate(9, Placement::Top, 0), 0);
+    assert_eq!(m.0[0].0, windows);
+    let json = serde_json::to_string(&m).unwrap();
+    assert_eq!(m, serde_json::from_str::<ResultMenu>(&json).unwrap());
+    for i in 0..10 {
+        for p in [Placement::Top, Placement::List, Placement::More] {
+            for j in 0..=10 {
+                m.relocate(i, p, j);
+                assert!(m.valid());
+            }
+        }
+    }
+    m.0[0] = m.0[1].clone();
+    assert!(!m.valid());
 }

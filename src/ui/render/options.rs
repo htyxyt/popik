@@ -78,7 +78,7 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
             ui.column()
                 .h_fill()
                 .w_fill()
-                .px(PADDING)
+                .px(d.frame.padding())
                 .gap(0)
                 .children(|ui| {
                     ui.row()
@@ -102,9 +102,10 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
                             );
                         });
                     if let Some(form) = &d.form {
-                        command(ui, form, ev);
+                        command(ui, d.frame, form, ev);
                     } else {
                         ui.key(d.page as u8, |ui| match d.page {
+                            Page::Menu => super::menu_editor::show(ui, d, ev),
                             Page::Layout => appearance(ui, d, ev),
                             Page::Behavior => behavior(ui, d, ev),
                             _ => collection(ui, u, d, ev),
@@ -125,41 +126,6 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
                     }
                 });
         });
-    if let Some((top, rows)) = d.language_rows() {
-        ui.overlay(cpui::Place::At(LANG_X as f32, (top - 4) as f32))
-            .w(LANG_W)
-            .gap(0)
-            .p(4)
-            .rounded(9)
-            .bg(color(WHITE))
-            .border(1, color(0xcbd9e6))
-            .children(|ui| {
-                for i in rows {
-                    let lang = crate::i18n::Language::ALL[i];
-                    let (_, r) = ui
-                        .row()
-                        .w_fill()
-                        .h(LANG_ROW)
-                        .px(8)
-                        .items_center()
-                        .rounded(6)
-                        .bg(color(if d.language_focus == Some(i) {
-                            SOFT
-                        } else {
-                            WHITE
-                        }))
-                        .hover(|s| s.bg(color(TINT)))
-                        .children_with_response(|ui| {
-                            ui.text(lang.native_name()).text_size(13);
-                            ui.spacer();
-                            if d.data.language == lang {
-                                ui.icon(Icon::Check).text_color(color(BLUE));
-                            }
-                        });
-                    ev.response(r, Target::Language(lang));
-                }
-            });
-    }
 }
 
 fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
@@ -171,7 +137,7 @@ fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
         .bg(color(0xf5f7fb))
         .children(|ui| {
             ui.row()
-                .h(76)
+                .h(76 - d.frame.short() / 7)
                 .pt(10)
                 .pl(10)
                 .items_center()
@@ -188,12 +154,13 @@ fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 Icon::HardDrive,
                 Icon::Star,
                 Icon::Folders,
+                Icon::Mouse,
             ];
             for ((page, name), icon) in TABS.into_iter().zip(icons) {
                 if matches!(page, Page::Layout | Page::Folders) {
                     let general = page == Page::Layout;
                     ui.row()
-                        .h(if general { 34 } else { 40 })
+                        .h((if general { 34 } else { 40 }) - d.frame.short() / 16)
                         .pl(12)
                         .items_center()
                         .children(|ui| {
@@ -206,7 +173,7 @@ fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 let ink = color(if on { BLUE } else { 0x43516a });
                 let (_, r) = ui
                     .row()
-                    .h(46)
+                    .h(44 - d.frame.short() / 12)
                     .w_fill()
                     .rounded(9)
                     .pl(13)
@@ -214,7 +181,7 @@ fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     .items_center()
                     .bg(color(if on { 0xe0eef8 } else { 0xf5f7fb }))
                     .hover(|s| s.bg(color(if on { 0xe0eef8 } else { 0xeef1f6 })))
-                    .disabled(d.form.is_some() || d.language_focus.is_some())
+                    .disabled(d.form.is_some())
                     .children_with_response(|ui| {
                         ui.icon(icon).size(18).text_color(ink);
                         let label = ui
@@ -230,40 +197,51 @@ fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 ev.response(r, Target::Tab(page));
                 gap(ui, 4);
             }
-            gap(ui, LANG_Y - Page::Managers.y() - 50);
+            ui.spacer();
             ui.row()
                 .h(LANG_ROW)
                 .items_center()
                 .w_fill()
                 .px(4)
                 .children(|ui| {
-                    ev.response(
-                        ui.button(d.data.language.native_name())
-                            .icon(Icon::Globe)
-                            .icon_end(Icon::ChevronDown)
-                            .outline()
-                            .w_fill()
-                            .disabled(d.form.is_some())
-                            .response(),
-                        Target::LanguageMenu,
-                    );
+                    let values = crate::i18n::Language::ALL
+                        .iter()
+                        .map(|&l| (l, l.native_name()))
+                        .collect::<Vec<_>>();
+                    let mut lang = d.data.language;
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .disabled(d.form.is_some())
+                        .children(|ui| {
+                            let r = ui.select(&mut lang, &values).w_fill().response();
+                            if std::mem::take(&mut ev.focus_language) {
+                                ui.focus(&r);
+                                ev.select_open = Some(r.id());
+                            }
+                            ev.select(ui, r, Target::Language(lang));
+                        });
                 });
-            ui.row().pl(10).h(72).items_center().children(|ui| {
-                ui.text(format_args!(
-                    "{}{}",
-                    Msg::Version.text(),
-                    env!("CARGO_PKG_VERSION")
-                ))
-                .text_size(13)
-                .muted();
-            });
+            ui.row()
+                .pl(10)
+                .h(76 - d.frame.short() / 5)
+                .items_center()
+                .children(|ui| {
+                    ui.text(format_args!(
+                        "{}{}",
+                        Msg::Version.text(),
+                        env!("CARGO_PKG_VERSION")
+                    ))
+                    .text_size(13)
+                    .muted();
+                });
         });
 }
 
 fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     for attached in [false, true] {
         if attached {
-            gap(ui, 26);
+            gap(ui, 26 - (d.frame.short() / 6));
         }
         let section = if attached {
             Msg::Companion
@@ -272,7 +250,7 @@ fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
         };
         ui.row()
             .w_fill()
-            .h(54)
+            .h(54 - d.frame.short() / 15)
             .gap(16)
             .items_center()
             .children(|ui| {
@@ -290,7 +268,8 @@ fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     switch(ui, ev, d.data.companion.enabled, section.text(), 0);
                 }
             });
-        ui.row().w_fill().h(174).gap(18).children(|ui| {
+        let reduction = d.frame.short() / 3;
+        ui.row().w_fill().h(174 - reduction).gap(18).children(|ui| {
             for mode in [Mode::Quick, Mode::Files] {
                 let mut choice = if attached {
                     d.data.companion.mode
@@ -318,17 +297,15 @@ fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     .children_with_response(|ui| {
                         ui.row()
                             .w_fill()
-                            .h(80)
+                            .h(80 - reduction)
                             .items_center()
                             .justify_center()
                             .rounded(7)
                             .bg(color(if selected { 0xe4f0f9 } else { TINT }))
                             .children(|ui| {
-                                ui.icon(icon).size(40).text_color(color(if selected {
-                                    BLUE
-                                } else {
-                                    SUB
-                                }));
+                                ui.icon(icon)
+                                    .size((40 - reduction / 3) as f32)
+                                    .text_color(color(if selected { BLUE } else { SUB }));
                             });
                         ev.response(ui.radio(&mut choice, mode, name.text()).response(), target);
                         caption(ui, desc.text());
@@ -352,7 +329,7 @@ fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     {
         if i == 0 || i == 2 {
             ui.row()
-                .h(if i == 0 { 56 } else { 54 })
+                .h((if i == 0 { 56 } else { 54 }) - d.frame.short() / 9)
                 .items_center()
                 .children(|ui| {
                     ui.text(
@@ -375,7 +352,7 @@ fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
         let (_, r) = ui
             .row()
             .w_fill()
-            .h(68)
+            .h(68 - d.frame.short() / 10)
             .items_center()
             .px(14)
             .gap(10)
@@ -393,11 +370,16 @@ fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 pair(ui, name.text(), hint.text());
             });
         ev.response(r, Target::Behavior(i));
-        gap(ui, 10);
+        gap(ui, 10 - d.frame.short() / 22);
     }
 }
 
-fn command(ui: &mut View<'_>, form: &crate::ui::preferences::Form, ev: &mut Interaction) {
+fn command(
+    ui: &mut View<'_>,
+    frame: SettingsFrame,
+    form: &crate::ui::preferences::Form,
+    ev: &mut Interaction,
+) {
     gap(ui, 16);
     ui.text(
         if form.index.is_none() {
@@ -412,8 +394,8 @@ fn command(ui: &mut View<'_>, form: &crate::ui::preferences::Form, ev: &mut Inte
     gap(ui, 18);
     ui.text(Msg::CommandName.text()).font_semibold();
     // Leave a slot for the same native IME editor used by rename.
-    ui.overlay(cpui::Place::At(LEFT as f32, EDIT_Y as f32))
-        .w(RIGHT - LEFT)
+    ui.overlay(cpui::Place::At(frame.left() as f32, EDIT_Y as f32))
+        .w(frame.right() - frame.left())
         .h(48)
         .rounded(8)
         .border(1, color(BLUE))
@@ -1004,7 +986,7 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     ui.row().w_fill().h(1).bg(color(LINE)).children(|_| {});
     ui.row()
         .w_fill()
-        .h(84)
+        .h(d.frame.footer())
         .gap(10)
         .items_center()
         .children(|ui| {
@@ -1027,11 +1009,11 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     Target::RuleFile,
                 );
             }
-            if d.page == Page::Keys || d.page == Page::Folders && d.priority {
+            if matches!(d.page, Page::Keys | Page::Menu) || d.page == Page::Folders && d.priority {
                 ev.response(
                     ui.button(Msg::Restore.text())
                         .outline()
-                        .w(if d.page == Page::Keys { 142 } else { 94 })
+                        .w(if d.page != Page::Folders { 142 } else { 94 })
                         .response(),
                     Target::Reset,
                 );

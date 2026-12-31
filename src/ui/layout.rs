@@ -6,11 +6,48 @@ pub const ROW: i32 = 34;
 pub const ITEM: i32 = 54;
 pub const OPTIONS_W: i32 = 980;
 pub const OPTIONS_H: i32 = 664;
+const MIN_W: i32 = 900;
+const MIN_H: i32 = 512;
+
+#[derive(Clone, Copy)]
+pub struct SettingsFrame {
+    pub width: i32,
+    pub height: i32,
+}
+impl Default for SettingsFrame {
+    fn default() -> Self {
+        Self {
+            width: OPTIONS_W,
+            height: OPTIONS_H,
+        }
+    }
+}
+impl SettingsFrame {
+    pub fn padding(self) -> i32 {
+        PADDING.min((self.width - SIDEBAR - 662) / 2)
+    }
+    pub fn left(self) -> i32 {
+        SIDEBAR + self.padding()
+    }
+    pub fn right(self) -> i32 {
+        self.width - self.padding()
+    }
+    pub fn short(self) -> i32 {
+        OPTIONS_H - self.height
+    }
+    pub fn footer(self) -> i32 {
+        84 - (self.short() / 4).min(24)
+    }
+    pub fn scale(self, width: i32) -> f32 {
+        width.max(1) as f32 / self.width as f32
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 pub struct Layout {
     pub width: i32,
     pub height: i32,
+    pub frame: SettingsFrame,
     pub row: i32,
     pub rows: usize,
     pub top: i32,
@@ -27,9 +64,16 @@ impl Layout {
     ) -> Self {
         let (aw, ah) = available;
         if prefs {
+            let width = aw.min(OPTIONS_W).min(ah * MIN_W / MIN_H).max(1);
+            let height = ah.min(OPTIONS_H).min(width * OPTIONS_H / MIN_W).max(1);
+            let frame = SettingsFrame {
+                width: width.max(MIN_W),
+                height: (height * width.max(MIN_W) / width).clamp(MIN_H, OPTIONS_H),
+            };
             return Self {
-                width: OPTIONS_W.min(aw).min(ah * OPTIONS_W / OPTIONS_H),
-                height: OPTIONS_H.min(ah).min(aw * OPTIONS_H / OPTIONS_W),
+                width,
+                height,
+                frame,
                 ..Self::default()
             };
         }
@@ -39,6 +83,7 @@ impl Layout {
             let top = HEAD + BAR;
             let rows = ((height - top - FOOT) / ROW).max(1) as usize;
             return Self {
+                frame: Default::default(),
                 width,
                 height,
                 row: ROW,
@@ -61,6 +106,7 @@ impl Layout {
             HEAD + rows as i32 * ITEM + FOOT
         };
         Self {
+            frame: Default::default(),
             width,
             height,
             row: ITEM,
@@ -144,16 +190,18 @@ pub enum Page {
     Folders,
     Favorites,
     Managers,
+    Menu,
 }
 impl Page {
     pub fn collection(self) -> bool {
         matches!(self, Self::Folders | Self::Favorites | Self::Commands)
     }
+    #[cfg(test)]
     pub fn y(self) -> i32 {
-        110 + self as i32 * 50 + if self as usize >= 4 { 40 } else { 0 }
+        110 + self as i32 * 48 + if self as usize >= 4 { 40 } else { 0 }
     }
 }
-pub const TABS: [(Page, crate::i18n::Msg); 7] = [
+pub const TABS: [(Page, crate::i18n::Msg); 8] = [
     (Page::Layout, crate::i18n::Msg::Layout),
     (Page::Behavior, crate::i18n::Msg::Behavior),
     (Page::Keys, crate::i18n::Msg::Keys),
@@ -161,6 +209,7 @@ pub const TABS: [(Page, crate::i18n::Msg); 7] = [
     (Page::Folders, crate::i18n::Msg::Index),
     (Page::Favorites, crate::i18n::Msg::Favorites),
     (Page::Managers, crate::i18n::Msg::Managers),
+    (Page::Menu, crate::i18n::Msg::ResultMenu),
 ];
 pub const INDEX_TOP: i32 = 194;
 pub const INDEX_ROW: i32 = 68;
@@ -170,16 +219,18 @@ pub const LIST_TOP: i32 = 148;
 pub const LIST_ROW: i32 = 76;
 pub const SIDEBAR: i32 = 212;
 pub const PADDING: i32 = 36;
+#[cfg(test)]
 pub const LEFT: i32 = SIDEBAR + PADDING;
+#[cfg(test)]
 pub const RIGHT: i32 = OPTIONS_W - PADDING;
 pub const HEADER: i32 = 72;
 pub const EDIT_Y: i32 = 176;
 pub const WINDOW_ROWS: [i32; 5] = [128, 206, 338, 416, 494];
-pub const LANG_Y: i32 = 548;
 pub const LANG_ROW: i32 = 40;
+#[cfg(test)]
+pub const LANG_Y: i32 = 548;
+#[cfg(test)]
 pub const LANG_X: i32 = 20;
-pub const LANG_W: i32 = SIDEBAR - 2 * LANG_X;
-pub const LANG_VISIBLE: usize = 7;
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub enum Target {
     #[default]
@@ -197,11 +248,13 @@ pub enum Target {
     Reindex,
     Minimum(u64),
     Level(usize, crate::search::priority::Level),
+    DropCommand(usize, crate::settings::Placement, usize),
+    Sample(bool),
+    MenuFocus(usize),
+    Shift(usize, bool),
     Schedule(usize),
     Plan(usize, crate::settings::Plan),
     Scan(usize),
-    LanguageMenu,
-    DismissLanguage,
     Language(crate::i18n::Language),
     Move,
     Tab(Page),

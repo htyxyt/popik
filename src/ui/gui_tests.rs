@@ -20,6 +20,62 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         39 => ui(|u| u.busy) as isize,
         40 => key(h, VK_F5, 0) as isize,
         47 => ui(|u| u.renaming.is_some()) as isize,
+        66 => ui(|u| {
+            let d = u.draft();
+            d.sample_type = Some(".txt".into());
+            d.sample = [
+                "编辑",
+                "打印",
+                "发送到蓝牙设备",
+                "还原以前的版本",
+                "共享",
+                "创建快捷方式",
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| settings::MenuCommand::Windows {
+                verb: format!("example-{i}"),
+                label: t.to_string(),
+            })
+            .collect();
+            InvalidateRect(h, null_mut(), 0);
+            1
+        }),
+        67 => ui(|u| u.widgets.dragging as isize),
+        65 => prompt::show(h, msg_format!(ConfirmDelete, r"D:\Demo\测试文档.txt"), true) as isize,
+        64 => {
+            if l == 0 {
+                place(h, false);
+            } else {
+                let layout = Layout::measure(Mode::Quick, true, 0, true, (900, 512), (0, 0));
+                ui(|u| {
+                    u.layout = layout;
+                    u.draft().frame = layout.frame;
+                });
+                SetWindowPos(
+                    h,
+                    null_mut(),
+                    0,
+                    0,
+                    px(layout.width) + 2,
+                    px(layout.height) + 2,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                scale::controls();
+                InvalidateRect(h, null_mut(), 0);
+            }
+            UpdateWindow(h);
+            1
+        }
+        68 => shell_menu::verify_mapping() as isize,
+        69 => shell_menu::verify_promotion(ui(|u| u.config.clone())) as isize,
+        60 => shell_menu::loaded() as isize,
+        61 => ui(|u| u.toolbar.selected as isize),
+        62 => ui(|u| u.toolbar.index as isize),
+        63 => ui(|u| match u.draft().data.result_menu.0[0].0 {
+            settings::MenuCommand::Builtin(id) => id as isize,
+            _ => -1,
+        }),
         50 => ui(|u| u.surface.is_some() || u.menu_surface.is_some()) as isize,
         52 => scroll_sample(h) as isize,
         53 => ui(|u| u.widgets.select_open.is_some() as isize),
@@ -138,11 +194,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
             d.data.disabled_roots = data.disabled_roots;
             1
         }),
-        41 => ui(|u| {
-            u.preferences
-                .as_ref()
-                .is_some_and(|d| d.language_focus.is_some())
-        }) as isize,
+        41 => ui(|u| u.widgets.select_open.is_some()) as isize,
         37 => (crate::i18n::current() == crate::i18n::Language::En) as isize,
         24 => ui(|u| u.draft().excluding as isize),
         21 => {
@@ -411,7 +463,21 @@ fn attached_picker() {
                 GetWindowThreadProcessId(owner, &mut pid);
                 pid == std::process::id()
             });
-            thread::sleep(Duration::from_millis(80));
+            wait(|| in_menu(owner));
+            let popup = FindWindowW(w!("#32768"), null_mut());
+            let menu = rect(popup);
+            let bar = rect(h);
+            println!(
+                "Ctrl+G menu {}..{} at {}, bar {}..{} at {}",
+                menu.top,
+                menu.bottom,
+                menu.left,
+                bar.top,
+                bar.top + px(HEAD),
+                bar.left
+            );
+            assert!((menu.left - bar.left).abs() <= px(12));
+            assert!(menu.top >= bar.top + px(HEAD) || menu.bottom <= bar.top);
             PostMessageW(owner, WM_CHAR, 49, 1);
             let arrived = check_picker(picker, &sub);
             if !arrived {
@@ -606,6 +672,9 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "result-menu",
         "modes",
         "intervals",
+        "menu-settings",
+        "compact",
+        "compact-index",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -620,7 +689,7 @@ unsafe fn scaled_window(h: HWND) {
     assert_ne!(GetWindowRect(h, &mut r), 0);
     let get = |i| SendMessageW(h, INSPECT, i, 0);
     let initial = get(44) as usize;
-    for d in [120, 144, 192, initial] {
+    for d in [120, 144, 168, 192, 240, initial] {
         SendMessageW(h, WM_DPICHANGED, d | (d << 16), (&raw const r) as isize);
         assert_eq!(get(44) as usize, d);
         get(21);
@@ -811,7 +880,7 @@ fn search_window() {
                     assert_eq!(get(1), 1);
                     SendMessageW(h, PREFS, 0, 0);
                     click(LANG_X + 60, LANG_Y + LANG_ROW / 2);
-                    click(LANG_X + 60, LANG_Y - 10 - 2 * LANG_ROW + LANG_ROW / 2);
+                    click(LANG_X + 60, LANG_Y + 58);
                     click(65, Page::Behavior.y() + 15);
                     click(380, 240);
                     click(380, 450);
@@ -935,7 +1004,62 @@ fn search_window() {
                 PostMessageW(edit, WM_KEYDOWN, VK_END as usize, 1);
                 wait(|| get(14) == 109 && get(3) > 0);
                 assert_eq!(get(49), 1);
+                for (key, expected) in [
+                    (VK_ESCAPE, 0),
+                    (VK_RETURN, 0),
+                    (VK_RIGHT, 1),
+                    (VK_LBUTTON, 1),
+                ] {
+                    let hwnd = h as usize;
+                    let t = thread::spawn(move || SendMessageW(hwnd as HWND, INSPECT, 65, 0));
+                    let mut dlg = null_mut();
+                    wait(|| {
+                        dlg = FindWindowW(w!("STATIC"), w!("Popik"));
+                        !dlg.is_null() && GetWindow(dlg, GW_OWNER) == h && IsWindowVisible(dlg) != 0
+                    });
+                    if key == VK_LBUTTON {
+                        let mut r = RECT::default();
+                        GetClientRect(dlg, &mut r);
+                        let point = (((r.bottom - px(40)) << 16) | (r.right - px(65))) as isize;
+                        SendMessageW(dlg, WM_MOUSEMOVE, 0, point);
+                        SendMessageW(dlg, WM_LBUTTONDOWN, 1, point);
+                        SendMessageW(dlg, WM_LBUTTONUP, 0, point);
+                        PostMessageW(dlg, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                    } else {
+                        PostMessageW(dlg, WM_KEYDOWN, key as usize, 1);
+                    }
+                    if key == VK_RIGHT {
+                        PostMessageW(dlg, WM_KEYDOWN, VK_RETURN as usize, 1);
+                    }
+                    assert_eq!(t.join().unwrap(), expected);
+                }
                 arrows(h, edit);
+                let menu_key = |k: u16| {
+                    PostMessageW(edit, WM_KEYDOWN, k as usize, 1);
+                };
+                menu_key(VK_RIGHT);
+                wait(|| in_menu(h));
+                menu_key(VK_UP);
+                wait(|| get(61) == 1);
+                menu_key(VK_RIGHT);
+                wait(|| get(62) == 1);
+                menu_key(VK_RETURN);
+                wait(|| !in_menu(h) && MENU_RESULT.load(Ordering::SeqCst) == actions::COPY);
+                menu_key(VK_RIGHT);
+                wait(|| in_menu(h));
+                assert_eq!(get(60), 0);
+                menu_key(VK_UP);
+                menu_key(VK_UP);
+                menu_key(VK_RIGHT);
+                wait(|| get(60) == 1);
+                assert_eq!(get(68), 1);
+                menu_key(VK_ESCAPE);
+                thread::sleep(Duration::from_millis(80));
+                assert!(in_menu(h));
+                menu_key(VK_ESCAPE);
+                wait(|| !in_menu(h));
+                assert_ne!(IsWindowVisible(h), 0);
+                assert_eq!(get(69), 1);
                 assert_eq!(get(14), 109);
                 check_menu_position(h, edit, HEAD + 7 * ITEM, ITEM);
                 PostMessageW(edit, WM_KEYDOWN, VK_UP as usize, 1);
@@ -956,12 +1080,7 @@ fn search_window() {
                 assert_eq!(get(4), 1);
                 snap(2);
                 let language_menu = || click(LANG_X + 60, LANG_Y + LANG_ROW / 2);
-                let choose = |slot: i32| {
-                    click(
-                        LANG_X + 65,
-                        LANG_Y - 10 - 2 * LANG_ROW + slot * LANG_ROW + LANG_ROW / 2,
-                    )
-                };
+                let choose = |slot: i32| click(LANG_X + 65, LANG_Y + 58 + slot * 28);
                 language_menu();
                 assert_eq!(get(41), 1);
                 snap(20);
@@ -974,6 +1093,35 @@ fn search_window() {
                 wait(|| get(41) == 0);
                 assert_eq!(get(4), 1);
                 let tab = |p: Page| click(69, p.y() + 20);
+                tab(Page::Menu);
+                get(66);
+                get(21);
+                snap(32);
+                SendMessageW(h, INSPECT, 64, 1);
+                snap(33);
+                SendMessageW(h, INSPECT, 64, 0);
+                assert_eq!(get(63), 4);
+                let drag = |x: i32, y: i32, to_x: i32, to_y: i32| {
+                    let coords = |x, y| ((px(y) << 16) | px(x)) as isize;
+                    SendMessageW(h, WM_LBUTTONDOWN, 1, coords(x, y));
+                    SendMessageW(h, WM_MOUSEMOVE, 1, coords(x + 10, y + 5));
+                    get(21);
+                    SendMessageW(h, WM_MOUSEMOVE, 1, coords(to_x, to_y));
+                    get(21);
+                    assert_eq!(get(67), 1, "drag did not start");
+                    SendMessageW(h, WM_LBUTTONUP, 0, coords(to_x, to_y));
+                    get(21);
+                };
+                drag(290, 180, 742, 335);
+                assert_eq!(get(63), 5);
+                drag(686, 211, 266, 177);
+                assert_eq!(get(63), -1);
+                drag(289, 180, 405, 180);
+                assert_eq!(get(63), 5);
+                drag(289, 180, 335, 340);
+                assert_eq!(get(63), -1);
+                click(320, 622);
+                assert_eq!(get(63), 4);
                 tab(Page::Behavior);
                 snap(21);
                 tab(Page::Keys);
@@ -1027,6 +1175,9 @@ fn search_window() {
                 wait(|| get(8) == 0 && get(21) == 128);
                 assert_eq!(get(22), 1);
                 snap(5);
+                SendMessageW(h, INSPECT, 64, 1);
+                snap(34);
+                SendMessageW(h, INSPECT, 64, 0);
                 let plan = |i| SendMessageW(h, INSPECT, 56, i);
                 let key = |k: u16| {
                     PostMessageW(h, WM_KEYDOWN, k as usize, 1);
@@ -1140,6 +1291,7 @@ fn search_window() {
                 click(915, 102);
                 snap(11);
                 language_menu();
+                PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 0);
                 PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 0);
                 PostMessageW(h, WM_KEYDOWN, VK_RETURN as usize, 0);
                 wait(|| get(37) == 1 && get(41) == 0);

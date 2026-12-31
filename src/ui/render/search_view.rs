@@ -98,16 +98,10 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
                                     Column::Modified => Msg::Modified,
                                     Column::Size => Msg::Size,
                                 };
-                                let mark = match u.query.order() {
-                                    Some((c, desc)) if c == col => {
-                                        if desc {
-                                            "  ↓"
-                                        } else {
-                                            "  ↑"
-                                        }
-                                    }
-                                    _ => "",
-                                };
+                                let mark =
+                                    u.query.order().filter(|(c, _)| *c == col).map(|(_, desc)| {
+                                        if desc { Icon::ArrowDown } else { Icon::ArrowUp }
+                                    });
                                 let (_, r) = ui
                                     .row()
                                     .w(end - start)
@@ -117,14 +111,17 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
                                     .rounded(5)
                                     .hover(|s| s.bg(color(SOFT)))
                                     .children_with_response(|ui| {
-                                        ui.text(format_args!("{}{mark}", name.text()))
+                                        ui.text(name.text())
                                             .text_size(13)
-                                            .text_color(color(if mark.is_empty() {
+                                            .text_color(color(if mark.is_none() {
                                                 SUB
                                             } else {
                                                 BLUE
                                             }))
                                             .truncate();
+                                        if let Some(icon) = mark {
+                                            ui.icon(icon).size(14).text_color(color(BLUE));
+                                        }
                                     });
                                 ev.response(r, Target::Sort(col));
                             }
@@ -372,6 +369,8 @@ fn footer(ui: &mut View<'_>, u: &Ui) {
             }
             let status = if let Some(err) = u.shelf.save_error {
                 err.into()
+            } else if let Some(note) = u.feedback {
+                note.text().into()
             } else if u.home() {
                 if u.shelf.failed {
                     Msg::WindowsError.text().into()

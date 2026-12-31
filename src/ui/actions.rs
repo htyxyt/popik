@@ -230,16 +230,9 @@ pub unsafe fn apply(h: HWND, hit: search::Hit, action: i32) {
             SHObjectProperties(h, SHOP_FILEPATH as u32, encoded(&path).as_ptr(), null_mut()) != 0
         }
         DELETE => {
-            let prompt = wide(&msg_format!(ConfirmDelete, path.display()));
             if path.file_name().is_none() || hit.kind() == Kind::Command {
                 false
-            } else if MessageBoxW(
-                h,
-                prompt.as_ptr(),
-                w!("Popik"),
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-            ) != IDYES
-            {
+            } else if !prompt::show(h, msg_format!(ConfirmDelete, path.display()), true) {
                 true
             } else {
                 let result = recycle(h, &path);
@@ -250,7 +243,9 @@ pub unsafe fn apply(h: HWND, hit: search::Hit, action: i32) {
         _ => write_clip(h, &path, action),
     };
     if !ok {
-        MessageBoxW(h, wide_msg!(ActionError), w!("Popik"), MB_ICONWARNING);
+        prompt::error(h, crate::i18n::Msg::ActionError);
+    } else if action == PATH {
+        feedback(h, crate::i18n::Msg::PathCopied);
     }
     ui(|u| u.picking = false);
 }
@@ -272,7 +267,7 @@ pub unsafe fn end(h: HWND, save: bool) {
     }
     ui(|u| u.picking = true);
     if !valid(&name) || rename(h, &path, &name).is_err() {
-        MessageBoxW(h, wide_msg!(RenameError), w!("Popik"), MB_ICONWARNING);
+        prompt::error(h, crate::i18n::Msg::RenameError);
     }
     ui(|u| u.picking = false);
 }

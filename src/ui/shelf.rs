@@ -122,6 +122,7 @@ pub(super) unsafe fn toggle(h: HWND, hit: Option<search::Hit>) {
     let Some(hit) = hit else {
         return;
     };
+    let added = ui(|u| !u.starred(&hit));
     let edit = ui(|u| {
         let mut data = (**u.shared.read().unwrap()).clone();
         u.shelf.save_error = None;
@@ -139,6 +140,16 @@ pub(super) unsafe fn toggle(h: HWND, hit: Option<search::Hit>) {
         }
         u.edit
     });
+    if ui(|u| u.shelf.save_error.is_none()) {
+        feedback(
+            h,
+            if added {
+                crate::i18n::Msg::StarAdded
+            } else {
+                crate::i18n::Msg::StarRemoved
+            },
+        );
+    }
     SetFocus(edit);
     InvalidateRect(h, null_mut(), 0);
 }

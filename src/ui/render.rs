@@ -1,3 +1,4 @@
+mod menu_editor;
 mod options;
 mod search_view;
 mod surface;
@@ -26,17 +27,17 @@ use crate::{
     settings::Mode,
 };
 use cpui::{Color, Frame, Rect, Stroke};
-pub(super) use surface::Surface;
+pub(super) use surface::{Present, Surface};
 use windows_sys::Win32::{
     Foundation::{FILETIME, SYSTEMTIME},
     System::Time::*,
 };
-const INK: u32 = 0x18243b;
-const SUB: u32 = 0x63728b;
+pub(super) const INK: u32 = 0x18243b;
+pub(super) const SUB: u32 = 0x63728b;
 const LINE: u32 = 0xe5eaf1;
-const BLUE: u32 = 0x396c98;
-const SOFT: u32 = 0xeaf3fa;
-const WHITE: u32 = 0xffffff;
+pub(super) const BLUE: u32 = 0x396c98;
+pub(super) const SOFT: u32 = 0xeaf3fa;
+pub(super) const WHITE: u32 = 0xffffff;
 const TINT: u32 = 0xf3f6fb;
 fn date(t: u64) -> String {
     let file = FILETIME {
@@ -73,4 +74,55 @@ fn size(n: Option<u64>) -> String {
         }
     }
     String::new()
+}
+
+pub(super) struct PlaceRow {
+    pub title: String,
+    pub path: Option<String>,
+    pub selected: bool,
+    pub number: usize,
+}
+impl Present for PlaceRow {}
+impl cpui::App for PlaceRow {
+    fn ui(&mut self, ui: &mut View<'_>) {
+        ui.row()
+            .w_fill()
+            .h_fill()
+            .p(3)
+            .bg(color(WHITE))
+            .children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .h_fill()
+                    .gap(12)
+                    .px(12)
+                    .items_center()
+                    .rounded(7)
+                    .bg(color(if self.selected { SOFT } else { WHITE }))
+                    .children(|ui| {
+                        if let Some(path) = &self.path {
+                            ui.icon(if self.title == Msg::Star.text() {
+                                Icon::Star
+                            } else {
+                                Icon::FolderOpen
+                            })
+                            .size(19)
+                            .text_color(color(BLUE));
+                            ui.column().w_fill().gap(2).children(|ui| {
+                                ui.text(&self.title)
+                                    .font_semibold()
+                                    .text_color(color(if self.selected { BLUE } else { INK }))
+                                    .truncate()
+                                    .w_fill();
+                                ui.text(path).text_size(13).muted().truncate().w_fill();
+                            });
+                            if (1..=9).contains(&self.number) {
+                                ui.text(self.number).muted().text_size(13);
+                            }
+                        } else {
+                            ui.text(&self.title).muted().font_semibold().text_size(13);
+                        }
+                    });
+            });
+    }
 }
