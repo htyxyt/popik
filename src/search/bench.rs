@@ -1,5 +1,6 @@
 //! Independent Release processes for comparable measurements. Synthetic by
 //! default. The opt-in local measurement only reports counts and timings.
+pub(super) mod consistency;
 use super::*;
 use crate::settings::Settings;
 use std::{
@@ -452,6 +453,14 @@ impl Fixtures {
         self.files.push(path);
         handle.write_all(b"data").unwrap();
     }
+    fn rename(&mut self, from: &Path, to: &Path) {
+        fs::rename(from, to).unwrap();
+        for path in self.files.iter_mut().chain(&mut self.dirs) {
+            if let Ok(relative) = path.strip_prefix(from) {
+                *path = to.join(relative);
+            }
+        }
+    }
 }
 impl Drop for Fixtures {
     fn drop(&mut self) {
@@ -794,12 +803,7 @@ fn moved_tree_latency() {
     assert!(hits.iter().all(|h| h.path().starts_with(&from)));
     drop(hits);
     let t = Instant::now();
-    fs::rename(&from, &to).unwrap();
-    for p in data.files.iter_mut().chain(&mut data.dirs) {
-        if let Ok(relative) = p.strip_prefix(&from) {
-            *p = to.join(relative);
-        }
-    }
+    data.rename(&from, &to);
     loop {
         let r = recv();
         if let Some(hits) = r.hits {

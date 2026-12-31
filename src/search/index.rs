@@ -332,6 +332,13 @@ impl Scan<'_> {
             .filter(|_| self.active.load(Ordering::Acquire) == self.revision)
     }
 
+    fn walking(&self) -> bool {
+        matches!(
+            self.info.state,
+            CacheState::Building | CacheState::Expanding | CacheState::Checking
+        )
+    }
+
     fn emit(&mut self, mut update: Update) -> bool {
         if !update.removed.is_empty() {
             let Some(base) = self.snapshot() else {
@@ -345,12 +352,8 @@ impl Scan<'_> {
             }
             return self.send(update);
         }
-        let initial = matches!(
-            self.info.state,
-            CacheState::Building | CacheState::Expanding | CacheState::Checking
-        );
         self.dirty |= update.changed();
-        if initial && !update.busy {
+        if self.walking() && !update.busy {
             self.dirty |= self.info.state != CacheState::Checking;
             if self.dirty {
                 // All rows are ready. Let the query worker search the complete
@@ -487,7 +490,23 @@ impl Scan<'_> {
                 timer.reset(Clock::now());
             }
         }
-        self.emit(update)
+        self.finish_walk(update)
+    }
+
+    fn finish_walk(&mut self, mut update: Update) -> bool {
+        #[cfg(test)]
+        if let Some(root) = self.scope.roots.first() {
+            bench::consistency::checkpoint(root);
+        }
+        // A move may have arrived after the last periodic drain, or during a
+        // single-root scan. Apply one last burst on top of the listing before
+        // unlocking queries and saving. Later events keep their own wakeup.
+        let paths = self.take_changes();
+        if paths.is_empty() {
+            return self.emit(update);
+        }
+        update.busy = true;
+        self.emit(update) && self.patch(paths, None) && self.emit(Update::default())
     }
     fn traverse(
         &mut self,
@@ -722,7 +741,11 @@ impl Scan<'_> {
         );
         drop(previous);
         update.busy = final_busy;
-        send(self, update)
+        if initial && output.is_none() {
+            self.finish_walk(update)
+        } else {
+            send(self, update)
+        }
     }
 
     fn take_changes(&self) -> Changes {
@@ -802,7 +825,8 @@ impl Scan<'_> {
             }
         }
         batch.finish(&mut update.entries);
-        update.busy = shadow.is_some() || !dirs.is_empty();
+        let walking = self.walking();
+        update.busy = walking || !dirs.is_empty();
         if update.removed.is_empty() && !update.partial {
             return true;
         }
@@ -816,7 +840,7 @@ impl Scan<'_> {
         self.walk(
             dirs,
             Update {
-                busy: shadow.is_some(),
+                busy: walking,
                 ..Default::default()
             },
             false,

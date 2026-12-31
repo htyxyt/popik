@@ -1821,21 +1821,37 @@ mod tests {
             ..Default::default()
         };
         let engine = start(Arc::new(std::sync::RwLock::new(Arc::new(s))), || {});
+        let revision = std::cell::Cell::new(0);
         let wait = |term: &str, expected: &[&Path]| {
             let end = Instant::now() + Duration::from_secs(6);
+            let mut last = None;
+            let mut paths = None;
             loop {
                 let r = engine
                     .rx
                     .recv_timeout(end.saturating_duration_since(Instant::now()))
-                    .unwrap();
-                if r.busy || r.query.term != term {
+                    .unwrap_or_else(|e| {
+                        panic!(
+                            "{e}: query={term} expected={} last (state, busy, rows, hits)={last:?}",
+                            expected.len()
+                        )
+                    });
+                if !engine.current(&r) || r.query.term != term {
                     continue;
                 }
-                assert!(!r.partial);
-                let Some(hits) = r.hits else { continue };
-                if hits.len() == expected.len()
-                    && hits.iter().all(|h| expected.contains(&h.path().as_path()))
+                assert!(!r.partial && r.index.manual.is_empty());
+                // A progress-only completion keeps the last published hits.
+                if let Some(hits) = r.hits {
+                    paths = Some(hits.iter().map(|h| h.path()).collect::<Vec<_>>());
+                }
+                last = Some((r.index.state, r.busy, r.count, paths.as_ref().map(Vec::len)));
+                if !r.busy
+                    && paths.as_ref().is_some_and(|actual| {
+                        actual.len() == expected.len()
+                            && expected.iter().all(|p| actual.iter().any(|a| a == p))
+                    })
                 {
+                    bench::consistency::verify_live(&engine, revision.get(), &root);
                     break;
                 }
             }
@@ -1871,6 +1887,7 @@ mod tests {
         fs::remove_dir(&e).unwrap();
         wait("baogao", &[]);
         engine.tx.send(Request::Refresh).unwrap();
+        revision.set(1);
         find("实验 xls");
         wait("实验 xls", &[&a]);
         let image = root.join("高温传感器 箱线图.PNG");

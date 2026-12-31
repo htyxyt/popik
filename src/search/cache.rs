@@ -322,6 +322,8 @@ impl Scope {
             file_body.write_all(&checked.crc.finalize().to_le_bytes())?;
             file_body.sync_all()?;
             drop(file_body);
+            #[cfg(test)]
+            bench::consistency::checkpoint(file);
             fs::rename(tmp, file)
         })();
         if result.is_err() {
