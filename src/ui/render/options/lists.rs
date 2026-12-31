@@ -75,6 +75,8 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
     let (top, row, h) = d.viewport();
     if d.page == Page::Folders {
         index_header(ui, u, d, ev);
+    } else if d.page == Page::Results {
+        results_header(ui, d, ev);
     } else {
         ui.row()
             .w_fill()
@@ -106,22 +108,30 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
                 }
                 Page::Keys => caption(ui, Msg::KeyTip.text()),
                 Page::Commands => caption(ui, Msg::CommandTip.text()),
-                Page::Managers => caption(
-                    ui,
-                    if u.paused {
-                        Msg::Paused
-                    } else {
-                        Msg::ManagerTip
-                    }
-                    .text(),
-                ),
+                Page::Managers => {
+                    caption(
+                        ui,
+                        if u.paused {
+                            Msg::Paused
+                        } else {
+                            Msg::ManagerTip
+                        }
+                        .text(),
+                    );
+                    let total = d.count();
+                    let enabled = (0..total).filter(|&i| d.data.managers.enabled(i)).count();
+                    ui.text(format!("{}  {enabled} / {total}", Msg::Enabled.text()))
+                        .text_color(color(BLUE))
+                        .text_size(13)
+                        .font_semibold();
+                }
                 _ => unreachable!(),
             });
     }
     let n = d.count();
     if n == 0 {
         let (title, hint) = match d.page {
-            Page::Folders if d.priority => (Msg::EmptyPriority, None),
+            Page::Results => (Msg::EmptyPriority, Some(Msg::AddFolderTip)),
             Page::Folders if d.excluding => (Msg::EmptyExclude, Some(Msg::ExclusionTip)),
             Page::Folders => (Msg::EmptyIndex, Some(Msg::AddFolderTip)),
             Page::Commands => (Msg::CommandEmpty, None),
@@ -140,7 +150,7 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
                 }
             });
     } else {
-        ui.key((d.priority, d.excluding, d.favorite_files), |ui| {
+        ui.key((d.excluding, d.favorite_files), |ui| {
             let list = ui
                 .list(n)
                 .w(cpui::Sizing::FILL)
@@ -182,12 +192,8 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
             caption(ui, &tip);
             return;
         }
-        let hint = if d.priority {
-            Msg::PriorityHint
-        } else if !d.data.same_index(&saved) {
+        let hint = if !d.data.same_index(&saved) {
             Msg::ScopeSave
-        } else if d.data.search_min_bytes != saved.search_min_bytes || ev.minimum_hover {
-            Msg::MinimumHint
         } else if ev.schedule_edit.is_some_and(|i| {
             d.included(i)
                 && matches!(
@@ -359,7 +365,7 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
         Page::Managers => Some(Target::Toggle(i)),
         Page::Keys => Some(Target::Record(i)),
         Page::Commands => Some(Target::Edit(i)),
-        Page::Folders if d.priority => Some(Target::Schedule(i)),
+        Page::Results => Some(Target::Schedule(i)),
         _ => None,
     };
     let (_, r) = ui
@@ -425,7 +431,7 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
                         &path.to_string_lossy(),
                     );
                 }
-                Page::Folders if d.priority => {
+                Page::Results => {
                     use crate::search::priority::Level;
                     let rule = &d.data.priorities.0[i];
                     let name = rule
@@ -579,20 +585,24 @@ fn index_header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                     ev,
                     &format!("{}  {n}", title.text()),
                     125,
-                    !d.priority && d.excluding == ex,
+                    d.excluding == ex,
                     Target::Excluded(ex),
                 );
             }
-            tab(
-                ui,
-                ev,
-                Msg::Priorities.text(),
-                113,
-                d.priority,
-                Target::Priorities,
-            );
-            ui.spacer();
-            ui.text(Msg::SearchMinimum.text()).muted().text_size(13.5);
+        });
+}
+
+fn results_header(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
+    ui.row()
+        .w_fill()
+        .h(68)
+        .px(14)
+        .gap(12)
+        .rounded(9)
+        .items_center()
+        .bg(color(TINT))
+        .children(|ui| {
+            pair(ui, Msg::SearchMinimum.text(), Msg::MinimumHint.text());
             let mut min = d.data.search_min_bytes;
             let mut opts = [
                 0, 1, 512, 1024, 2048, 4096, 10240, 32768, 102400, 512000, 1048576,
@@ -602,8 +612,22 @@ fn index_header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
             if !opts.iter().any(|(n, _)| *n == min) {
                 opts.push((min, d.minimum_label()));
             }
-            let r = ui.select(&mut min, &opts).w(125).response();
-            ev.minimum_hover = r.hovered();
+            let r = ui
+                .select(&mut min, &opts)
+                .aria_label(Msg::SearchMinimum.text())
+                .w(148)
+                .response();
             ev.select(ui, r, Target::Minimum(min));
+        });
+    ui.row()
+        .w_fill()
+        .h(INDEX_TOP - HEADER - 68)
+        .gap(14)
+        .items_center()
+        .children(|ui| {
+            ui.text(Msg::Priorities.text())
+                .font_semibold()
+                .text_size(16);
+            caption(ui, Msg::PriorityHint.text());
         });
 }

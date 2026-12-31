@@ -24,10 +24,44 @@ pub(super) struct Draft {
     pub favorite_files: bool,
     pub sources: Arc<Vec<PathBuf>>,
     pub excluding: bool,
-    pub priority: bool,
+    pub positions: [(usize, i32); TABS.len()],
+    pub finder: Option<finder::Finder>,
     pub error: Option<&'static str>,
 }
+pub(super) mod finder;
+
 impl Draft {
+    pub fn changed(&self, page: Page, saved: &Settings) -> bool {
+        let data = &self.data;
+        match page {
+            Page::Layout => data.mode != saved.mode || data.companion != saved.companion,
+            Page::Behavior => {
+                data.file_window != saved.file_window
+                    || data.remember_position != saved.remember_position
+            }
+            Page::Results => {
+                data.search_min_bytes != saved.search_min_bytes
+                    || data.priorities != saved.priorities
+            }
+            Page::Folders => !data.same_index(saved) || data.schedules != saved.schedules,
+            Page::Managers => data.managers != saved.managers,
+            Page::Menu => data.result_menu != saved.result_menu,
+            Page::Keys => data.keys != saved.keys,
+            Page::Commands => data.commands != saved.commands,
+            Page::Favorites => {
+                data.favorites != saved.favorites || data.show_windows != saved.show_windows
+            }
+        }
+    }
+    fn navigate(&mut self, page: Page) {
+        self.positions[self.page as usize] = (self.focus, self.scroll_y);
+        self.page = page;
+        let (focus, scroll) = self.positions[page as usize];
+        self.focus = focus.min(self.count().saturating_sub(1));
+        self.scroll_y = scroll.min(self.limit());
+        self.goal = self.scroll_y;
+    }
+
     fn add_commands(&mut self, entries: Vec<settings::MenuCommand>) {
         for entry in entries {
             if let settings::MenuCommand::Windows { verb, .. } = &entry
@@ -56,7 +90,7 @@ impl Draft {
         minimum_label(self.data.search_min_bytes)
     }
     pub fn fixed(&self) -> usize {
-        if self.excluding || self.priority {
+        if self.page != Page::Folders || self.excluding {
             0
         } else {
             self.sources.len()
@@ -72,7 +106,7 @@ impl Draft {
         }
     }
     pub fn included(&self, i: usize) -> bool {
-        self.page == Page::Folders && !self.excluding && !self.priority && i < self.count()
+        self.page == Page::Folders && !self.excluding && i < self.count()
     }
     pub fn can_scan(&self, i: usize, busy: bool, saved: &Settings) -> bool {
         !busy
@@ -88,30 +122,30 @@ impl Draft {
         match self.page {
             Page::Managers => crate::providers::ADAPTERS.len(),
             Page::Favorites => self.favorites().count(),
-            Page::Folders => {
-                if self.priority {
-                    self.data.priorities.0.len()
-                } else if self.excluding {
-                    self.data.excluded.len()
-                } else {
-                    self.fixed() + self.data.folders.len()
-                }
-            }
+            Page::Results => self.data.priorities.0.len(),
+            Page::Folders if self.excluding => self.data.excluded.len(),
+            Page::Folders => self.fixed() + self.data.folders.len(),
             Page::Layout => 0,
-            Page::Behavior => WINDOW_ROWS.len(),
+            Page::Behavior => WINDOW_OPTIONS.len(),
             Page::Commands => self.data.commands.0.len(),
             Page::Keys => keys::LABELS.len(),
             Page::Menu => self.menu().0.len(),
         }
     }
     pub fn viewport(&self) -> (i32, i32, i32) {
-        let (top, row, h) = match self.page {
-            Page::Menu => (126, 49, 441),
-            Page::Managers => (MANAGER_TOP, MANAGER_ROW, 444),
-            Page::Folders => (INDEX_TOP, INDEX_ROW, INDEX_ROW * 5),
-            _ => (LIST_TOP, LIST_ROW, 404),
+        let (top, row, bottom) = match self.page {
+            Page::Menu => (126, 49, 12),
+            Page::Managers => (MANAGER_TOP, MANAGER_ROW, 10),
+            Page::Folders => (INDEX_TOP, INDEX_ROW, 40),
+            Page::Results => (INDEX_TOP, INDEX_ROW, 10),
+            _ => (LIST_TOP, LIST_ROW, 10),
         };
-        (top, row, h - self.frame.short() + 84 - self.frame.footer())
+        let reserve = if self.error.is_some() { 40 } else { bottom };
+        (
+            top,
+            row,
+            self.frame.height - top - reserve - self.frame.footer(),
+        )
     }
     pub fn limit(&self) -> i32 {
         let (_, row, height) = self.viewport();
@@ -141,10 +175,7 @@ impl Draft {
     }
     pub fn action(&mut self, t: Target) {
         self.goal = self.scroll_y;
-        if matches!(
-            t,
-            Target::Tab(_) | Target::Priorities | Target::Excluded(_) | Target::FavoriteFiles(_)
-        ) {
+        if matches!(t, Target::Excluded(_) | Target::FavoriteFiles(_)) {
             self.goal = 0;
             self.scroll_y = 0;
         }
@@ -155,7 +186,7 @@ impl Draft {
                 self.data.language = language;
                 crate::i18n::set(language);
             }
-            Target::Behavior(i) if i < WINDOW_ROWS.len() => {
+            Target::Behavior(i) if i < WINDOW_OPTIONS.len() => {
                 self.focus = i;
                 if i < 2 {
                     self.data.remember_position = i == 1;
@@ -163,27 +194,17 @@ impl Draft {
                     self.data.file_window = settings::FileWindow::MODES[i - 2];
                 }
             }
-            Target::Tab(p) => {
-                self.page = p;
-                self.focus = 0;
-                self.companion = false;
-            }
+            Target::Tab(p) => self.navigate(p),
             Target::Plan(i, plan) if self.included(i) => {
                 let path = self.index_path(i).to_owned();
                 self.data.set_plan(path, plan);
                 self.focus = i;
             }
-            Target::Priorities => {
-                self.excluding = false;
-                self.priority = true;
-                self.focus = 0;
-            }
-            Target::Excluded(excluding) => {
-                self.priority = false;
+            Target::Excluded(excluding) if self.page == Page::Folders => {
                 self.excluding = excluding;
                 self.focus = 0;
             }
-            Target::Toggle(i) if self.page == Page::Folders && self.priority => {
+            Target::Toggle(i) if self.page == Page::Results => {
                 if let Some(rule) = self.data.priorities.0.get_mut(i) {
                     rule.enabled = !rule.enabled;
                     self.focus = i;
@@ -199,10 +220,10 @@ impl Draft {
                 }
                 self.focus = i;
             }
-            Target::Remove(i) if self.page == Page::Folders => {
+            Target::Remove(i) if matches!(self.page, Page::Folders | Page::Results) => {
                 let n = self.fixed();
                 if i >= n && i < self.count() {
-                    if self.priority {
+                    if self.page == Page::Results {
                         self.data.priorities.0.remove(i);
                     } else if self.excluding {
                         self.data.excluded.remove(i);
@@ -217,7 +238,7 @@ impl Draft {
                 self.recording = Some(i);
                 self.focus = i;
             }
-            Target::Reset if self.page == Page::Folders && self.priority => {
+            Target::Reset if self.page == Page::Results => {
                 self.data.priorities = Default::default();
                 self.focus = 0;
                 self.step(0);
@@ -241,7 +262,7 @@ impl Draft {
                 self.data.result_menu = Default::default();
                 self.focus = 0;
             }
-            Target::Reset => self.data.keys = Default::default(),
+            Target::Reset if self.page == Page::Keys => self.data.keys = Default::default(),
             Target::Remove(i) if self.page == Page::Commands && i < self.count() => {
                 self.data.commands.0.remove(i);
                 self.step(0);
@@ -281,14 +302,14 @@ impl Draft {
     pub fn add(&mut self, path: PathBuf) -> Result<(), &'static str> {
         if self.page == Page::Favorites {
             self.data.add_favorite(path, !self.favorite_files)?;
-        } else if self.page == Page::Folders {
+        } else if matches!(self.page, Page::Folders | Page::Results) {
             let same = |p: &PathBuf| {
                 p.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase()
             };
             if !path.is_absolute() {
                 return Err(crate::i18n::Msg::PickFolder.text());
             }
-            if self.priority {
+            if self.page == Page::Results {
                 self.focus = self
                     .data
                     .priorities
@@ -329,10 +350,11 @@ pub(super) fn add(h: HWND, file_rule: bool) {
         let d = u.draft();
         let favorite = d.page == Page::Favorites;
         (
-            d.page == Page::Folders && !file_rule || favorite && !d.favorite_files,
+            matches!(d.page, Page::Folders | Page::Results) && !file_rule
+                || favorite && !d.favorite_files,
             favorite,
             d.page == Page::Folders && d.excluding,
-            d.page == Page::Folders && d.priority,
+            d.page == Page::Results,
         )
     });
     // The modal picker pumps messages. Do not hold RefCell borrows across Show.
@@ -580,8 +602,9 @@ fn folder_plans_and_manual_scans_follow_the_saved_scope() {
     assert!(d.can_scan(1, false, &d.data));
     d.action(Target::Remove(1));
     assert_eq!(d.data, saved);
-    d.action(Target::Priorities);
+    d.action(Target::Tab(Page::Results));
     assert!(!d.can_scan(0, false, &saved));
+    d.action(Target::Tab(Page::Folders));
     d.action(Target::Excluded(true));
     assert!(!d.can_scan(0, false, &saved));
 }
@@ -597,15 +620,15 @@ fn index_actions_keep_exclusions_separate() {
     d.data.search_min_bytes = 1024;
     assert!(saved.same_index(&d.data));
     assert_eq!(d.minimum_label(), "1 KiB");
-    d.action(Target::Priorities);
-    assert!(d.priority && !d.excluding);
+    d.action(Target::Tab(Page::Results));
+    assert_eq!(d.page, Page::Results);
     d.add(r"D:\Reports".into()).unwrap();
     d.action(Target::Toggle(0));
     assert!(!d.data.priorities.0[0].enabled);
     assert!(saved.same_index(&d.data));
     d.action(Target::Remove(0));
     assert_eq!(d.data.priorities, saved.priorities);
-    d.action(Target::Excluded(false));
+    d.action(Target::Tab(Page::Folders));
     d.action(Target::Toggle(0));
     assert_eq!(d.data.disabled_roots.len(), 1);
     d.action(Target::Toggle(0));
@@ -722,4 +745,55 @@ pub(super) unsafe fn commands_ready(h: HWND) {
             InvalidateRect(h, null_mut(), 0);
         }
     });
+}
+
+#[test]
+fn settings_pages_restore_selection_and_mark_only_changes() {
+    let mut d = Draft::default();
+    let saved = d.data.clone();
+    for (i, (p, _, _)) in TABS.into_iter().enumerate() {
+        assert_eq!(p as usize, i);
+        assert!(!d.changed(p, &saved));
+    }
+    d.action(Target::Tab(Page::Managers));
+    d.step(12);
+    let scroll = d.scroll_y;
+    assert!(scroll > 0);
+    d.action(Target::Tab(Page::Folders));
+    d.action(Target::Excluded(true));
+    d.action(Target::Tab(Page::Results));
+    d.add(r"D:\Reports".into()).unwrap();
+    assert!(d.changed(Page::Results, &saved));
+    assert!(!d.changed(Page::Folders, &saved));
+    assert!(d.data.same_index(&saved));
+    d.action(Target::Reset);
+    assert!(!d.changed(Page::Results, &saved));
+    d.action(Target::Tab(Page::Folders));
+    assert!(d.excluding);
+    d.action(Target::Tab(Page::Managers));
+    assert_eq!((d.focus, d.scroll_y, d.goal), (12, scroll, scroll));
+}
+
+#[test]
+fn settings_sidebar_and_list_fit_all_heights() {
+    let mut d = Draft::default();
+    for h in 512..=OPTIONS_H {
+        let f = Layout::measure(Mode::Quick, true, 0, true, (900, h), (0, 0)).frame;
+        let groups = TABS.iter().filter(|t| t.2.is_some()).count() as i32;
+        let used = f.brand()
+            + groups * f.group()
+            + TABS.len() as i32 * f.nav_row()
+            + LANG_ROW
+            + f.language();
+        assert!(used <= f.height);
+        assert!(f.brand() + f.group() >= HEADER);
+        d.frame = f;
+        for (p, _, _) in TABS {
+            d.page = p;
+            d.error = Some("test");
+            let (top, row, visible) = d.viewport();
+            assert!(visible >= row * 2);
+            assert!(top + visible + 30 + 1 + f.footer() <= f.height);
+        }
+    }
 }

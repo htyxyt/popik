@@ -119,7 +119,10 @@ impl Ui {
         if let Some(d) = &self.preferences {
             let width = self.layout.width.max(1);
             let (x, y) = (x * d.frame.width / width, y * d.frame.width / width);
-            if self.widgets.select_open.is_none() && y < HEADER && x < d.frame.right() - 48 {
+            if self.widgets.select_open.is_none()
+                && y < HEADER
+                && x < d.frame.right() - 60 - FIND_WIDTH
+            {
                 return Target::Move;
             }
             return Target::None;
@@ -702,6 +705,10 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
         }
         Target::Settings => show(h, true),
         Target::Cancel => close_prefs(h, false),
+        Target::FindSettings | Target::Found(_) => preferences::finder::handle(h, t),
+        Target::Back | Target::Tab(_) if ui(|u| u.draft().finder.is_some()) => {
+            preferences::finder::handle(h, t)
+        }
         Target::Done => close_prefs(h, true),
         Target::Schedule(i) => schedule_control(h, i, false),
         Target::Scan(i) => ui(|u| {
@@ -733,7 +740,6 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
         | Target::Shift(..)
         | Target::Plan(..)
         | Target::Behavior(_)
-        | Target::Priorities
         | Target::Excluded(_)
         | Target::Choice(_, _)
         | Target::Record(_)
@@ -805,13 +811,13 @@ unsafe fn deliver(h: HWND) {
 unsafe fn schedule_control(h: HWND, i: usize, detail: bool) {
     let ready = ui(|u| {
         let d = u.draft();
-        if d.excluding || i >= d.count() {
+        if (d.page == Page::Folders && d.excluding) || i >= d.count() {
             return false;
         }
         d.focus = i;
         d.step(0);
         let detail = detail
-            && !d.priority
+            && d.page == Page::Folders
             && matches!(
                 d.data.plan(d.index_path(i)),
                 settings::Plan::Every(_) | settings::Plan::Daily(_)
@@ -925,6 +931,9 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
             }
             return true;
         }
+        if ui(|u| u.draft().finder.is_some()) {
+            return preferences::finder::key(h, k, mods);
+        }
         if let Some(i) = ui(|u| u.draft().recording) {
             if !matches!(k, VK_CONTROL | VK_MENU | VK_SHIFT | VK_LWIN | VK_RWIN) {
                 ui(|u| {
@@ -939,6 +948,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
             }
         } else {
             match k {
+                VK_F if mods == MOD_CONTROL => preferences::finder::handle(h, Target::FindSettings),
                 VK_ESCAPE => close_prefs(h, false),
                 VK_RETURN if mods == MOD_CONTROL && ui(|u| u.draft().page == Page::Folders) => {
                     dispatch(h, Target::Scan(ui(|u| u.draft().focus)), false);
@@ -950,7 +960,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                     ui(|u| u.widgets.key = Some(cpui::Key::Enter));
                     deliver(h);
                 }
-                VK_APPS if ui(|u| u.draft().page == Page::Folders) => {
+                VK_APPS if ui(|u| matches!(u.draft().page, Page::Folders | Page::Results)) => {
                     schedule_control(h, ui(|u| u.draft().focus), mods == MOD_SHIFT)
                 }
                 VK_INSERT if ui(|u| u.draft().page == Page::Commands) => {
@@ -990,11 +1000,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                         VK_UP => d.step(-1),
                         VK_DOWN => d.step(1),
                         VK_LEFT | VK_RIGHT if d.page == Page::Folders => {
-                            d.action(if k == VK_RIGHT && (d.excluding || d.priority) {
-                                Target::Priorities
-                            } else {
-                                Target::Excluded(k == VK_RIGHT || d.priority)
-                            })
+                            d.action(Target::Excluded(k == VK_RIGHT))
                         }
                         VK_LEFT | VK_RIGHT if d.page == Page::Favorites => {
                             d.action(Target::FavoriteFiles(k == VK_RIGHT))
@@ -1005,7 +1011,9 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                         VK_SPACE if d.page == Page::Behavior => d.action(Target::Behavior(d.focus)),
                         VK_SPACE if d.page == Page::Keys => d.action(Target::Record(d.focus)),
                         VK_DELETE if d.page.collection() => d.action(Target::Remove(d.focus)),
-                        VK_SPACE if matches!(d.page, Page::Managers | Page::Folders) => {
+                        VK_SPACE
+                            if matches!(d.page, Page::Managers | Page::Folders | Page::Results) =>
+                        {
                             d.action(Target::Toggle(d.focus))
                         }
                         _ => {}
@@ -1222,6 +1230,15 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             SetBkColor(w as HDC, native_color(render::WHITE));
             return GetStockObject(WHITE_BRUSH) as isize;
         }
+        WM_COMMAND
+            if (w >> 16) as u32 == EN_CHANGE
+                && ui(|u| {
+                    l as HWND == u.keyword
+                        && u.preferences.as_ref().is_some_and(|d| d.finder.is_some())
+                }) =>
+        {
+            preferences::finder::update(h, l as HWND);
+        }
         WM_COMMAND if (w >> 16) as u32 == EN_CHANGE && l as HWND == ui(|u| u.edit) => {
             let mut buf = [0u16; 512];
             let len = GetWindowTextW(l as HWND, buf.as_mut_ptr(), 512);
@@ -1254,7 +1271,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             let delta = (w >> 16) as i16 as i32;
             if ui(|u| {
                 u.widgets.select_open.is_some()
-                    || u.preferences.as_ref().is_some_and(|d| d.page == Page::Menu)
+                    || u.preferences
+                        .as_ref()
+                        .is_some_and(|d| d.page == Page::Menu || d.finder.is_some())
             }) {
                 ui(|u| u.widgets.wheel -= delta as f32);
                 InvalidateRect(h, null_mut(), 0);

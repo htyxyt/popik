@@ -24,7 +24,7 @@ pub(in crate::ui) struct Interaction {
     pub clear_focus: bool,
     pub select_open: Option<cpui::Id>,
     pub previous_select: Option<cpui::Id>,
-    pub minimum_hover: bool,
+    pub reveal_match: bool,
     pub scan_hover: Option<usize>,
     pub wheel: f32,
     pub action: Option<super::Target>,
@@ -61,8 +61,12 @@ impl App for Ui {
         self.widgets = input;
     }
 
-    fn paint(&mut self, _: u32, frame: &mut Frame<'_>, rect: Rect) {
-        super::options::logo(frame, rect);
+    fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+        if tag == 0 {
+            super::options::logo(frame, rect);
+        } else {
+            super::options::window::preview(frame, rect, tag);
+        }
     }
 }
 

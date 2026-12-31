@@ -1,5 +1,5 @@
 mod lists;
-mod window;
+pub(super) mod window;
 use super::*;
 use crate::ui::Draft;
 use lists::{collection, command};
@@ -58,11 +58,22 @@ fn tab(
     selected: bool,
     target: Target,
 ) {
-    let b = ui.button(label).w(width);
-    ev.response(
-        if selected { b.primary() } else { b.ghost() }.response(),
-        target,
-    );
+    let (_, r) = ui
+        .row()
+        .w(width)
+        .h(34)
+        .rounded(8)
+        .items_center()
+        .justify_center()
+        .bg(color(if selected { SOFT } else { WHITE }))
+        .hover(|s| s.bg(color(if selected { 0xdcecf9 } else { TINT })))
+        .children_with_response(|ui| {
+            ui.text(label)
+                .font_semibold()
+                .text_size(14)
+                .text_color(color(if selected { BLUE } else { SUB }));
+        });
+    ev.response(r, target);
 }
 
 pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
@@ -78,7 +89,9 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
         .gap(0)
         .bg(color(WHITE))
         .children(|ui| {
-            sidebar(ui, d, ev);
+            let saved = u.shared.read().unwrap().clone();
+            let changed = TABS.map(|(p, _, _)| d.changed(p, &saved));
+            sidebar(ui, d, ev, changed);
             ui.column()
                 .h_fill()
                 .w_fill()
@@ -87,24 +100,64 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
                 .children(|ui| {
                     ui.row()
                         .h(HEADER)
+                        .gap(12)
                         .pt(6)
                         .w_fill()
                         .items_center()
                         .children(|ui| {
-                            ui.text(TABS[d.page as usize].1.text())
-                                .text_size(23)
-                                .font_bold();
+                            ui.text(
+                                if d.finder.is_some() {
+                                    Msg::FindSettings
+                                } else {
+                                    d.page.title()
+                                }
+                                .text(),
+                            )
+                            .text_size(23)
+                            .font_bold();
+                            if changed.contains(&true) || d.data.language != saved.language {
+                                let scope = !d.data.same_index(&saved);
+                                ui.text(
+                                    if scope {
+                                        Msg::WillRebuild
+                                    } else {
+                                        Msg::Unsaved
+                                    }
+                                    .text(),
+                                )
+                                .text_size(13)
+                                .text_color(color(if scope { 0xa25218 } else { BLUE }));
+                            }
                             ui.spacer();
+                            if d.form.is_none() && d.finder.is_none() {
+                                ev.response(
+                                    ui.button(format!("{}   Ctrl+F", Msg::FindSettings.text()))
+                                        .icon(Icon::Search)
+                                        .outline()
+                                        .w(FIND_WIDTH)
+                                        .response(),
+                                    Target::FindSettings,
+                                );
+                            }
+                            let (close, target) = if d.finder.is_some() {
+                                (Msg::Back, Target::Back)
+                            } else {
+                                (Msg::Cancel, Target::Cancel)
+                            };
                             ev.response(
-                                ui.button(Msg::Cancel.text())
+                                ui.button(close.text())
                                     .ghost()
                                     .icon(Icon::Close)
                                     .icon_only()
-                                    .tooltip(Msg::Cancel.text())
+                                    .tooltip(close.text())
                                     .response(),
-                                Target::Cancel,
+                                target,
                             );
                         });
+                    if let Some(finder) = &d.finder {
+                        ui.key("find", |ui| find(ui, d.frame, finder, ev));
+                        return;
+                    }
                     if let Some(form) = &d.form {
                         command(ui, d.frame, form, ev);
                     } else {
@@ -132,7 +185,7 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
         });
 }
 
-fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
+fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction, changed: [bool; TABS.len()]) {
     ui.column()
         .w(SIDEBAR)
         .px(16)
@@ -141,7 +194,7 @@ fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
         .bg(color(0xf5f7fb))
         .children(|ui| {
             ui.row()
-                .h(76 - d.frame.short() / 7)
+                .h(d.frame.brand())
                 .pt(10)
                 .pl(10)
                 .items_center()
@@ -150,56 +203,67 @@ fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     ui.custom_area(0, 32, 32).revision(1);
                     ui.text("Popik").text_size(23).font_bold();
                 });
-            let icons = [
-                Icon::WindowRestore,
-                Icon::Monitor,
-                Icon::Keyboard,
-                Icon::Terminal,
-                Icon::HardDrive,
-                Icon::Star,
-                Icon::Folders,
-                Icon::Mouse,
-            ];
-            for ((page, name), icon) in TABS.into_iter().zip(icons) {
-                if matches!(page, Page::Layout | Page::Folders) {
-                    let general = page == Page::Layout;
+            for (page, name, group) in TABS {
+                let icon = match page {
+                    Page::Layout => Icon::WindowRestore,
+                    Page::Behavior => Icon::Monitor,
+                    Page::Keys => Icon::Keyboard,
+                    Page::Results => Icon::Search,
+                    Page::Folders => Icon::HardDrive,
+                    Page::Managers => Icon::Folders,
+                    Page::Menu => Icon::Mouse,
+                    Page::Favorites => Icon::Star,
+                    Page::Commands => Icon::Terminal,
+                };
+                if let Some(group) = group {
                     ui.row()
-                        .h((if general { 34 } else { 40 }) - d.frame.short() / 16)
+                        .h(d.frame.group())
                         .pl(12)
                         .items_center()
                         .children(|ui| {
-                            ui.text(if general { Msg::General } else { Msg::Storage }.text())
-                                .text_size(13)
+                            ui.text(group.text())
+                                .text_size(12.5)
+                                .font_semibold()
                                 .muted();
                         });
                 }
-                let on = d.page == page;
+                let on = d.page == page && d.finder.is_none();
                 let ink = color(if on { BLUE } else { 0x43516a });
                 let (_, r) = ui
                     .row()
-                    .h(44 - d.frame.short() / 12)
+                    .h(d.frame.nav_row() - 3)
                     .w_fill()
                     .rounded(9)
-                    .pl(13)
+                    .px(12)
                     .gap(13)
                     .items_center()
-                    .bg(color(if on { 0xe0eef8 } else { 0xf5f7fb }))
+                    .bg(color(if on { 0xdcecf9 } else { 0xf5f7fb }))
                     .hover(|s| s.bg(color(if on { 0xe0eef8 } else { 0xeef1f6 })))
                     .disabled(d.form.is_some())
                     .children_with_response(|ui| {
                         ui.icon(icon).size(18).text_color(ink);
-                        let label = ui
-                            .text(name.text())
-                            .text_size(15)
-                            .text_color(ink)
-                            .w_fill()
-                            .truncate();
-                        if on {
-                            label.font_bold();
+                        {
+                            let label = ui
+                                .text(name.text())
+                                .text_size(15)
+                                .text_color(ink)
+                                .w_fill()
+                                .truncate();
+                            if on {
+                                label.font_bold();
+                            }
+                        }
+                        if changed[page as usize] {
+                            ui.row()
+                                .w(6)
+                                .h(6)
+                                .rounded(3)
+                                .bg(color(BLUE))
+                                .children(|_| {});
                         }
                     });
                 ev.response(r, Target::Tab(page));
-                gap(ui, 4);
+                gap(ui, 3);
             }
             ui.spacer();
             ui.row()
@@ -216,9 +280,14 @@ fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     ui.row()
                         .w_fill()
                         .items_center()
-                        .disabled(d.form.is_some())
+                        .disabled(d.form.is_some() || d.finder.is_some())
                         .children(|ui| {
-                            let r = ui.select(&mut lang, &values).w_fill().response();
+                            let r = ui
+                                .select(&mut lang, &values)
+                                .aria_label(Msg::Language.text())
+                                .w_fill()
+                                .response();
+                            ui.tooltip(&r, format!("{}  F4", Msg::Language.text()));
                             if std::mem::take(&mut ev.focus_language) {
                                 ui.focus(&r);
                                 ev.select_open = Some(r.id());
@@ -228,7 +297,7 @@ fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 });
             ui.row()
                 .pl(10)
-                .h(76 - d.frame.short() / 5)
+                .h(d.frame.language())
                 .items_center()
                 .children(|ui| {
                     ui.text(format_args!(
@@ -254,7 +323,7 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 let add = match d.page {
                     Page::Commands => Msg::PlusCommand,
                     Page::Folders if d.excluding => Msg::PlusExclude,
-                    Page::Folders => Msg::PlusFolder,
+                    Page::Folders | Page::Results => Msg::PlusFolder,
                     _ if d.favorite_files => Msg::PlusFile,
                     _ => Msg::PlusStar,
                 };
@@ -263,22 +332,36 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     Target::Add,
                 );
             }
-            if d.page == Page::Folders && d.priority {
+            if d.page == Page::Results {
                 ev.response(
                     ui.button(Msg::RuleFile.text()).outline().w(108).response(),
                     Target::RuleFile,
                 );
             }
-            if matches!(d.page, Page::Keys | Page::Menu) || d.page == Page::Folders && d.priority {
+            if matches!(d.page, Page::Keys | Page::Menu | Page::Results) {
                 ev.response(
-                    ui.button(Msg::Restore.text())
-                        .outline()
-                        .w(if d.page != Page::Folders { 142 } else { 94 })
-                        .response(),
+                    ui.button(
+                        if d.page == Page::Results {
+                            Msg::RestoreRules
+                        } else {
+                            Msg::Restore
+                        }
+                        .text(),
+                    )
+                    .outline()
+                    .w(if d.page != Page::Results { 142 } else { 116 })
+                    .response(),
                     Target::Reset,
                 );
             }
-            ui.spacer();
+            match d.page {
+                Page::Layout => caption(ui, Msg::WindowKeys.text()),
+                Page::Behavior => caption(ui, Msg::SelectKeys.text()),
+                Page::Menu => caption(ui, Msg::MenuKeys.text()),
+                _ => {
+                    ui.spacer();
+                }
+            }
             ev.response(
                 ui.button(Msg::Cancel.text()).outline().w(90).response(),
                 Target::Cancel,
@@ -286,6 +369,71 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
             ev.response(
                 ui.button(Msg::Save.text()).primary().w(92).response(),
                 Target::Done,
+            );
+        });
+}
+
+fn find(
+    ui: &mut View<'_>,
+    frame: SettingsFrame,
+    f: &crate::ui::preferences::finder::Finder,
+    ev: &mut Interaction,
+) {
+    gap(ui, FIND_Y - HEADER);
+    ui.row()
+        .w_fill()
+        .h(48)
+        .rounded(8)
+        .border(1, color(BLUE))
+        .children(|_| {});
+    ui.row()
+        .w_fill()
+        .h(50)
+        .items_center()
+        .children(|ui| caption(ui, Msg::FindTip.text()));
+    if f.hits.is_empty() {
+        ui.text(Msg::NoSetting.text()).muted();
+    } else {
+        let list = ui
+            .list(f.hits.len())
+            .w(cpui::Sizing::FILL)
+            .h(frame.height - FIND_Y - 99 - frame.footer())
+            .row_height(48)
+            .show(|ui, i| {
+                let dest = f.hits[i];
+                let (_, r) = ui
+                    .row()
+                    .w_fill()
+                    .h(44)
+                    .px(15)
+                    .gap(12)
+                    .items_center()
+                    .rounded(8)
+                    .bg(color(if f.selected == i { SOFT } else { WHITE }))
+                    .hover(|s| s.bg(color(0xdcecf9)))
+                    .children_with_response(|ui| {
+                        ui.icon(Icon::Search).size(16).text_color(color(BLUE));
+                        ui.text(dest.label).font_semibold().w_fill().truncate();
+                        if dest.section().text() != dest.label {
+                            ui.text(dest.section().text()).muted();
+                        }
+                    });
+                ev.response(r, Target::Found(i));
+            });
+        if std::mem::take(&mut ev.reveal_match) {
+            ui.scroll_to_row(&list, f.selected);
+        }
+    }
+    ui.spacer();
+    ui.row()
+        .w_fill()
+        .h(frame.footer())
+        .items_center()
+        .children(|ui| {
+            ui.spacer();
+            ev.response(
+                ui.button(Msg::Back.text()).outline().w(100).response(),
+                Target::Back,
             );
         });
 }

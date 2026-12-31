@@ -4,8 +4,8 @@ pub const BAR: i32 = 34;
 pub const FOOT: i32 = 36;
 pub const ROW: i32 = 34;
 pub const ITEM: i32 = 54;
-pub const OPTIONS_W: i32 = 980;
-pub const OPTIONS_H: i32 = 664;
+pub const OPTIONS_W: i32 = 1040;
+pub const OPTIONS_H: i32 = 720;
 const MIN_W: i32 = 900;
 const MIN_H: i32 = 512;
 
@@ -32,11 +32,24 @@ impl SettingsFrame {
     pub fn right(self) -> i32 {
         self.width - self.padding()
     }
-    pub fn short(self) -> i32 {
-        OPTIONS_H - self.height
+    // Interpolate between the compact and regular layouts.
+    pub fn fit(self, small: i32, large: i32) -> i32 {
+        small + (large - small) * (self.height - MIN_H) / (OPTIONS_H - MIN_H)
     }
     pub fn footer(self) -> i32 {
-        84 - (self.short() / 4).min(24)
+        self.fit(60, 84)
+    }
+    pub fn nav_row(self) -> i32 {
+        self.fit(30, 48)
+    }
+    pub fn brand(self) -> i32 {
+        self.fit(52, 68)
+    }
+    pub fn group(self) -> i32 {
+        self.fit(22, 32)
+    }
+    pub fn language(self) -> i32 {
+        self.fit(52, 76)
     }
     pub fn scale(self, width: i32) -> f32 {
         width.max(1) as f32 / self.width as f32
@@ -186,31 +199,47 @@ pub enum Page {
     Layout,
     Behavior,
     Keys,
-    Commands,
+    Results,
     Folders,
-    Favorites,
     Managers,
     Menu,
+    Favorites,
+    Commands,
 }
 impl Page {
     pub fn collection(self) -> bool {
-        matches!(self, Self::Folders | Self::Favorites | Self::Commands)
+        matches!(
+            self,
+            Self::Folders | Self::Favorites | Self::Commands | Self::Results
+        )
+    }
+    pub fn title(self) -> crate::i18n::Msg {
+        TABS[self as usize].1
     }
     #[cfg(test)]
     pub fn y(self) -> i32 {
-        110 + self as i32 * 48 + if self as usize >= 4 { 40 } else { 0 }
+        let frame = SettingsFrame::default();
+        let groups = TABS[..=self as usize]
+            .iter()
+            .filter(|t| t.2.is_some())
+            .count();
+        frame.brand() + self as i32 * frame.nav_row() + groups as i32 * frame.group()
     }
 }
-pub const TABS: [(Page, crate::i18n::Msg); 8] = [
-    (Page::Layout, crate::i18n::Msg::Layout),
-    (Page::Behavior, crate::i18n::Msg::Behavior),
-    (Page::Keys, crate::i18n::Msg::Keys),
-    (Page::Commands, crate::i18n::Msg::Commands),
-    (Page::Folders, crate::i18n::Msg::Index),
-    (Page::Favorites, crate::i18n::Msg::Favorites),
-    (Page::Managers, crate::i18n::Msg::Managers),
-    (Page::Menu, crate::i18n::Msg::ResultMenu),
+use crate::i18n::Msg;
+pub const TABS: [(Page, Msg, Option<Msg>); 9] = [
+    (Page::Layout, Msg::Layout, Some(Msg::Windows)),
+    (Page::Behavior, Msg::Behavior, None),
+    (Page::Keys, Msg::Keys, None),
+    (Page::Results, Msg::Results, Some(Msg::SearchFolders)),
+    (Page::Folders, Msg::Index, None),
+    (Page::Managers, Msg::Managers, None),
+    (Page::Menu, Msg::ResultMenu, Some(Msg::ActionsGroup)),
+    (Page::Favorites, Msg::Favorites, None),
+    (Page::Commands, Msg::Commands, None),
 ];
+pub const FIND_Y: i32 = 88;
+pub const FIND_WIDTH: i32 = 176;
 pub const INDEX_TOP: i32 = 194;
 pub const INDEX_ROW: i32 = 68;
 pub const MANAGER_TOP: i32 = 126;
@@ -225,10 +254,16 @@ pub const LEFT: i32 = SIDEBAR + PADDING;
 pub const RIGHT: i32 = OPTIONS_W - PADDING;
 pub const HEADER: i32 = 72;
 pub const EDIT_Y: i32 = 176;
-pub const WINDOW_ROWS: [i32; 5] = [128, 206, 338, 416, 494];
+pub const WINDOW_OPTIONS: [(Msg, Msg); 5] = [
+    (Msg::Centered, Msg::CenteredHint),
+    (Msg::Remember, Msg::RememberHint),
+    (Msg::AutoHide, Msg::AutoHideHint),
+    (Msg::KeepOpen, Msg::KeepOpenHint),
+    (Msg::Pin, Msg::PinHint),
+];
 pub const LANG_ROW: i32 = 40;
 #[cfg(test)]
-pub const LANG_Y: i32 = 548;
+pub const LANG_Y: i32 = OPTIONS_H - LANG_ROW - 76;
 #[cfg(test)]
 pub const LANG_X: i32 = 20;
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
@@ -243,7 +278,8 @@ pub enum Target {
     Manage,
     FavoriteFiles(bool),
     Excluded(bool),
-    Priorities,
+    FindSettings,
+    Found(usize),
     RuleFile,
     Reindex,
     Minimum(u64),

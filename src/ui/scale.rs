@@ -95,7 +95,7 @@ pub(super) unsafe fn apply(next: i32) {
 // Settings reflow first and scale only below the minimum layout. Keep the editor
 // aligned with CPUI and the hit testing transform, without resetting IME text.
 pub(super) unsafe fn controls() {
-    let (edit, field, l, prefs, rename, form) = ui(|u| {
+    let (edit, field, l, prefs, rename, form, finding) = ui(|u| {
         (
             u.edit,
             u.keyword,
@@ -105,6 +105,7 @@ pub(super) unsafe fn controls() {
                 u.layout.top + u.row(u.selected).saturating_sub(u.offset) as i32 * u.layout.row
             }),
             u.preferences.as_ref().is_some_and(|d| d.form.is_some()),
+            u.preferences.as_ref().is_some_and(|d| d.finder.is_some()),
         )
     });
     let scale = |v: i32| {
@@ -136,11 +137,11 @@ pub(super) unsafe fn controls() {
         MoveWindow(edit, px(57), px(19), px(l.width - right), px(32), 1);
         InvalidateRect(edit, null_mut(), 1);
     }
-    if form {
+    if form || finding {
         MoveWindow(
             field,
             scale(l.frame.left() + 18),
-            scale(EDIT_Y + 8),
+            scale(if finding { FIND_Y + 8 } else { EDIT_Y + 8 }),
             scale(l.frame.right() - l.frame.left() - 36),
             scale(32),
             1,
@@ -148,7 +149,7 @@ pub(super) unsafe fn controls() {
     } else if let Some(y) = rename {
         MoveWindow(field, px(55), px(y + 2), px(l.width - 85), px(27), 1);
     }
-    if form || rename.is_some() {
+    if form || finding || rename.is_some() {
         InvalidateRect(field, null_mut(), 1);
     }
 }

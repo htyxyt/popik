@@ -75,6 +75,30 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
             UpdateWindow(h);
             1
         }
+        76 => ui(|u| (u.draft().data.mode == Mode::Files) as isize),
+        75 => {
+            let (config, saved) = ui(|u| {
+                // An existing file cannot serve as the parent of settings.json.
+                let bad = u.config.join("settings.json");
+                (
+                    std::mem::replace(&mut u.config, bad),
+                    u.shared.read().unwrap().clone(),
+                )
+            });
+            close_prefs(h, true);
+            ui(|u| {
+                u.config = config;
+                let still_saved = **u.shared.read().unwrap() == *saved;
+                (still_saved
+                    && u.preferences
+                        .as_ref()
+                        .is_some_and(|d| d.error.is_some() && d.data.mode != saved.mode))
+                    as isize
+            })
+        }
+        72 => ui(|u| u.draft().page as isize),
+        73 => ui(|u| u.draft().finder.is_some() as isize),
+        74 => key(h, VK_F, MOD_CONTROL) as isize,
         70 => ui(|u| {
             if u.draft().sampled {
                 u.draft().sample.len() as isize
@@ -756,7 +780,12 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
     }
     let keyword = GetDlgItem(h, 2);
     if menu.is_none() && prefs && IsWindowVisible(keyword) != 0 {
-        SetViewportOrgEx(mem, px(LEFT + 18), px(EDIT_Y + 8), null_mut());
+        let top = if ui(|u| u.draft().finder.is_some()) {
+            FIND_Y
+        } else {
+            EDIT_Y
+        };
+        SetViewportOrgEx(mem, px(LEFT + 18), px(top + 8), null_mut());
         SendMessageW(
             keyword,
             WM_PRINTCLIENT,
@@ -814,6 +843,9 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "compact",
         "compact-index",
         "shell-popup",
+        "find-settings",
+        "compact-layout",
+        "compact-results",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -1019,7 +1051,7 @@ fn search_window() {
                     click(LANG_X + 60, LANG_Y + 58);
                     click(65, Page::Behavior.y() + 15);
                     click(380, 240);
-                    click(380, 450);
+                    click(380, 475);
                     click(RIGHT - 44, OPTIONS_H - 42);
                     assert_eq!(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST, 0);
                     SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
@@ -1074,6 +1106,11 @@ fn search_window() {
                 // Choosing a card and cancelling must not change future invocations.
                 SendMessageW(h, PREFS, 0, 0);
                 click(735, 180);
+                assert_eq!(
+                    get(75),
+                    1,
+                    "write failure must preserve draft and saved mode"
+                );
                 SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
                 assert_ne!(IsWindowVisible(h), 0);
                 assert_eq!(get(4), 1);
@@ -1235,9 +1272,35 @@ fn search_window() {
                 click(get(6) as i32 - 36, 34);
                 assert_eq!(get(4), 1);
                 click(742, 180);
+                assert_eq!(get(76), 1, "click on the preview selects its card");
                 SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
                 assert_eq!(get(4), 1);
                 snap(2);
+                SendMessageW(h, INSPECT, 64, 1);
+                snap(37);
+                SendMessageW(h, INSPECT, 64, 0);
+                click(RIGHT - 110, 36);
+                assert_eq!(get(73), 1);
+                let find = GetDlgItem(h, 2);
+                SetWindowTextW(find, w!("排除"));
+                snap(36);
+                PostMessageW(find, WM_KEYDOWN, VK_RETURN as usize, 1);
+                wait(|| get(73) == 0);
+                assert_eq!(get(72), Page::Folders as isize);
+                assert_eq!(get(24), 1);
+                click(300, 160);
+                assert_eq!(get(74), 1);
+                SetWindowTextW(find, w!("language"));
+                PostMessageW(find, WM_KEYDOWN, VK_RETURN as usize, 1);
+                wait(|| get(73) == 0 && get(41) == 1);
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(41) == 0);
+                assert_eq!(get(74), 1);
+                SetWindowTextW(find, w!("no-matches"));
+                PostMessageW(find, WM_KEYDOWN, VK_RETURN as usize, 1);
+                PostMessageW(find, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(73) == 0);
+                assert_eq!(get(4), 1);
                 let language_menu = || click(LANG_X + 60, LANG_Y + LANG_ROW / 2);
                 let choose = |slot: i32| click(LANG_X + 65, LANG_Y + 58 + slot * 28);
                 language_menu();
@@ -1268,9 +1331,9 @@ fn search_window() {
                     get(21);
                 };
                 get(21);
-                drag(686, 169, 266, 177);
+                drag(716, 169, 266, 177);
                 assert_eq!(get(71), 1, "persist only the moved Windows command");
-                click(320, 622);
+                click(320, OPTIONS_H - 42);
                 assert_eq!(get(63), 4);
                 get(66);
                 get(21);
@@ -1281,13 +1344,13 @@ fn search_window() {
                 assert_eq!(get(63), 4);
                 drag(290, 180, 742, 335);
                 assert_eq!(get(63), 5);
-                drag(686, 169, 266, 177);
+                drag(716, 169, 266, 177);
                 assert_eq!(get(63), -1);
                 drag(289, 180, 405, 180);
                 assert_eq!(get(63), 5);
                 drag(289, 180, 335, 340);
                 assert_eq!(get(63), -1);
-                click(320, 622);
+                click(320, OPTIONS_H - 42);
                 assert_eq!(get(63), 4);
                 tab(Page::Behavior);
                 snap(21);
@@ -1308,7 +1371,7 @@ fn search_window() {
                 SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
                 assert_ne!(IsWindowVisible(field), 0);
                 snap(15);
-                click(890, 384);
+                click(RIGHT - 54, 384);
                 assert_eq!(get(19), 0);
                 tab(Page::Managers);
                 snap(4);
@@ -1338,7 +1401,7 @@ fn search_window() {
                 click(826, 156);
                 click(825, 229);
                 tab(Page::Folders);
-                click(875, 100);
+                click(RIGHT - 69, 100);
                 wait(|| get(8) == 0 && get(21) == 128);
                 assert_eq!(get(22), 1);
                 snap(5);
@@ -1350,14 +1413,14 @@ fn search_window() {
                     PostMessageW(h, WM_KEYDOWN, k as usize, 1);
                 };
                 let disabled = get(58);
-                click(850, 224);
+                click(RIGHT - 94, 224);
                 assert_eq!(
                     get(58),
                     disabled,
                     "disabled refresh does not toggle a drive"
                 );
                 assert_eq!(plan(0), -2);
-                click(770, 224);
+                click(RIGHT - 174, 224);
                 assert_eq!(get(53), 1);
                 assert!(!in_menu(h));
                 snap(30);
@@ -1372,7 +1435,7 @@ fn search_window() {
                 wait(|| plan(0) == -2);
                 assert_eq!(plan(1), 510);
                 assert_eq!(plan(2), 2060);
-                click(690, 292);
+                click(RIGHT - 254, 292);
                 assert_eq!(get(57), 1, "time focus");
                 key(VK_2);
                 key(VK_3);
@@ -1384,13 +1447,13 @@ fn search_window() {
                 key(VK_ESCAPE);
                 wait(|| get(57) == 0);
                 assert_eq!(get(4), 1);
-                click(790, 360);
+                click(RIGHT - 154, 360);
                 assert_eq!(get(53), 1);
                 snap(31);
                 key(VK_DOWN);
                 key(VK_RETURN);
                 wait(|| plan(2) == 2001);
-                click(620, 360);
+                click(RIGHT - 324, 360);
                 assert_eq!(get(57), 1, "interval focus");
                 assert_eq!(get(59), 1);
                 key(VK_1);
@@ -1398,46 +1461,55 @@ fn search_window() {
                 wait(|| plan(2) == 2015);
                 key(VK_RETURN);
                 wait(|| get(57) == 0);
-                click(790, 360);
+                click(RIGHT - 154, 360);
                 assert_eq!(get(53), 1);
                 key(VK_DOWN);
                 key(VK_DOWN);
                 key(VK_DOWN);
                 key(VK_RETURN);
                 wait(|| plan(2) == 12080);
-                click(677, 360);
+                click(RIGHT - 267, 360);
                 assert_eq!(plan(2), 10640, "step down to six days");
                 assert_eq!(get(4), 1);
                 assert_eq!(get(22), 1);
-                click(871, 160);
+                tab(Page::Results);
+                click(RIGHT - 80, 104);
                 assert_eq!(get(53), 1);
-                click(871, 160);
+                click(RIGHT - 80, 104);
                 assert_eq!(get(53), 0);
-                click(871, 160);
+                click(RIGHT - 80, 104);
                 assert_eq!(get(53), 1);
                 PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
                 wait(|| get(53) == 0);
                 assert_eq!(get(4), 1);
                 assert_eq!(get(54), 0);
-                click(871, 160);
+                click(RIGHT - 80, 104);
                 PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 1);
                 PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 1);
                 PostMessageW(h, WM_KEYDOWN, VK_RETURN as usize, 1);
                 wait(|| get(54) > 0);
                 SendMessageW(h, INSPECT, 48, 0);
-                click(570, 160);
+                tab(Page::Folders);
+                tab(Page::Results);
+                assert_eq!(get(23), 1);
                 snap(28);
+                SendMessageW(h, INSPECT, 64, 1);
+                snap(38);
+                SendMessageW(h, INSPECT, 64, 0);
                 assert_eq!(get(55), 1);
-                click(837, 224);
+                click(RIGHT - 107, 224);
                 assert_eq!(get(55), 0);
-                click(837, 224);
+                click(RIGHT - 107, 224);
                 assert_eq!(get(55), 1);
+                tab(Page::Folders);
+                assert_eq!(get(22), 1);
                 click(300, 160);
                 language_menu();
                 choose(1);
                 assert_eq!(get(37), 1);
                 snap(17);
                 tab(Page::Layout);
+                assert_eq!(get(23), 1);
                 snap(18);
                 tab(Page::Managers);
                 snap(19);
@@ -1445,17 +1517,18 @@ fn search_window() {
                 wait(|| get(42) == 360);
                 snap(26);
                 tab(Page::Folders);
+                assert_eq!(get(22), 1);
                 language_menu();
                 choose(0);
                 assert_eq!(get(37), 0);
                 click(440, 160);
                 assert_eq!(get(24), 1);
                 snap(16);
-                click(875, 100);
+                click(RIGHT - 69, 100);
                 assert_eq!(get(17), 1);
                 assert_eq!(get(23), 1);
                 tab(Page::Favorites);
-                click(915, 102);
+                click(RIGHT - 29, 102);
                 snap(11);
                 language_menu();
                 PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 0);
@@ -1494,11 +1567,11 @@ fn search_window() {
                 wait(|| get(14) == 2);
                 click(get(6) as i32 - 60, HEAD + 15);
                 assert_eq!(get(4), 1);
-                click(915, 102);
+                click(RIGHT - 29, 102);
                 click(RIGHT - 44, OPTIONS_H - 42);
                 wait(|| get(2) == 4);
                 click(get(6) as i32 - 60, HEAD + 15);
-                click(915, 102);
+                click(RIGHT - 29, 102);
                 click(RIGHT - 44, OPTIONS_H - 42);
                 wait(|| get(2) == 6);
                 SendMessageW(edit, WM_SETTEXT, 0, w!("扫描") as isize);
@@ -1764,7 +1837,7 @@ fn desktop_latency() {
                 };
                 click(65, Page::Folders.y() + 18);
                 assert_eq!(get(40), 0);
-                click(875, 100);
+                click(RIGHT - 69, 100);
                 assert_eq!(get(39), 1);
                 click(RIGHT - 144, OPTIONS_H - 42);
                 SetWindowTextW(edit, w!("cmd"));
