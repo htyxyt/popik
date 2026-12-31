@@ -143,7 +143,15 @@ impl Finder {
                     item(Msg::Files, Location::FavoriteFiles(true), Msg::PlusFile);
                     add(p, Msg::ShowWindows.text(), Location::Page, "");
                 }
-                Page::Commands => item(Msg::PlusCommand, Location::Page, Msg::NewCommand),
+                Page::Commands => {
+                    item(Msg::PlusCommand, Location::Page, Msg::NewCommand);
+                    item(Msg::Aim, Location::Page, Msg::AimTip);
+                    item(Msg::Browse, Location::Page, Msg::AppHint);
+                    item(Msg::CommandName, Location::Page, Msg::NameHint);
+                    for (tool, _, _) in crate::launcher::tools() {
+                        item(tool, Location::Page, Msg::ToolTemplates);
+                    }
+                }
                 Page::Exceptions => {
                     item(Msg::Aim, Location::Page, Msg::AimTip);
                     add(p, Msg::ChooseExe.text(), Location::Page, "");
@@ -302,6 +310,8 @@ fn lookup_only_navigates() {
         ("窗口布局", Page::Layout),
         ("文件索引", Page::Folders),
         ("快捷指令", Page::Commands),
+        ("计算器", Page::Commands),
+        ("选择程序", Page::Commands),
         ("屏蔽应用", Page::Exceptions),
         ("自动跳转", Page::Exceptions),
         ("项目地址", Page::About),

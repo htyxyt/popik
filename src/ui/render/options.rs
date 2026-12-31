@@ -190,7 +190,7 @@ fn header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                         });
                     }
                 });
-            let (close, target) = if d.finder.is_some() {
+            let (close, target) = if d.finder.is_some() || d.form.is_some() {
                 (Msg::Back, Target::Back)
             } else {
                 (Msg::Cancel, Target::Cancel)
@@ -368,6 +368,19 @@ fn sidebar(
         });
 }
 
+fn aim(ui: &mut View<'_>, ev: &mut Interaction) {
+    let r = ui
+        .button(Msg::Aim.text())
+        .icon(Icon::Locate)
+        .outline()
+        .w(175)
+        .response();
+    ev.hand |= r.hovered();
+    if r.pressed() && ui.input().pressed {
+        ev.action = Some(Target::Aim);
+    }
+}
+
 fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     ui.row().w_fill().h(1).bg(color(LINE)).children(|_| {});
     ui.row()
@@ -390,17 +403,8 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     Target::Add,
                 );
             }
-            if d.page == Page::Exceptions {
-                let r = ui
-                    .button(Msg::Aim.text())
-                    .icon(Icon::Locate)
-                    .outline()
-                    .w(175)
-                    .response();
-                ev.hand |= r.hovered();
-                if r.pressed() && ui.input().pressed {
-                    ev.action = Some(Target::Aim);
-                }
+            if matches!(d.page, Page::Exceptions | Page::Commands) {
+                aim(ui, ev);
             }
             if d.page == Page::Results {
                 ev.response(

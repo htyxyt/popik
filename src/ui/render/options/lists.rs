@@ -6,47 +6,77 @@ pub(super) fn command(
     form: &crate::ui::preferences::Form,
     ev: &mut Interaction,
 ) {
-    gap(ui, 12);
-    ui.text(Msg::CommandName.text()).font_semibold();
-    // Leave a slot for the same native IME editor used by rename.
-    ui.overlay(cpui::Place::At(frame.left() as f32, EDIT_Y as f32))
-        .w(frame.right() - frame.left())
+    ui.row()
+        .h(EDIT_Y - HEADER)
+        .w_fill()
+        .items_center()
+        .gap(12)
+        .children(|ui| {
+            section(ui, Msg::CommandName, Msg::NameHint);
+        });
+    // The shared native EDIT handles the name, selection and IME.
+    ui.row()
+        .w_fill()
         .h(48)
         .rounded(8)
         .border(1, color(BLUE))
         .children(|_| {});
-    gap(ui, 102);
-    ui.text(Msg::Program.text()).font_semibold();
-    gap(ui, 14);
-    ui.row()
-        .w_fill()
-        .h(46)
-        .gap(10)
-        .items_center()
-        .children(|ui| {
-            ui.row()
-                .w_fill()
-                .h_fill()
-                .items_center()
-                .px(12)
-                .rounded(8)
-                .bg(color(TINT))
-                .children(|ui| {
-                    ui.text(form.path.to_string_lossy()).truncate().w_fill();
-                });
-            ev.response(
-                ui.button(Msg::Browse.text()).outline().w(108).response(),
-                Target::Browse,
-            );
-        });
-    gap(ui, 38);
+    gap(ui, frame.fit(12, 24));
     ui.row()
         .h(44)
         .w_fill()
+        .gap(12)
+        .items_center()
+        .children(|ui| {
+            section(ui, Msg::Program, Msg::AppHint);
+        });
+    let full = form.path.to_string_lossy();
+    let (_, label) = ui
+        .row()
+        .w_fill()
+        .h(58)
+        .items_center()
+        .px(14)
+        .gap(10)
+        .rounded(8)
+        .bg(color(TINT))
+        .children_with_response(|ui| {
+            ui.icon(Icon::Terminal).size(19).text_color(color(BLUE));
+            if full.is_empty() {
+                caption(ui, Msg::NoApp.text());
+            } else {
+                let name = form.path.file_name().unwrap_or_default().to_string_lossy();
+                pair(ui, &name, &full);
+            }
+        });
+    if !full.is_empty() {
+        ui.tooltip(&label, &full);
+    }
+    gap(ui, 10);
+    ui.row()
+        .h(42)
+        .w_fill()
         .items_center()
         .gap(10)
         .children(|ui| {
-            ui.spacer();
+            ev.response(
+                ui.button(Msg::Browse.text())
+                    .icon(Icon::FolderOpen)
+                    .outline()
+                    .w(139)
+                    .response(),
+                Target::Browse,
+            );
+            aim(ui, ev);
+        });
+    gap(ui, frame.fit(18, 38));
+    ui.row()
+        .h(46)
+        .w_fill()
+        .gap(10)
+        .items_center()
+        .children(|ui| {
+            caption(ui, Msg::ConfirmTip.text());
             ev.response(
                 ui.button(Msg::Back.text()).outline().w(96).response(),
                 Target::Back,
@@ -56,8 +86,31 @@ pub(super) fn command(
                 Target::Confirm,
             );
         });
-    gap(ui, 18);
-    caption(ui, Msg::ConfirmTip.text());
+}
+
+fn tools(ui: &mut View<'_>, ev: &mut Interaction) {
+    ui.row()
+        .w_fill()
+        .h(INDEX_TOP - HEADER)
+        .pb(12)
+        .gap(10)
+        .items_center()
+        .children(|ui| {
+            ui.text(Msg::ToolTemplates.text())
+                .font_semibold()
+                .text_size(14)
+                .text_color(color(SUB));
+            for (i, &(name, word, file)) in crate::launcher::tools().iter().enumerate() {
+                ev.response(
+                    ui.button(name.text())
+                        .outline()
+                        .w_fill()
+                        .tooltip(format!("{word}   ·   {file}"))
+                        .response(),
+                    Target::Template(i),
+                );
+            }
+        });
 }
 
 pub(super) fn heading(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
@@ -93,7 +146,15 @@ pub(super) fn heading(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction
             }
         }
         Page::Keys => caption(ui, Msg::KeyTip.text()),
-        Page::Commands => caption(ui, Msg::CommandTip.text()),
+        Page::Commands => section(
+            ui,
+            Msg::MyCommands,
+            if u.aiming {
+                Msg::AimTip
+            } else {
+                Msg::CommandTip
+            },
+        ),
         Page::Managers => {
             caption(
                 ui,
@@ -119,6 +180,8 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
     let (_, row, h) = d.viewport();
     if d.page == Page::Folders {
         scope_tabs(ui, d, ev);
+    } else if d.page == Page::Commands {
+        tools(ui, ev);
     }
     let n = d.count();
     if n == 0 {
@@ -407,7 +470,37 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
                 }
                 Page::Commands => {
                     let cmd = &d.data.commands.0[i];
-                    pair(ui, &cmd.keyword, &cmd.path.to_string_lossy());
+                    let full = cmd.path.to_string_lossy();
+                    let name = cmd.path.file_name().unwrap_or_default().to_string_lossy();
+                    let (_, label) = ui
+                        .row()
+                        .w_fill()
+                        .gap(14)
+                        .items_center()
+                        .children_with_response(|ui| {
+                            ui.row()
+                                .w(130)
+                                .h(34)
+                                .rounded(7)
+                                .px(12)
+                                .bg(color(SOFT))
+                                .items_center()
+                                .children(|ui| {
+                                    ui.text(&cmd.keyword)
+                                        .text_size(15)
+                                        .font_semibold()
+                                        .text_color(color(BLUE))
+                                        .truncate()
+                                        .w_fill();
+                                });
+                            pair(
+                                ui,
+                                crate::launcher::tool_name(&cmd.path).unwrap_or(&name),
+                                &full,
+                            );
+                        });
+                    ui.tooltip(&label, format!("{}   ·   {full}", cmd.keyword));
+                    ev.response(label, Target::Edit(i));
                     ev.response(
                         ui.button(Msg::Edit.text()).small().ghost().response(),
                         Target::Edit(i),

@@ -21,12 +21,13 @@ pub(super) unsafe fn activate(h: HWND, locate: bool) {
     if ui(|u| u.dock.is_some()) {
         companion::act(h, &p, locate);
     } else {
-        open_path(h, &p.path(), locate);
+        open_hit(h, &p, locate);
     }
 }
 
 pub(super) const BAR_ID: i32 = 11;
 pub(super) const MORE: i32 = 12;
+const COMMAND: i32 = 13;
 pub(super) const BAR_HEIGHT: i32 = 66;
 pub(super) fn description(id: i32) -> (crate::i18n::Msg, cpui::IconName) {
     use crate::i18n::Msg;
@@ -170,6 +171,21 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) 
             }
         }
     }
+    if attached.is_none() && matches!(path.kind(), Kind::Application | Kind::Command) {
+        items.push(MenuItem {
+            id: COMMAND,
+            label: if file {
+                Msg::NewCommand
+            } else {
+                Msg::EditCommand
+            }
+            .text()
+            .into(),
+            glyph: Icon::Terminal,
+            key: String::new(),
+            disabled: false,
+        });
+    }
     if !buttons.is_empty() {
         items.insert(
             0,
@@ -243,7 +259,7 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) 
         DestroyMenu(more);
     }
     #[cfg(test)]
-    if pointer.is_none() {
+    if pointer.is_none() && action != COMMAND {
         super::gui_tests::MENU_RESULT.store(action, Ordering::SeqCst);
         return;
     }
@@ -259,6 +275,10 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) 
         actions::apply(h, path, action);
         return;
     }
+    if action == COMMAND {
+        preferences::from_result(h, &path);
+        return;
+    }
     if action == 3 {
         shelf::toggle(h, Some(path));
         return;
@@ -269,12 +289,17 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) 
                 companion::act(h, &path, action == 2);
             }
         } else if ui(|u| u.dock.is_none()) {
-            open_path(h, &path.path(), action == 2);
+            open_hit(h, &path, action == 2);
         }
     }
 }
 
-unsafe fn open_path(h: HWND, p: &std::path::Path, locate: bool) {
+unsafe fn open_hit(h: HWND, hit: &search::Hit, locate: bool) {
+    let p = &hit.path();
+    if hit.kind() == Kind::Command && !crate::launcher::available(p) {
+        preferences::from_result(h, hit);
+        return;
+    }
     use std::os::windows::ffi::OsStrExt;
     let wide_path =
         |p: &std::path::Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();

@@ -363,6 +363,28 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
             UpdateWindow(h);
             ui(|u| u.count as isize)
         }
+        98 => ui(|u| {
+            u.draft()
+                .form
+                .as_ref()
+                .is_some_and(|f| f.path == std::env::current_exe().unwrap()) as isize
+        }),
+        94 => ui(|u| u.draft().error.is_some() as isize),
+        95 => ui(|u| u.draft().data.commands.0.len() as isize),
+        96 => ui(|u| {
+            let path = crate::launcher::template(0).path;
+            u.hits.command(search::Hit::special(
+                &path,
+                "calc.exe".into(),
+                Kind::Application,
+            ));
+            u.select(0);
+            1
+        }),
+        97 => {
+            preferences::program(h, crate::launcher::template(1).path);
+            1
+        }
         19 => ui(|u| u.draft().form.is_some() as isize),
         15 => key(h, VK_D, MOD_CONTROL) as isize,
         14 => ui(|u| u.selected as isize),
@@ -687,6 +709,22 @@ fn attached_picker() {
             SendMessageW(h, WM_MOUSEMOVE, 1, release);
             SendMessageW(h, WM_LBUTTONUP, 0, release);
             assert_eq!(get(78), 1);
+            let commands = pos(64, Page::Commands.y() + 15);
+            SendMessageW(h, WM_LBUTTONDOWN, 1, commands);
+            SendMessageW(h, WM_LBUTTONUP, 0, commands);
+            assert_eq!(get(72), Page::Commands as isize);
+            SendMessageW(h, WM_LBUTTONDOWN, 1, pos(LEFT + 206, OPTIONS_H - 42));
+            assert_eq!(get(77), 1);
+            SendMessageW(h, WM_MOUSEMOVE, 1, release);
+            SendMessageW(h, WM_LBUTTONUP, 0, release);
+            assert_eq!(
+                get(98),
+                1,
+                "crosshair resolves the test app without launching it"
+            );
+            PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+            wait(|| get(19) == 0);
+            assert_eq!(get(95), 2);
             PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
             wait(|| get(4) == 0);
             assert_eq!(front(picker), 1);
@@ -959,7 +997,7 @@ fn attached_picker() {
 unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
     let (edit, prefs) = ui(|u| (u.edit, u.preferences.is_some()));
     let mut bounds = RECT::default();
-    let menu = if matches!(index, 29 | 35) {
+    let menu = if matches!(index, 29 | 35 | 50) {
         let window = FindWindowW(
             popup::CLASS,
             if index == 35 {
@@ -1046,7 +1084,12 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         } else {
             EDIT_Y
         };
-        SetViewportOrgEx(mem, px(LEFT + 18), px(top + 8), null_mut());
+        SetViewportOrgEx(
+            mem,
+            px(ui(|u| u.draft().frame.left()) + 18),
+            px(top + 8),
+            null_mut(),
+        );
         SendMessageW(
             keyword,
             WM_PRINTCLIENT,
@@ -1115,6 +1158,11 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "priorities-en",
         "compact-results-en",
         "layout-companion",
+        "template",
+        "commands-en",
+        "compact-command",
+        "command-menu",
+        "command-result",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -1295,6 +1343,14 @@ fn search_window() {
             .push(r"C:\Program Files\Demo\Editor.exe".into());
         seed.save(&path).unwrap();
         for files in [false, true] {
+            if files {
+                // A regular file as parent makes this target impossible to launch.
+                let mut data = settings::Settings::load(&path);
+                data.commands
+                    .put(None, "gone", path.join("missing.exe"))
+                    .unwrap();
+                data.save(&path).unwrap();
+            }
             let t = thread::spawn(move || {
                 assert_ne!(SetThreadDesktop(desk as HDESK), 0);
                 let mut h = null_mut();
@@ -1341,6 +1397,19 @@ fn search_window() {
                     assert_eq!(get(37), 1, "language restored on restart");
                     wait(|| get(2) == 6);
                     assert_eq!(get(1), 1);
+                    SetWindowTextW(edit, w!("gone"));
+                    wait(|| get(16) == 1 && get(8) == 0);
+                    PostMessageW(edit, WM_KEYDOWN, VK_RETURN as usize, 1);
+                    wait(|| get(4) == 1 && get(19) == 1);
+                    assert_eq!(get(94), 1, "missing command returns to the editor");
+                    PostMessageW(h, WM_KEYDOWN, VK_RETURN as usize, 1);
+                    wait(|| get(94) == 1);
+                    PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                    wait(|| get(19) == 0);
+                    PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                    wait(|| get(4) == 0);
+                    SetWindowTextW(edit, w!(""));
+                    wait(|| get(2) == 6 && get(8) == 0);
                     SendMessageW(h, PREFS, 0, 0);
                     click(LANG_X + 60, LANG_Y + LANG_ROW / 2);
                     click(LANG_X + 60, LANG_Y - 46);
@@ -1398,6 +1467,33 @@ fn search_window() {
                 assert_eq!(get(49), 1);
                 snap(0);
                 scaled_window(h);
+                // Exercise the contextual shortcut action with a local test result.
+                SetWindowTextW(edit, w!("实验"));
+                wait(|| get(8) == 0 && get(2) == 6);
+                get(96);
+                PostMessageW(edit, WM_KEYDOWN, VK_APPS as usize, 1);
+                wait(|| in_menu(h));
+                let menu = FindWindowW(popup::CLASS, w!("Popik.Menu"));
+                let mut bounds = RECT::default();
+                GetClientRect(menu, &mut bounds);
+                snap(50);
+                let pt = (((bounds.bottom - px(62)) << 16) | px(82)) as isize;
+                PostMessageW(menu, WM_MOUSEMOVE, 0, pt);
+                PostMessageW(menu, WM_LBUTTONDOWN, 1, pt);
+                PostMessageW(menu, WM_LBUTTONUP, 0, pt);
+                wait(|| get(4) == 1 && get(19) == 1);
+                assert_eq!(get(72), Page::Commands as isize);
+                let field = GetDlgItem(h, 2);
+                let mut buf = [0u16; 64];
+                let len = GetWindowTextW(field, buf.as_mut_ptr(), 64);
+                assert_eq!(String::from_utf16_lossy(&buf[..len as usize]), "calc");
+                PostMessageW(field, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(19) == 0);
+                assert_eq!(get(95), 2);
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(4) == 0);
+                SetWindowTextW(edit, w!(""));
+                wait(|| get(8) == 0 && get(0) == 0);
                 // Choosing a card and cancelling must not change future invocations.
                 SendMessageW(h, PREFS, 0, 0);
                 click(735, 180);
@@ -1696,14 +1792,45 @@ fn search_window() {
                 assert_eq!(get(17), 0);
                 tab(Page::Commands);
                 snap(13);
-                click(777, HEADER + LIST_ROW + 36);
+                let field = GetDlgItem(h, 2);
+                let word = || {
+                    let mut buf = [0u16; 64];
+                    let n = GetWindowTextW(field, buf.as_mut_ptr(), 64);
+                    String::from_utf16_lossy(&buf[..n as usize])
+                };
+                SendMessageW(h, WM_LBUTTONDOWN, 1, aim);
+                assert_eq!(get(77), 1);
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(77) == 0);
+                assert_eq!(get(19), 0);
+                click(400, HEADER + 22);
+                assert_eq!(get(19), 1);
+                assert_eq!(word(), "jsq");
+                snap(47);
+                SetWindowTextW(field, w!("myapp"));
+                get(97);
+                assert_eq!(word(), "myapp");
+                PostMessageW(field, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(19) == 0);
+                click(400, HEADER + 22);
+                assert_eq!(word(), "jsq");
+                SetWindowTextW(field, w!("CMD"));
+                PostMessageW(field, WM_KEYDOWN, VK_RETURN as usize, 1);
+                wait(|| get(94) == 1);
+                assert_eq!(get(95), 2);
+                assert_eq!(get(19), 1);
+                SetWindowTextW(field, w!("jsq"));
+                PostMessageW(field, WM_KEYDOWN, VK_RETURN as usize, 1);
+                wait(|| get(19) == 0);
+                assert_eq!(get(95), 3);
+                click(777, INDEX_TOP + LIST_ROW + 36);
                 assert_eq!(get(19), 1);
                 let field = GetDlgItem(h, 2);
                 SetWindowTextW(field, w!("terminal"));
                 SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
                 assert_ne!(IsWindowVisible(field), 0);
                 snap(15);
-                click(RIGHT - 54, EDIT_Y + 208);
+                click(RIGHT - 54, EDIT_Y + 282);
                 assert_eq!(get(19), 0);
                 tab(Page::Managers);
                 snap(4);
@@ -1864,6 +1991,16 @@ fn search_window() {
                 tab(Page::Folders);
                 tab(Page::Layout);
                 assert_eq!(get(23), 1);
+                tab(Page::Commands);
+                snap(48);
+                click(404, HEADER + 22);
+                assert_eq!(get(19), 1);
+                SendMessageW(h, INSPECT, 64, 1);
+                snap(49);
+                SendMessageW(h, INSPECT, 64, 0);
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(19) == 0);
+                tab(Page::Layout);
                 snap(18);
                 key(VK_DOWN);
                 wait(|| get(93) == 1);
@@ -1921,6 +2058,11 @@ fn search_window() {
                 wait(|| get(4) == 0 && get(2) == 6);
                 assert_eq!(get(37), 1);
                 snap(10);
+                SetWindowTextW(edit, w!("jsq"));
+                wait(|| get(8) == 0 && get(16) == 1);
+                snap(51);
+                SetWindowTextW(edit, w!("jsq arg"));
+                wait(|| get(8) == 0 && get(16) == 0);
                 SetWindowTextW(edit, w!("cmd"));
                 wait(|| get(8) == 0 && get(16) == 0);
                 SetWindowTextW(edit, w!("terminal"));
@@ -2071,6 +2213,11 @@ fn search_window() {
                 }
             );
             assert_eq!(settings.commands.0[1].keyword, "terminal");
+            assert_eq!(settings.commands.0[2].keyword, "jsq");
+            assert_eq!(
+                settings.commands.0[2].path,
+                crate::launcher::template(0).path
+            );
             let m = settings.managers;
             assert!(!m.explorer && !m.arke && !m.files && m.onecommander);
             assert_eq!(

@@ -814,7 +814,7 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
         | Target::FavoriteFiles(_)
         | Target::Remove(_)
         | Target::Toggle(_) => ui(|u| u.draft().action(t)),
-        Target::Edit(_) | Target::Back | Target::Confirm | Target::Browse => {
+        Target::Edit(_) | Target::Template(_) | Target::Back | Target::Confirm | Target::Browse => {
             preferences::form(h, t)
         }
         Target::Add if ui(|u| u.draft().page == Page::Commands) => preferences::form(h, t),
@@ -1551,20 +1551,25 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 u.widgets.down = false;
                 u.widgets.released = true;
                 u.widgets.canceled = true;
-                if let Some(d) = u.preferences.as_mut()
-                    && d.page == Page::Exceptions
-                    && let Some(image) = image
-                {
-                    d.error = image
-                        .ok_or(crate::i18n::Msg::AimError.text())
-                        .and_then(|path| d.add(path))
-                        .err();
-                }
             });
             if GetCapture() == h {
                 ReleaseCapture();
             }
             SetCursor(LoadCursorW(null_mut(), IDC_ARROW));
+            if let Some(image) = image {
+                let page = ui(|u| u.preferences.as_ref().map(|d| d.page));
+                match (page, image) {
+                    (Some(Page::Commands), Some(path)) => preferences::program(h, path),
+                    (Some(Page::Exceptions), Some(path)) => ui(|u| {
+                        let d = u.draft();
+                        d.error = d.add(path).err();
+                    }),
+                    (Some(Page::Commands | Page::Exceptions), None) => ui(|u| {
+                        u.draft().error = Some(crate::i18n::Msg::AimError.text());
+                    }),
+                    _ => {}
+                }
+            }
             deliver(h);
         }
         WM_LBUTTONUP | WM_CAPTURECHANGED => {

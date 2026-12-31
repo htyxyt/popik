@@ -2,9 +2,13 @@ use super::*;
 use crate::search::priority::Level;
 use crate::settings::Settings;
 use std::path::PathBuf;
+mod command;
+pub(super) use command::{form, from_result, program};
+
 pub(super) struct Form {
     pub index: Option<usize>,
     pub path: PathBuf,
+    suggested: String,
 }
 
 #[derive(Default)]
@@ -146,6 +150,7 @@ impl Draft {
             Page::Menu => (HEADER, 49, 12),
             Page::Managers => (HEADER, MANAGER_ROW, 10),
             Page::Keys => (HEADER, KEY_ROW, 10),
+            Page::Commands => (INDEX_TOP, LIST_ROW, 10),
             Page::Folders => (INDEX_TOP, INDEX_ROW, 40),
             Page::Results => (INDEX_TOP, INDEX_ROW, 10),
             _ => (HEADER, LIST_ROW, 10),
@@ -477,9 +482,17 @@ fn pick(
             }
             picker.SetTitle(wide_msg!(PickPriority))?;
         } else if program {
+            let command = ui(|u| u.draft().page == Page::Commands);
+            if command {
+                flags |= FOS_NODEREFERENCELINKS;
+            }
             picker.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
                 pszName: wide_msg!(Apps),
-                pszSpec: w!("*.exe"),
+                pszSpec: if command {
+                    w!("*.exe;*.lnk")
+                } else {
+                    w!("*.exe")
+                },
             }])?;
             picker.SetTitle(wide_msg!(ChooseApp))?;
         } else if folders {
@@ -507,72 +520,6 @@ fn pick(
         Ok(Some(PathBuf::from(value?)))
     }
 }
-pub(super) unsafe fn form(h: HWND, t: Target) {
-    let field = ui(|u| u.keyword);
-    if t == Target::Browse {
-        ui(|u| u.picking = true);
-        let result = pick(h, false, false, true, false, false, false);
-        ui(|u| {
-            u.picking = false;
-            let d = u.draft();
-            match result {
-                Ok(Some(path)) => {
-                    d.form.as_mut().unwrap().path = path;
-                    d.error = None;
-                }
-                Err(_) => d.error = Some(crate::i18n::Msg::AppPickerError.text()),
-                _ => {}
-            }
-        });
-        SetFocus(field);
-    } else if matches!(t, Target::Back | Target::Confirm) {
-        let mut buf = [0u16; 128];
-        let n = GetWindowTextW(field, buf.as_mut_ptr(), 128);
-        let word = String::from_utf16_lossy(&buf[..n as usize]);
-        let done = ui(|u| {
-            let d = u.draft();
-            let form = d.form.as_ref().unwrap();
-            if t == Target::Confirm {
-                if let Err(e) = d.data.commands.put(form.index, &word, form.path.clone()) {
-                    d.error = Some(e);
-                    return false;
-                }
-                d.focus = form.index.unwrap_or(d.count() - 1);
-                d.step(0);
-            }
-            d.form = None;
-            d.error = None;
-            true
-        });
-        if done {
-            ShowWindow(field, SW_HIDE);
-            SetFocus(h);
-        }
-    } else {
-        let word = ui(|u| {
-            let d = u.draft();
-            let index = if let Target::Edit(i) = t {
-                Some(i)
-            } else {
-                None
-            };
-            let a = index.map(|i| d.data.commands.0[i].clone());
-            d.form = Some(Form {
-                index,
-                path: a.as_ref().map(|a| a.path.clone()).unwrap_or_default(),
-            });
-            d.error = None;
-            a.map(|a| a.keyword).unwrap_or_default()
-        });
-        scale::controls();
-        SetWindowTextW(field, wide(&word).as_ptr());
-        ShowWindow(field, SW_SHOW);
-        SetFocus(field);
-        SendMessageW(field, EM_SETSEL, 0, -1);
-    }
-    InvalidateRect(h, null_mut(), 0);
-}
-
 #[test]
 fn independent_companion_controls() {
     let mut d = Draft::default();
@@ -866,7 +813,7 @@ fn settings_sidebar_and_list_fit_all_heights() {
             d.error = Some("test");
             let (top, row, visible) = d.viewport();
             assert!(visible >= row * 2);
-            if matches!(p, Page::Results | Page::Folders) {
+            if matches!(p, Page::Results | Page::Folders | Page::Commands) {
                 assert_eq!(top, HEADER + 56);
             } else if p.collection() || matches!(p, Page::Managers | Page::Keys) {
                 assert_eq!(top, HEADER);
