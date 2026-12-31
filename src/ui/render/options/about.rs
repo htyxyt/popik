@@ -90,7 +90,7 @@ pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
         .children(|ui| {
             ui.column().w_fill().gap(4).children(|ui| {
                 ui.text(Msg::LicenseNotices.text()).font_semibold();
-                ui.text("MITNC-1.0  ·  © 2026 htyxyt")
+                ui.text(crate::ui::licenses::SUMMARY)
                     .text_size(14)
                     .text_color(color(SUB));
             });

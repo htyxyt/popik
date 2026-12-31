@@ -2,6 +2,8 @@
 //! without creating a profile, starting an index or activating a resident copy.
 use super::*;
 
+pub(super) const SUMMARY: &str = "MITNC-1.0  ·  © 2026 htyxyt";
+
 const TEXT: &str = concat!(
     "LICENSE\n\n",
     include_str!("../../LICENSE"),

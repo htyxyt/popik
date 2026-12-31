@@ -43,26 +43,53 @@ impl Finder {
             }
         };
         for (p, name, _) in TABS {
-            let aliases = match p {
-                Page::About => Msg::AboutTerms.text(),
-                Page::Layout => Msg::LayoutTerms.text(),
-                Page::Folders => Msg::FolderTerms.text(),
-                Page::Managers => Msg::ManagerTerms.text(),
-                Page::Exceptions => Msg::ExceptionTerms.text(),
-                Page::Results => Msg::ResultTerms.text(),
+            let hint = match p {
+                Page::Managers => Msg::ManagerTip.text(),
+                Page::Exceptions => Msg::ExceptionHint.text(),
+                Page::Keys => Msg::KeyTip.text(),
+                Page::Commands => Msg::CommandTip.text(),
                 _ => "",
             };
-            add(p, name.text(), Location::Page, aliases);
+            add(p, name.text(), Location::Page, hint);
             let mut item =
                 |label: Msg, target, hint: Msg| add(p, label.text(), target, hint.text());
             match p {
-                Page::About => {}
+                Page::About => {
+                    add(
+                        p,
+                        Msg::Version.text().trim(),
+                        Location::Page,
+                        concat!(env!("CARGO_PKG_VERSION"), " Windows x64"),
+                    );
+                    add(
+                        p,
+                        Msg::Repository.text(),
+                        Location::Page,
+                        &format!(
+                            "{} {}",
+                            crate::ui::actions::PROJECT_URL,
+                            Msg::OpenProject.text()
+                        ),
+                    );
+                    add(p, Msg::CopyProject.text(), Location::Page, "Ctrl + C");
+                    add(
+                        p,
+                        Msg::LicenseNotices.text(),
+                        Location::Page,
+                        &format!(
+                            "{} {}",
+                            crate::ui::licenses::SUMMARY,
+                            Msg::ShowLicenses.text()
+                        ),
+                    );
+                }
                 Page::Layout => {
+                    item(Msg::MainSearch, Location::Main, Msg::WakeTip);
                     item(Msg::Quick, Location::Main, Msg::QuickTip);
                     item(Msg::List, Location::Main, Msg::ListTip);
                     item(Msg::Companion, Location::Companion, Msg::AttachTip);
-                    item(Msg::Bottom, Location::Companion, Msg::Companion);
-                    item(Msg::Side, Location::Companion, Msg::Companion);
+                    item(Msg::Bottom, Location::Companion, Msg::BottomTip);
+                    item(Msg::Side, Location::Companion, Msg::SideTip);
                 }
                 Page::Behavior => {
                     for (i, (label, hint)) in WINDOW_OPTIONS.into_iter().enumerate() {
@@ -71,16 +98,27 @@ impl Finder {
                 }
                 Page::Keys => {
                     for (i, label) in keys::LABELS.into_iter().enumerate() {
-                        item(label, Location::Row(i), Msg::KeyTip);
+                        item(
+                            label,
+                            Location::Row(i),
+                            if i == 0 { Msg::Global } else { Msg::InSearch },
+                        );
                     }
                 }
                 Page::Results => {
                     item(Msg::SearchMinimum, Location::Page, Msg::MinimumHint);
                     item(Msg::Priorities, Location::Page, Msg::PriorityHint);
+                    item(Msg::PlusFolder, Location::Page, Msg::Priorities);
+                    item(Msg::RuleFile, Location::Page, Msg::Priorities);
+                    item(Msg::RestoreRules, Location::Page, Msg::Priorities);
                 }
                 Page::Folders => {
                     item(Msg::Included, Location::Excluded(false), Msg::PlusFolder);
                     item(Msg::Excluded, Location::Excluded(true), Msg::ExclusionTip);
+                    item(Msg::PlusExclude, Location::Excluded(true), Msg::ExcludeTip);
+                    item(Msg::ScanOne, Location::Excluded(false), Msg::Included);
+                    item(Msg::Auto, Location::Excluded(false), Msg::UpdateMode);
+                    item(Msg::Manual, Location::Excluded(false), Msg::UpdateMode);
                     item(Msg::UpdateMode, Location::Excluded(false), Msg::PlanTip);
                     item(Msg::Interval, Location::Excluded(false), Msg::IntervalHint);
                     item(Msg::DailyTime, Location::Excluded(false), Msg::UpdateTime);
@@ -88,15 +126,21 @@ impl Finder {
                 }
                 Page::Menu => {
                     item(Msg::QuickBar, Location::Page, Msg::MenuHint);
+                    item(Msg::MenuList, Location::Page, Msg::MenuKeys);
                     item(Msg::MoreOptions, Location::Page, Msg::NativeTip);
+                    item(Msg::SampleFile, Location::Page, Msg::SampleHelp);
+                    item(Msg::SampleDir, Location::Page, Msg::SampleHelp);
                 }
                 Page::Favorites => {
-                    item(Msg::Folders, Location::FavoriteFiles(false), Msg::Star);
-                    item(Msg::Files, Location::FavoriteFiles(true), Msg::Star);
-                    item(Msg::ShowWindows, Location::Page, Msg::Star);
+                    item(Msg::Folders, Location::FavoriteFiles(false), Msg::PlusStar);
+                    item(Msg::Files, Location::FavoriteFiles(true), Msg::PlusFile);
+                    add(p, Msg::ShowWindows.text(), Location::Page, "");
                 }
-                Page::Commands => item(Msg::NewCommand, Location::Page, Msg::CommandTip),
-                Page::Exceptions => item(Msg::ChooseExe, Location::Page, Msg::AimTip),
+                Page::Commands => item(Msg::PlusCommand, Location::Page, Msg::NewCommand),
+                Page::Exceptions => {
+                    item(Msg::Aim, Location::Page, Msg::AimTip);
+                    add(p, Msg::ChooseExe.text(), Location::Page, "");
+                }
                 Page::Managers => {
                     for (i, a) in crate::providers::ADAPTERS.iter().enumerate() {
                         let name = if i == 0 { Msg::Explorer.text() } else { a.name };
@@ -106,10 +150,12 @@ impl Finder {
             }
         }
         if !query.is_empty() {
-            if query
-                .split_whitespace()
-                .all(|q| Msg::LanguageTerms.text().to_lowercase().contains(q))
-            {
+            if query.split_whitespace().all(|q| {
+                Msg::Language.text().to_lowercase().contains(q)
+                    || crate::i18n::Language::ALL
+                        .iter()
+                        .any(|lang| lang.native_name().to_lowercase().contains(q))
+            }) {
                 hits.insert(
                     0,
                     Destination {
@@ -245,15 +291,18 @@ fn lookup_only_navigates() {
         ("排除", Page::Folders),
         ("重建", Page::Folders),
         ("Arke", Page::Managers),
-        ("不跳转", Page::Exceptions),
+        ("窗口布局", Page::Layout),
+        ("文件索引", Page::Folders),
+        ("启动指令", Page::Commands),
+        ("屏蔽应用", Page::Exceptions),
+        ("自动跳转", Page::Exceptions),
         ("项目地址", Page::About),
-        ("协议", Page::About),
+        ("MITNC", Page::About),
         ("第三方声明", Page::About),
         ("版本", Page::About),
         ("最小", Page::Results),
-        ("窗口样式", Page::Layout),
-        ("索引管理", Page::Folders),
-        ("结果优先级", Page::Results),
+        ("路径优先级", Page::Results),
+        ("English", Page::Layout),
     ] {
         Finder::search(query).hits[0].open(&mut d);
         assert_eq!(d.page, page);
@@ -262,9 +311,27 @@ fn lookup_only_navigates() {
         }
         assert_eq!(d.data, before);
     }
+    for hidden in [
+        "黑名单",
+        "应用管理",
+        "搜索框形态",
+        "索引与更新",
+        "快捷指令",
+        "跳转例外",
+        "搜索与目录",
+        "窗口样式",
+        "协议",
+        "结果优先级",
+    ] {
+        assert!(Finder::search(hidden).hits.is_empty(), "{hidden}");
+    }
     assert_eq!(Finder::search("").hits.len(), TABS.len());
-    assert!(Finder::search("nonexistent setting").hits.is_empty());
     crate::i18n::set(crate::i18n::Language::En);
+    assert!(Finder::search("Jump exceptions").hits.is_empty());
+    assert_eq!(
+        Finder::search("excluded apps").hits[0].page,
+        Page::Exceptions
+    );
     Finder::search("ALWAYS top").hits[0].open(&mut d);
     assert_eq!(d.focus, 4);
     assert_eq!(d.data, before);

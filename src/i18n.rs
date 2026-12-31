@@ -49,7 +49,6 @@ macro_rules! catalog {
 }
 catalog! {
     About => "关于", "About";
-    AboutTerms => "版本 项目地址 主页 仓库 复制 链接 官网 浏览器 协议 许可证 第三方声明 版权 MITNC github popik", "version project address repository link website browser copy license notices third party copyright MITNC github popik";
     Slogan => "一唤即现，一选即达。", "Pop it up. Pick a file.";
     NameStory => "Popik 取自 pop（弹出）和 pick（挑选）。", "Popik takes its name from “pop” and “pick”.";
     Introduction => "随时搜文件，在打开或另存为时直达目标目录。", "Find files and jump to folders in Open and Save As.";
@@ -98,10 +97,10 @@ catalog! {
     Pin => "始终置顶", "Always on top";
     PinHint => "保持打开并显示在其他普通窗口上方", "Keep the file list open above ordinary windows";
     PositionError => "无法保存窗口位置", "Could not save the window position";
-    Layout => "搜索框形态", "Search layout";
+    Layout => "窗口布局", "Window layout";
     Keys => "快捷键", "Shortcuts";
-    Commands => "快捷指令", "Commands";
-    Index => "索引与更新", "Indexing";
+    Commands => "启动指令", "Commands";
+    Index => "文件索引", "File index";
     SearchMinimum => "最小文件大小", "Minimum file size";
     Priorities => "路径优先级", "Path priorities";
     RankHigh => "高", "High";
@@ -114,9 +113,8 @@ catalog! {
     NoMinimum => "不限", "Any size";
     MinimumHint => "只过滤普通文件，文件夹和应用仍会显示。", "Folders and apps always stay visible.";
     Favorites => "收藏夹", "Favorites";
-    Exceptions => "跳转例外", "Jump exceptions";
-    ExceptionTerms => "禁用 不跳转 自动跳转 应用 程序 黑名单 exe 瞄准", "disable auto jump app program exclude exe target";
-    ExceptionHint => "以下应用不自动跳转。伴随搜索和 Ctrl + G 仍可使用。", "Skip auto jump in these apps. Companion search and Ctrl + G remain available.";
+    Exceptions => "屏蔽应用", "Excluded apps";
+    ExceptionHint => "仅屏蔽以下应用的自动跳转，伴随搜索和 Ctrl + G 仍可用。", "Skip auto jump in these apps. Companion search and Ctrl + G remain available.";
     NoExceptions => "尚未添加应用", "No apps added";
     AimTip => "拖动下方的准星到应用窗口，或选择程序文件。", "Drag the crosshair onto an app window or choose an executable.";
     Aim => "拖到应用窗口", "Drag to window";
@@ -198,15 +196,11 @@ catalog! {
     ExcludeTip => "排除规则优先，对所选文件夹和全部子项生效。", "Exclusions apply to the entire folder and take priority.";
     PlanTip => "点击刷新图标立即更新该目录。外接盘建议手动或定时更新。", "Refresh scans one folder now. Use manual or timed updates on external drives.";
     Windows => "搜索窗口", "Search window";
-    SearchFolders => "搜索与目录", "Search & folders";
+    SearchNavigation => "搜索与跳转", "Search & navigation";
     ActionsGroup => "常用操作", "Quick access";
     Results => "搜索结果", "Search results";
     Unsaved => "未保存", "Unsaved";
     WillRebuild => "范围已变，保存后重建索引", "Save to rebuild index";
-    LayoutTerms => "窗口样式 外观 模式", "Appearance window style mode";
-    FolderTerms => "索引管理 搜索范围 建库 扫描", "Index scope scan folders";
-    ResultTerms => "最小大小 结果优先级 筛选 过滤 排序", "Min. size priority filter ranking";
-    ManagerTerms => "自动跳转 跟随 Ctrl+G", "Auto jump follow Ctrl+G";
     FindSettings => "查找设置", "Find settings";
     FindTip => "输入设置名称或关键词，按 ↑ ↓ 选择，Enter 跳转，Esc 返回。", "Search by name or keyword. Use ↑ ↓ to select, Enter to open and Esc to return.";
     NoSetting => "找不到相关设置，请换一个关键词", "No matching settings. Try another keyword.";
@@ -214,8 +208,8 @@ catalog! {
     RestoreRules => "重置规则", "Reset rules";
     CompanionOff => "已关闭，仍可预选下次启用时的布局", "Off. Choose a layout for next time.";
     Version => "版本  ", "Version  ";
-    NewCommand => "添加快捷指令", "Add command";
-    EditCommand => "编辑快捷指令", "Edit command";
+    NewCommand => "添加启动指令", "Add command";
+    EditCommand => "编辑启动指令", "Edit command";
     CommandName => "指令名称", "Command name";
     Program => "启动程序", "Application";
     Browse => "选择程序", "Browse";
@@ -226,7 +220,6 @@ catalog! {
     WindowKeys => "↑ ↓ 选择窗口    ← → 切换布局    空格开关伴随搜索", "↑ ↓ Select window    ← → Change layout    Space Toggle companion";
     SelectKeys => "↑ ↓ 选择    空格确认", "↑ ↓ Select    Space Apply";
     Enabled => "已启用", "Enabled";
-    LanguageTerms => "语言 Language English 简体中文", "Language 语言 English 简体中文";
     KeyTip => "点击一行录制，Esc 取消。文件对话框内用 Ctrl + G 选择目录。", "Click a row to record. Esc cancels. Ctrl + G lists folders in file dialogs.";
     CommandTip => "在主搜索框输入完整指令，按 Enter 启动对应程序。", "Type the full command in main search and press Enter to launch the app.";
     Paused => "自动跳转已暂停，可在托盘菜单恢复。", "Auto jump paused. Resume from the tray.";

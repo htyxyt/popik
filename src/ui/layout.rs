@@ -259,7 +259,7 @@ pub const TABS: [(Page, Msg, Option<Msg>); 11] = [
     (Page::Layout, Msg::Layout, Some(Msg::Windows)),
     (Page::Behavior, Msg::Behavior, None),
     (Page::Keys, Msg::Keys, None),
-    (Page::Results, Msg::Results, Some(Msg::SearchFolders)),
+    (Page::Results, Msg::Results, Some(Msg::SearchNavigation)),
     (Page::Folders, Msg::Index, None),
     (Page::Managers, Msg::Managers, None),
     (Page::Exceptions, Msg::Exceptions, None),

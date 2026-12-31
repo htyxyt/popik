@@ -1445,7 +1445,7 @@ fn search_window() {
                 assert_eq!(get(24), 1);
                 click(300, HEADER + 24);
                 assert_eq!(get(74), 1);
-                SetWindowTextW(find, w!("language"));
+                SetWindowTextW(find, w!("English"));
                 PostMessageW(find, WM_KEYDOWN, VK_RETURN as usize, 1);
                 wait(|| get(73) == 0 && get(41) == 1);
                 PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
