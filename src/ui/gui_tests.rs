@@ -1087,7 +1087,7 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         SetViewportOrgEx(
             mem,
             px(ui(|u| u.draft().frame.left()) + 18),
-            px(top + 8),
+            px(top + render::settings_style::EDIT_INSET),
             null_mut(),
         );
         SendMessageW(
@@ -1675,6 +1675,7 @@ fn search_window() {
                 let find = GetDlgItem(h, 2);
                 SetWindowTextW(find, w!("排除"));
                 snap(36);
+                assert_eq!(get(45), px(render::settings_style::HEADING) as isize);
                 PostMessageW(find, WM_KEYDOWN, VK_RETURN as usize, 1);
                 wait(|| get(73) == 0);
                 assert_eq!(get(72), Page::Folders as isize);
@@ -1830,7 +1831,7 @@ fn search_window() {
                 SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
                 assert_ne!(IsWindowVisible(field), 0);
                 snap(15);
-                click(RIGHT - 54, EDIT_Y + 282);
+                click(RIGHT - 54, OPTIONS_H - 42);
                 assert_eq!(get(19), 0);
                 tab(Page::Managers);
                 snap(4);

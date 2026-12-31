@@ -10,7 +10,7 @@ pub(super) fn command(
         .h(EDIT_Y - HEADER)
         .w_fill()
         .items_center()
-        .gap(12)
+        .gap(style::GUTTER)
         .children(|ui| {
             section(ui, Msg::CommandName, Msg::NameHint);
         });
@@ -18,14 +18,14 @@ pub(super) fn command(
     ui.row()
         .w_fill()
         .h(48)
-        .rounded(8)
+        .rounded(style::RADIUS)
         .border(1, color(BLUE))
         .children(|_| {});
     gap(ui, frame.fit(12, 24));
     ui.row()
         .h(44)
         .w_fill()
-        .gap(12)
+        .gap(style::GUTTER)
         .items_center()
         .children(|ui| {
             section(ui, Msg::Program, Msg::AppHint);
@@ -38,7 +38,7 @@ pub(super) fn command(
         .items_center()
         .px(14)
         .gap(10)
-        .rounded(8)
+        .rounded(style::RADIUS)
         .bg(color(TINT))
         .children_with_response(|ui| {
             ui.icon(Icon::Terminal).size(19).text_color(color(BLUE));
@@ -69,23 +69,6 @@ pub(super) fn command(
             );
             aim(ui, ev);
         });
-    gap(ui, frame.fit(18, 38));
-    ui.row()
-        .h(46)
-        .w_fill()
-        .gap(10)
-        .items_center()
-        .children(|ui| {
-            caption(ui, Msg::ConfirmTip.text());
-            ev.response(
-                ui.button(Msg::Back.text()).outline().w(96).response(),
-                Target::Back,
-            );
-            ev.response(
-                ui.button(Msg::Confirm.text()).primary().w(102).response(),
-                Target::Confirm,
-            );
-        });
 }
 
 fn tools(ui: &mut View<'_>, ev: &mut Interaction) {
@@ -96,10 +79,7 @@ fn tools(ui: &mut View<'_>, ev: &mut Interaction) {
         .gap(10)
         .items_center()
         .children(|ui| {
-            ui.text(Msg::ToolTemplates.text())
-                .font_semibold()
-                .text_size(14)
-                .text_color(color(SUB));
+            style::label(ui, Msg::ToolTemplates.text());
             for (i, &(name, word, file)) in crate::launcher::tools().iter().enumerate() {
                 ev.response(
                     ui.button(name.text())
@@ -135,7 +115,7 @@ pub(super) fn heading(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction
                 );
             }
             ui.spacer();
-            ui.text(Msg::ShowWindows.text()).text_size(13).muted();
+            ui.text(Msg::ShowWindows.text());
             switch(ui, ev, d.data.show_windows, Msg::ShowWindows.text(), 0);
         }
         Page::Exceptions => {
@@ -169,7 +149,7 @@ pub(super) fn heading(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction
             let enabled = (0..total).filter(|&i| d.data.managers.enabled(i)).count();
             ui.text(format!("{}  {enabled} / {total}", Msg::Enabled.text()))
                 .text_color(color(BLUE))
-                .text_size(13)
+                .text_size(style::META)
                 .font_semibold();
         }
         _ => unreachable!(),
@@ -199,7 +179,7 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
             .justify_center()
             .gap(8)
             .children(|ui| {
-                ui.text(title.text()).font_semibold();
+                style::label(ui, title.text());
                 if let Some(t) = hint {
                     ui.text(t.text()).muted();
                 }
@@ -429,14 +409,19 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
         .px(12)
         .gap(8)
         .items_center()
-        .rounded(8)
-        .bg(color(if d.recording == Some(i) {
-            SOFT
-        } else {
-            0xf7f9fc
-        }))
-        .border(1, color(if d.focus == i { 0x9ebcdb } else { 0xf7f9fc }))
-        .hover(|s| s.bg(color(SOFT)))
+        .rounded(style::RADIUS)
+        .bg(style::fill(d.recording == Some(i), style::ROW))
+        .border(
+            1,
+            color(if d.recording == Some(i) {
+                BLUE
+            } else if d.focus == i {
+                style::FOCUS
+            } else {
+                style::ROW
+            }),
+        )
+        .hover(|s| s.bg(style::hover(d.recording == Some(i))))
         .children_with_response(|ui| {
             match d.page {
                 Page::Managers => {
@@ -475,20 +460,18 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
                     let (_, label) = ui
                         .row()
                         .w_fill()
-                        .gap(14)
+                        .gap(style::GUTTER)
                         .items_center()
                         .children_with_response(|ui| {
                             ui.row()
                                 .w(130)
                                 .h(34)
-                                .rounded(7)
+                                .rounded(style::RADIUS)
                                 .px(12)
                                 .bg(color(SOFT))
                                 .items_center()
                                 .children(|ui| {
-                                    ui.text(&cmd.keyword)
-                                        .text_size(15)
-                                        .font_semibold()
+                                    style::label(ui, &cmd.keyword)
                                         .text_color(color(BLUE))
                                         .truncate()
                                         .w_fill();
@@ -536,9 +519,9 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
                     ui.icon(Icon::Folder)
                         .size(20)
                         .text_color(color(if active && !d.excluding {
-                            0xe0a023
+                            BLUE
                         } else {
-                            SUB
+                            style::MUTED
                         }));
                     let name = path
                         .file_name()
@@ -546,11 +529,7 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
                         .to_string_lossy();
                     let full = path.to_string_lossy();
                     let (_, label) = ui.column().w_fill().gap(2).children_with_response(|ui| {
-                        ui.text(&name)
-                            .text_size(15)
-                            .font_semibold()
-                            .truncate()
-                            .w_fill();
+                        style::label(ui, &name).truncate().w_fill();
                         if name != full {
                             caption(ui, &full);
                         }
@@ -608,10 +587,10 @@ fn index_status(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
         CacheState::Expanding => (BLUE, Msg::Expanding),
         CacheState::Building => (BLUE, Msg::Building),
         CacheState::Saving => (BLUE, Msg::SavingIndex),
-        CacheState::Unavailable => (0xcc7827, Msg::CacheError),
-        _ if u.partial => (0xcc7827, Msg::Partial),
-        CacheState::Restored => (0x15906c, Msg::Restored),
-        CacheState::Saved => (0x15906c, Msg::Ready),
+        CacheState::Unavailable => (style::WARNING, Msg::CacheError),
+        _ if u.partial => (style::WARNING, Msg::Partial),
+        CacheState::Restored => (style::SUCCESS, Msg::Restored),
+        CacheState::Saved => (style::SUCCESS, Msg::Ready),
     };
     ui.row().w(8).h(8).rounded(4).bg(color(c)).children(|_| {});
     let count = u.count.to_string();
@@ -622,7 +601,7 @@ fn index_status(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
         }
         grouped.push(c);
     }
-    ui.text(msg_format!(Items, grouped)).font_semibold();
+    style::heading(ui, msg_format!(Items, grouped));
     caption(ui, label.text());
     ev.response(
         ui.button(if u.busy { Msg::Working } else { Msg::Rebuild }.text())

@@ -4,14 +4,16 @@ use crate::ui::actions::PROJECT_URL;
 
 pub(super) fn version(ui: &mut View<'_>) {
     ui.row().w_fill().gap(8).items_center().children(|ui| {
-        ui.icon(Icon::Monitor).size(16).text_color(color(SUB));
+        ui.icon(Icon::Monitor)
+            .size(16)
+            .text_color(color(style::MUTED));
         ui.text(format_args!(
             "{}{}   ·   Windows x64",
             Msg::Version.text(),
             env!("CARGO_PKG_VERSION")
         ))
-        .text_size(13.5)
-        .text_color(color(SUB));
+        .text_size(style::META)
+        .text_color(color(style::MUTED));
     });
 }
 
@@ -22,20 +24,18 @@ pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
         .w_fill()
         .px(f.fit(20, 28))
         .gap(10)
-        .rounded(14)
-        .bg(color(0xeff5fb))
+        .rounded(style::PANEL_RADIUS)
+        .bg(color(SOFT))
         .items_center()
         .children(|ui| {
             ui.column().w_fill().gap(f.fit(6, 9)).children(|ui| {
                 ui.text(Msg::Slogan.text())
-                    .text_size(f.fit(22, 26) as f32)
+                    .text_size(style::BRAND)
                     .font_bold()
                     .text_color(color(BLUE));
                 gap(ui, 3);
-                ui.text(Msg::NameStory.text()).text_size(15).font_semibold();
-                ui.text(Msg::Introduction.text())
-                    .text_size(14)
-                    .text_color(color(SUB));
+                style::label(ui, Msg::NameStory.text());
+                ui.text(Msg::Introduction.text()).muted();
             });
             ui.custom_area(4, f.fit(189, 230), f.fit(108, 132))
                 .revision(4);
@@ -46,13 +46,13 @@ pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
         .w_fill()
         .h(f.fit(76, 90))
         .px(20)
-        .gap(14)
+        .gap(style::GUTTER)
         .items_center()
-        .rounded(10)
-        .border(1, color(LINE))
+        .rounded(style::PANEL_RADIUS)
+        .border(1, color(style::LINE))
         .children(|ui| {
             ui.column().w_fill().gap(2).children(|ui| {
-                ui.text(Msg::Repository.text()).font_semibold();
+                style::label(ui, Msg::Repository.text());
                 ev.response(
                     ui.button(PROJECT_URL)
                         .link()
@@ -83,16 +83,14 @@ pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
         .w_fill()
         .h(f.fit(76, 90))
         .px(20)
-        .gap(14)
+        .gap(style::GUTTER)
         .items_center()
-        .rounded(10)
-        .border(1, color(LINE))
+        .rounded(style::PANEL_RADIUS)
+        .border(1, color(style::LINE))
         .children(|ui| {
-            ui.column().w_fill().gap(4).children(|ui| {
-                ui.text(Msg::LicenseNotices.text()).font_semibold();
-                ui.text(crate::ui::licenses::SUMMARY)
-                    .text_size(14)
-                    .text_color(color(SUB));
+            ui.column().w_fill().gap(2).children(|ui| {
+                style::label(ui, Msg::LicenseNotices.text());
+                ui.text(crate::ui::licenses::SUMMARY).muted();
             });
             ev.response(
                 ui.button(Msg::ShowLicenses.text())

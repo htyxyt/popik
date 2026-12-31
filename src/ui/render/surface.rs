@@ -44,7 +44,9 @@ impl App for Ui {
         }
         if let Some(d) = &self.preferences {
             ui.key("preferences", |ui| {
-                super::options::settings(ui, self, d, &mut input)
+                ui.with_theme(super::settings_style::theme(ui.theme()), |ui| {
+                    super::options::settings(ui, self, d, &mut input)
+                })
             });
         } else {
             ui.key("search", |ui| {

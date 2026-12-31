@@ -20,10 +20,10 @@ fn entry(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction, i: usize, rule: &Ru
         .px(6)
         .gap(5)
         .items_center()
-        .rounded(7)
-        .bg(color(if selected { SOFT } else { WHITE }))
-        .border(1, color(if selected { 0x9ebcdb } else { WHITE }))
-        .hover(|s| s.bg(color(SOFT)))
+        .rounded(style::RADIUS)
+        .bg(style::fill(selected, WHITE))
+        .border(1, color(if selected { style::FOCUS } else { WHITE }))
+        .hover(|s| s.bg(style::hover(selected)))
         .children_with_response(|ui| {
             let (_, label) = ui
                 .row()
@@ -34,7 +34,7 @@ fn entry(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction, i: usize, rule: &Ru
                 .children_with_response(|ui| {
                     ui.icon(Icon::GripVertical)
                         .size(15)
-                        .text_color(color(0x8396ae));
+                        .text_color(color(style::GRIP));
                     let title = name(rule);
                     pair(ui, title, if title == rule.path { "" } else { &rule.path });
                 });
@@ -59,22 +59,22 @@ fn zone(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction, level: Level) {
     let first = order.partition_point(|&i| rules[i].level < level);
     let end = order.partition_point(|&i| rules[i].level <= level);
     let ink = match level {
-        Level::High => 0x118265,
+        Level::High => style::SUCCESS,
         Level::Normal => BLUE,
-        Level::Low => SUB,
-        Level::Hide => 0xb55343,
+        Level::Low => style::MUTED,
+        Level::Hide => style::ERROR,
     };
     let (_, zone) = ui
         .column()
         .w_fill()
         .h_fill()
-        .rounded(10)
+        .rounded(style::PANEL_RADIUS)
         .bg(color(TINT))
-        .p(9)
+        .p(10)
         .gap(6)
         .children_with_response(|ui| {
             ui.row()
-                .h(23)
+                .h(24)
                 .w_fill()
                 .gap(8)
                 .pl(5)
@@ -86,8 +86,8 @@ fn zone(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction, level: Level) {
                         .rounded(4)
                         .bg(color(ink))
                         .children(|_| {});
-                    ui.text(level.label()).font_semibold();
-                    ui.text((end - first).to_string()).text_size(13).muted();
+                    style::label(ui, level.label());
+                    style::meta(ui, end - first);
                 });
             if first == end {
                 ui.row()
@@ -95,8 +95,8 @@ fn zone(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction, level: Level) {
                     .w_fill()
                     .items_center()
                     .justify_center()
-                    .rounded(7)
-                    .border(1, color(LINE))
+                    .rounded(style::RADIUS)
+                    .border(1, color(style::LINE))
                     .children(|ui| {
                         ui.text(Msg::DropHere.text()).muted();
                     });
@@ -118,7 +118,7 @@ fn zone(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction, level: Level) {
         ui.overlay(cpui::Place::At(b.x, b.y))
             .w(b.w)
             .h(b.h)
-            .rounded(10)
+            .rounded(style::PANEL_RADIUS)
             .border(2, color(BLUE))
             .children(|_| {});
     }
@@ -128,7 +128,7 @@ fn priority_heading(ui: &mut View<'_>) {
         .w_fill()
         .h(INDEX_TOP - HEADER)
         .pb(8)
-        .gap(12)
+        .gap(style::GUTTER)
         .items_center()
         .children(|ui| section(ui, Msg::Priorities, Msg::PriorityHint));
 }
@@ -138,14 +138,18 @@ pub(super) fn show(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     ui.column()
         .w_fill()
         .h(d.viewport().2)
-        .gap(12)
+        .gap(style::GUTTER)
         .children(|ui| {
             for pair in Level::ALL.as_chunks::<2>().0 {
-                ui.row().w_fill().h_fill().gap(12).children(|ui| {
-                    for &level in pair {
-                        ui.key(level as usize, |ui| zone(ui, d, ev, level));
-                    }
-                });
+                ui.row()
+                    .w_fill()
+                    .h_fill()
+                    .gap(style::GUTTER)
+                    .children(|ui| {
+                        for &level in pair {
+                            ui.key(level as usize, |ui| zone(ui, d, ev, level));
+                        }
+                    });
             }
         });
     ev.dragging = ui.is_dragging();

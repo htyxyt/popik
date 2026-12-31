@@ -1,6 +1,7 @@
 mod menu_editor;
 mod options;
 mod search_view;
+pub(super) mod settings_style;
 mod surface;
 use crate::i18n::Msg;
 use cpui::{IconName as Icon, Response, Ui as View};

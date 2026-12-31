@@ -115,7 +115,8 @@ pub(super) unsafe fn controls() {
             px(v)
         }
     };
-    let height = scale(21);
+    use render::settings_style as style;
+    let height = scale(if prefs { style::HEADING } else { 21 });
     if ui(|u| u.font_height) != height {
         let next = font(height);
         if !next.is_null() {
@@ -141,9 +142,9 @@ pub(super) unsafe fn controls() {
         MoveWindow(
             field,
             scale(l.frame.left() + 18),
-            scale(if finding { FIND_Y + 8 } else { EDIT_Y + 8 }),
+            scale((if finding { FIND_Y } else { EDIT_Y }) + style::EDIT_INSET),
             scale(l.frame.right() - l.frame.left() - 36),
-            scale(32),
+            scale(style::EDIT_HEIGHT),
             1,
         );
     } else if let Some(y) = rename {

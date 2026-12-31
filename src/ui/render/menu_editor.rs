@@ -1,5 +1,6 @@
 //! One drag payload for the three sections. Slots refer to the pre-drop
 //! order so the row above and below a gap agree on the insertion point.
+use super::settings_style as style;
 use super::*;
 use crate::settings::{MenuCommand, Placement, ResultMenu};
 use crate::ui::Draft;
@@ -57,7 +58,6 @@ fn row(ui: &mut View<'_>, d: &Draft, m: &ResultMenu, i: usize, ev: &mut Interact
     let top = *place == Placement::Top;
     let (text, icon) = describe(cmd, top);
     let selected = d.focus == i;
-    let bg = if selected { SOFT } else { WHITE };
     let (_, r) = ui
         .row()
         .w_fill()
@@ -65,21 +65,22 @@ fn row(ui: &mut View<'_>, d: &Draft, m: &ResultMenu, i: usize, ev: &mut Interact
         .gap(7)
         .px(if top { 3 } else { 9 })
         .items_center()
-        .rounded(7)
-        .bg(color(bg))
-        .hover(|s| s.bg(color(SOFT)))
+        .rounded(style::RADIUS)
+        .bg(style::fill(selected, WHITE))
+        .border(1, color(if selected { style::FOCUS } else { WHITE }))
+        .hover(|s| s.bg(style::hover(selected)))
         .children_with_response(|ui| {
             if top {
                 ui.column().w_fill().items_center().gap(4).children(|ui| {
                     ui.icon(icon).size(18).text_color(color(BLUE));
-                    ui.text(text).text_size(13).truncate();
+                    ui.text(text).truncate();
                 });
             } else {
                 ui.icon(Icon::GripVertical)
-                    .size(14)
-                    .text_color(color(0x91a1b6));
+                    .size(15)
+                    .text_color(color(style::GRIP));
                 ui.icon(icon).size(16).text_color(color(BLUE));
-                ui.text(text).text_size(14).w_fill().truncate();
+                ui.text(text).w_fill().truncate();
             }
         });
     let last = ui.local_mut("focus", || false, |prev| std::mem::replace(prev, selected));
@@ -106,7 +107,7 @@ fn zone(ui: &mut View<'_>, d: &Draft, m: &ResultMenu, p: Placement, ev: &mut Int
     let section = ui
         .column()
         .w_fill()
-        .rounded(10)
+        .rounded(style::PANEL_RADIUS)
         .bg(color(TINT))
         .p(10)
         .gap(7);
@@ -122,19 +123,20 @@ fn zone(ui: &mut View<'_>, d: &Draft, m: &ResultMenu, p: Placement, ev: &mut Int
             .gap(8)
             .items_center()
             .children(|ui| {
-                ui.text(title.text()).text_size(15).font_semibold();
-                ui.text(if top {
-                    format!("{end} / 4")
-                } else {
-                    (end - start).to_string()
-                })
-                .muted()
-                .text_size(13);
+                style::label(ui, title.text());
+                style::meta(
+                    ui,
+                    if top {
+                        format!("{end} / 4")
+                    } else {
+                        (end - start).to_string()
+                    },
+                );
                 if p == Placement::More
                     && let Some(t) = &d.sample_type
                 {
                     ui.spacer();
-                    ui.text(t).muted().text_size(13).truncate();
+                    style::meta(ui, t).truncate();
                 }
             });
         if top {
@@ -156,17 +158,19 @@ fn zone(ui: &mut View<'_>, d: &Draft, m: &ResultMenu, p: Placement, ev: &mut Int
                         .items_center()
                         .gap(9)
                         .children(|ui| {
-                            ui.icon(Icon::ExternalLink).size(16).text_color(color(SUB));
+                            ui.icon(Icon::ExternalLink)
+                                .size(16)
+                                .text_color(color(style::MUTED));
                             ui.text(Msg::EnterFile.text()).muted();
                             ui.spacer();
-                            ui.text("Enter").text_size(12).muted();
+                            style::meta(ui, "Enter");
                         });
                 }
                 for i in start..end {
                     ui.key(i, |ui| row(ui, d, m, i, ev));
                 }
                 if p == Placement::More {
-                    ui.column().w_fill().p(8).gap(12).children(|ui| {
+                    ui.column().w_fill().p(8).gap(style::GUTTER).children(|ui| {
                         ui.text(
                             if !d.sampled {
                                 Msg::SampleTip
@@ -176,12 +180,9 @@ fn zone(ui: &mut View<'_>, d: &Draft, m: &ResultMenu, p: Placement, ev: &mut Int
                             .text(),
                         )
                         .w_fill()
-                        .text_size(13)
                         .muted();
                         if start == end {
-                            ui.text(Msg::DropHere.text())
-                                .text_size(13)
-                                .text_color(color(BLUE));
+                            ui.text(Msg::DropHere.text()).muted();
                         }
                     });
                 }
@@ -195,31 +196,39 @@ pub(super) fn show(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     ui.row()
         .w_fill()
         .h(d.frame.height - HEADER - d.frame.footer() - 1 - if d.error.is_some() { 30 } else { 0 })
-        .gap(12)
+        .gap(style::GUTTER)
         .pb(12)
         .children(|ui| {
-            ui.column().w_fill().h_fill().gap(10).children(|ui| {
-                zone(ui, d, &m, Placement::Top, ev);
-                zone(ui, d, &m, Placement::List, ev);
-            });
-            ui.column().w_fill().h_fill().gap(10).children(|ui| {
-                zone(ui, d, &m, Placement::More, ev);
-                ui.row().w_fill().gap(8).h(32).children(|ui| {
-                    for (dir, label, icon) in [
-                        (false, Msg::SampleFile, Icon::FileText),
-                        (true, Msg::SampleDir, Icon::FolderOpen),
-                    ] {
-                        let r = ui
-                            .button(label.text())
-                            .outline()
-                            .icon(icon)
-                            .w_fill()
-                            .response();
-                        ui.tooltip(&r, Msg::SampleHelp.text());
-                        ev.response(r, Target::Sample(dir));
-                    }
+            ui.column()
+                .w_fill()
+                .h_fill()
+                .gap(style::GUTTER)
+                .children(|ui| {
+                    zone(ui, d, &m, Placement::Top, ev);
+                    zone(ui, d, &m, Placement::List, ev);
                 });
-            });
+            ui.column()
+                .w_fill()
+                .h_fill()
+                .gap(style::GUTTER)
+                .children(|ui| {
+                    zone(ui, d, &m, Placement::More, ev);
+                    ui.row().w_fill().gap(8).h(32).children(|ui| {
+                        for (dir, label, icon) in [
+                            (false, Msg::SampleFile, Icon::FileText),
+                            (true, Msg::SampleDir, Icon::FolderOpen),
+                        ] {
+                            let r = ui
+                                .button(label.text())
+                                .outline()
+                                .icon(icon)
+                                .w_fill()
+                                .response();
+                            ui.tooltip(&r, Msg::SampleHelp.text());
+                            ev.response(r, Target::Sample(dir));
+                        }
+                    });
+                });
         });
     ev.dragging = ui.is_dragging();
     if let Some(Drag(i)) = ui.drag_payload::<Drag>().copied()

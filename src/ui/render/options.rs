@@ -2,6 +2,7 @@ mod about;
 mod lists;
 mod priorities;
 pub(super) mod window;
+use super::settings_style as style;
 use super::*;
 use crate::ui::Draft;
 use lists::{collection, command};
@@ -31,24 +32,17 @@ pub(super) fn logo(frame: &mut Frame<'_>, rect: Rect) {
 }
 
 fn caption(ui: &mut View<'_>, s: &str) {
-    ui.text(s).text_size(13.5).muted().truncate().w_fill();
+    ui.text(s).muted().truncate().w_fill();
 }
 
 fn section(ui: &mut View<'_>, title: Msg, hint: Msg) {
-    ui.text(title.text())
-        .text_size(17)
-        .font_semibold()
-        .text_color(color(INK));
+    style::heading(ui, title.text());
     caption(ui, hint.text());
 }
 
 fn pair(ui: &mut View<'_>, name: &str, hint: &str) {
     ui.column().w_fill().gap(2).children(|ui| {
-        ui.text(name)
-            .text_size(15)
-            .font_semibold()
-            .truncate()
-            .w_fill();
+        style::label(ui, name).truncate().w_fill();
         if !hint.is_empty() {
             caption(ui, hint);
         }
@@ -72,16 +66,16 @@ fn tab(
         .row()
         .w(width)
         .h(34)
-        .rounded(8)
+        .rounded(style::RADIUS)
         .items_center()
         .justify_center()
-        .bg(color(if selected { SOFT } else { WHITE }))
-        .hover(|s| s.bg(color(if selected { 0xdcecf9 } else { TINT })))
+        .bg(style::fill(selected, WHITE))
+        .hover(|s| s.bg(style::hover(selected)))
         .children_with_response(|ui| {
             ui.text(label)
                 .font_semibold()
-                .text_size(14)
-                .text_color(color(if selected { BLUE } else { SUB }));
+                .text_size(style::LABEL)
+                .text_color(color(if selected { BLUE } else { style::MUTED }));
         });
     ev.response(r, target);
 }
@@ -102,7 +96,7 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
             let saved = u.shared.read().unwrap().clone();
             let changed = TABS.map(|(p, _, _)| d.changed(p, &saved));
             let status = if !d.data.same_index(&saved) {
-                Some((Msg::WillRebuild, 0xa25218))
+                Some((Msg::WillRebuild, style::WARNING))
             } else if changed.contains(&true) || d.data.language != saved.language {
                 Some((Msg::Unsaved, BLUE))
             } else {
@@ -118,9 +112,7 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
                     header(ui, u, d, ev);
                     if let Some(finder) = &d.finder {
                         ui.key("find", |ui| find(ui, d.frame, finder, ev));
-                        return;
-                    }
-                    if let Some(form) = &d.form {
+                    } else if let Some(form) = &d.form {
                         command(ui, d.frame, form, ev);
                     } else {
                         ui.key(d.page as u8, |ui| match d.page {
@@ -132,19 +124,18 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
                             _ => collection(ui, u, d, ev),
                         });
                     }
-                    if let Some(err) = d.error {
+                    if d.finder.is_none()
+                        && let Some(err) = d.error
+                    {
                         ui.row().w_fill().h(30).items_center().children(|ui| {
                             ui.text(err)
-                                .text_color(color(0xb42d38))
-                                .text_size(13.5)
+                                .text_color(color(style::ERROR))
                                 .w_fill()
                                 .truncate();
                         });
                     }
                     ui.spacer();
-                    if d.form.is_none() {
-                        footer(ui, d, ev);
-                    }
+                    footer(ui, d, ev);
                 });
         });
 }
@@ -160,11 +151,13 @@ fn header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
             ui.row()
                 .w_fill()
                 .h_fill()
-                .gap(12)
+                .gap(style::GUTTER)
                 .items_center()
                 .children(|ui| {
                     if d.finder.is_some() {
-                        ui.text(Msg::FindSettings.text()).text_size(21).font_bold();
+                        ui.text(Msg::FindSettings.text())
+                            .text_size(style::TITLE)
+                            .font_bold();
                     } else if let Some(form) = &d.form {
                         ui.text(
                             if form.index.is_none() {
@@ -174,15 +167,13 @@ fn header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                             }
                             .text(),
                         )
-                        .text_size(21)
+                        .text_size(style::TITLE)
                         .font_bold();
                     } else {
                         ui.key(("heading", d.page as u8), |ui| match d.page {
                             Page::Layout => section(ui, Msg::MainSearch, Msg::WakeTip),
                             Page::Behavior => {
-                                ui.text(Msg::StartPosition.text())
-                                    .text_size(17)
-                                    .font_semibold();
+                                style::heading(ui, Msg::StartPosition.text());
                             }
                             Page::About => {}
                             Page::Menu => caption(ui, Msg::MenuHint.text()),
@@ -220,7 +211,7 @@ fn sidebar(
         .px(16)
         .h_fill()
         .gap(0)
-        .bg(color(0xf5f7fb))
+        .bg(color(TINT))
         .children(|ui| {
             ui.row()
                 .h(d.frame.brand())
@@ -230,7 +221,7 @@ fn sidebar(
                 .gap(10)
                 .children(|ui| {
                     ui.custom_area(0, 32, 32).revision(1);
-                    ui.text("Popik").text_size(23).font_bold();
+                    ui.text("Popik").text_size(style::BRAND).font_bold();
                 });
             ui.row()
                 .h(d.frame.search_row())
@@ -261,7 +252,11 @@ fn sidebar(
                     Page::About => {
                         ui.spacer();
                         gap(ui, (ABOUT_GAP - 1) / 2);
-                        ui.row().h(1).w_fill().bg(color(0xd7dfeb)).children(|_| {});
+                        ui.row()
+                            .h(1)
+                            .w_fill()
+                            .bg(color(style::LINE))
+                            .children(|_| {});
                         gap(ui, (ABOUT_GAP - 1) / 2);
                         Icon::Info
                     }
@@ -272,36 +267,33 @@ fn sidebar(
                         .pl(12)
                         .items_center()
                         .children(|ui| {
-                            ui.text(group.text())
-                                .text_size(12.5)
-                                .font_semibold()
-                                .muted();
+                            style::meta(ui, group.text()).font_semibold();
                         });
                 }
                 let on = d.page == page && d.finder.is_none();
-                let ink = color(if on { BLUE } else { 0x43516a });
+                let ink = color(if on { BLUE } else { INK });
                 let (_, r) = ui
                     .row()
                     .h(d.frame.nav_row() - 3)
                     .w_fill()
-                    .rounded(9)
+                    .rounded(style::RADIUS)
                     .px(12)
-                    .gap(13)
+                    .gap(style::GUTTER)
                     .items_center()
-                    .bg(color(if on { 0xdcecf9 } else { 0xf5f7fb }))
-                    .hover(|s| s.bg(color(if on { 0xe0eef8 } else { 0xeef1f6 })))
+                    .bg(style::fill(on, TINT))
+                    .hover(|s| s.bg(style::hover(on)))
                     .disabled(d.form.is_some())
                     .children_with_response(|ui| {
                         ui.icon(icon).size(18).text_color(ink);
                         {
                             let label = ui
                                 .text(name.text())
-                                .text_size(15)
+                                .text_size(style::LABEL)
                                 .text_color(ink)
                                 .w_fill()
                                 .truncate();
                             if on {
-                                label.font_bold();
+                                label.font_semibold();
                             }
                         }
                         if changed[page as usize] {
@@ -353,7 +345,7 @@ fn sidebar(
                     if let Some((msg, ink)) = status {
                         ui.text(msg.text())
                             .text_color(color(ink))
-                            .text_size(13)
+                            .text_size(style::META)
                             .font_semibold();
                     } else if d.page != Page::About || d.finder.is_some() {
                         ui.text(format_args!(
@@ -361,7 +353,7 @@ fn sidebar(
                             Msg::Version.text(),
                             env!("CARGO_PKG_VERSION")
                         ))
-                        .text_size(13)
+                        .text_size(style::META)
                         .muted();
                     }
                 });
@@ -382,13 +374,41 @@ fn aim(ui: &mut View<'_>, ev: &mut Interaction) {
 }
 
 fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
-    ui.row().w_fill().h(1).bg(color(LINE)).children(|_| {});
+    ui.row()
+        .w_fill()
+        .h(1)
+        .bg(color(style::LINE))
+        .children(|_| {});
     ui.row()
         .w_fill()
         .h(d.frame.footer())
         .gap(10)
         .items_center()
         .children(|ui| {
+            if d.finder.is_some() || d.form.is_some() {
+                if d.form.is_some() {
+                    caption(ui, Msg::ConfirmTip.text());
+                } else {
+                    ui.spacer();
+                }
+                ev.response(
+                    ui.button(Msg::Back.text())
+                        .outline()
+                        .w(style::ACTION_WIDTH)
+                        .response(),
+                    Target::Back,
+                );
+                if d.form.is_some() {
+                    ev.response(
+                        ui.button(Msg::Confirm.text())
+                            .primary()
+                            .w(style::ACTION_WIDTH)
+                            .response(),
+                        Target::Confirm,
+                    );
+                }
+                return;
+            }
             if d.page.collection() {
                 let add = match d.page {
                     Page::Exceptions => Msg::ChooseExe,
@@ -399,7 +419,10 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     _ => Msg::PlusStar,
                 };
                 ev.response(
-                    ui.button(add.text()).outline().w(139).response(),
+                    ui.button(add.text())
+                        .outline()
+                        .w(if d.page == Page::Results { 118 } else { 139 })
+                        .response(),
                     Target::Add,
                 );
             }
@@ -439,11 +462,17 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 }
             }
             ev.response(
-                ui.button(Msg::Cancel.text()).outline().w(90).response(),
+                ui.button(Msg::Cancel.text())
+                    .outline()
+                    .w(style::ACTION_WIDTH)
+                    .response(),
                 Target::Cancel,
             );
             ev.response(
-                ui.button(Msg::Save.text()).primary().w(92).response(),
+                ui.button(Msg::Save.text())
+                    .primary()
+                    .w(style::ACTION_WIDTH)
+                    .response(),
                 Target::Done,
             );
         });
@@ -459,7 +488,7 @@ fn find(
     ui.row()
         .w_fill()
         .h(48)
-        .rounded(8)
+        .rounded(style::RADIUS)
         .border(1, color(BLUE))
         .children(|_| {});
     ui.row()
@@ -482,16 +511,16 @@ fn find(
                     .w_fill()
                     .h(44)
                     .px(15)
-                    .gap(12)
+                    .gap(style::GUTTER)
                     .items_center()
-                    .rounded(8)
-                    .bg(color(if f.selected == i { SOFT } else { WHITE }))
-                    .hover(|s| s.bg(color(0xdcecf9)))
+                    .rounded(style::RADIUS)
+                    .bg(style::fill(f.selected == i, WHITE))
+                    .hover(|s| s.bg(style::hover(f.selected == i)))
                     .children_with_response(|ui| {
                         ui.icon(Icon::Search).size(16).text_color(color(BLUE));
-                        ui.text(dest.label).font_semibold().w_fill().truncate();
+                        style::label(ui, dest.label).w_fill().truncate();
                         if dest.section().text() != dest.label {
-                            ui.text(dest.section().text()).muted();
+                            style::meta(ui, dest.section().text());
                         }
                     });
                 ev.response(r, Target::Found(i));
@@ -500,16 +529,4 @@ fn find(
             ui.scroll_to_row(&list, f.selected);
         }
     }
-    ui.spacer();
-    ui.row()
-        .w_fill()
-        .h(frame.footer())
-        .items_center()
-        .children(|ui| {
-            ui.spacer();
-            ev.response(
-                ui.button(Msg::Back.text()).outline().w(100).response(),
-                Target::Back,
-            );
-        });
 }

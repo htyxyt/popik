@@ -7,7 +7,7 @@ pub(super) fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
             ui.row()
                 .w_fill()
                 .h(d.frame.fit(40, 54))
-                .gap(12)
+                .gap(style::GUTTER)
                 .items_center()
                 .children(|ui| {
                     section(
@@ -24,56 +24,68 @@ pub(super) fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
         }
         let height = d.frame.fit(148, 228);
         let preview = d.frame.fit(76, 134);
-        ui.row().w_fill().h(height).gap(18).children(|ui| {
-            for mode in [Mode::Quick, Mode::Files] {
-                let mut choice = if attached {
-                    d.data.companion.mode
-                } else {
-                    d.data.mode
-                };
-                let selected = choice == mode;
-                // The heavier outline marks the row controlled by the arrow keys.
-                let border = if selected && d.companion == attached {
-                    2
-                } else {
-                    1
-                };
-                let (name, desc, tag) = match (attached, mode) {
-                    (false, Mode::Quick) => (Msg::Quick, Msg::QuickTip, 1),
-                    (false, Mode::Files) => (Msg::List, Msg::ListTip, 2),
-                    (true, Mode::Quick) => (Msg::Bottom, Msg::BottomTip, 3),
-                    (true, Mode::Files) => (Msg::Side, Msg::SideTip, 4),
-                };
-                let target = Target::Choice(attached, mode);
-                let (_, r) = ui
-                    .column()
-                    .w_fill()
-                    .h_fill()
-                    .p(d.frame.fit(9, 16))
-                    .gap(d.frame.fit(5, 8))
-                    .rounded(11)
-                    .bg(color(if selected { 0xf6faff } else { WHITE }))
-                    .border(border, color(if selected { BLUE } else { LINE }))
-                    .hover(|s| s.border(border, color(BLUE)))
-                    .children_with_response(|ui| {
-                        ui.row()
-                            .w_fill()
-                            .h(preview)
-                            .items_center()
-                            .justify_center()
-                            .rounded(7)
-                            .bg(color(if selected { 0xe4f0f9 } else { TINT }))
-                            .children(|ui| {
-                                ui.custom_area(tag, 232, preview)
-                                    .pointer_events_none()
-                                    .revision(tag as u64);
+        ui.row()
+            .w_fill()
+            .h(height)
+            .gap(style::GUTTER)
+            .children(|ui| {
+                for mode in [Mode::Quick, Mode::Files] {
+                    let mut choice = if attached {
+                        d.data.companion.mode
+                    } else {
+                        d.data.mode
+                    };
+                    let selected = choice == mode;
+                    // The heavier outline marks the row controlled by the arrow keys.
+                    let border = if selected && d.companion == attached {
+                        2
+                    } else {
+                        1
+                    };
+                    let (name, desc, tag) = match (attached, mode) {
+                        (false, Mode::Quick) => (Msg::Quick, Msg::QuickTip, 1),
+                        (false, Mode::Files) => (Msg::List, Msg::ListTip, 2),
+                        (true, Mode::Quick) => (Msg::Bottom, Msg::BottomTip, 3),
+                        (true, Mode::Files) => (Msg::Side, Msg::SideTip, 4),
+                    };
+                    let target = Target::Choice(attached, mode);
+                    let (_, r) = ui
+                        .column()
+                        .w_fill()
+                        .h_fill()
+                        .p(d.frame.fit(9, 16))
+                        .gap(d.frame.fit(5, 8))
+                        .rounded(style::PANEL_RADIUS)
+                        .bg(color(if selected { SOFT } else { WHITE }))
+                        .border(border, color(if selected { BLUE } else { style::LINE }))
+                        .hover(|s| s.border(border, color(BLUE)))
+                        .children_with_response(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .h(preview)
+                                .items_center()
+                                .justify_center()
+                                .rounded(style::RADIUS)
+                                .bg(color(if selected { style::SELECTED } else { TINT }))
+                                .children(|ui| {
+                                    ui.custom_area(tag, 232, preview)
+                                        .pointer_events_none()
+                                        .revision(tag as u64);
+                                });
+                            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                ev.response(
+                                    ui.radio(&mut choice, mode, "")
+                                        .aria_label(name.text())
+                                        .response(),
+                                    target,
+                                );
+                                style::label(ui, name.text()).truncate().w_fill();
                             });
-                        ev.response(ui.radio(&mut choice, mode, name.text()).response(), target);
-                        caption(ui, desc.text());
-                    });
-                ev.response(r, target);
-            }
-        });
+                            caption(ui, desc.text());
+                        });
+                    ev.response(r, target);
+                }
+            });
     }
 }
 
@@ -84,9 +96,7 @@ pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 .h(d.frame.fit(38, 54))
                 .items_center()
                 .children(|ui| {
-                    ui.text(Msg::FileBehavior.text())
-                        .text_size(17)
-                        .font_semibold();
+                    style::heading(ui, Msg::FileBehavior.text());
                 });
         }
         let mut active = if i < 2 {
@@ -101,9 +111,16 @@ pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
             .items_center()
             .px(14)
             .gap(10)
-            .rounded(9)
+            .rounded(style::PANEL_RADIUS)
             .bg(color(if active { SOFT } else { WHITE }))
-            .border(1, color(if active || d.focus == i { BLUE } else { LINE }))
+            .border(
+                1,
+                color(if active || d.focus == i {
+                    BLUE
+                } else {
+                    style::LINE
+                }),
+            )
             .hover(|s| s.border(1, color(BLUE)))
             .children_with_response(|ui| {
                 ev.response(
