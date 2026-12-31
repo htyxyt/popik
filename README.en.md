@@ -24,7 +24,7 @@
 
 **Popik** takes its name from **pop** and **pick**. Pop up the search box, type a few letters and pick a file. When you need the same file as an attachment, you can search right in the file dialog.
 
-Built with Rust, [CPUI](https://github.com/DEEIX-AI/cpui) and Win32, Popik runs from a **single EXE** on a standard Windows account. No installer, elevation, system service or separate search engine is required. Search and indexing work offline. The interface supports English and Simplified Chinese. [MIT license](LICENSE).
+Built with Rust, [CPUI](https://github.com/DEEIX-AI/cpui) and Win32, Popik runs from a **single EXE** on a standard Windows account. No installer, elevation, system service or separate search engine is required. Search and indexing work offline. The interface supports English and Simplified Chinese. [MITNC-1.0 license](LICENSE).
 
 Popik supports [13 file managers](FILE_MANAGERS.md). In a [test with one million synthetic entries](#performance), main search opened in **2.59 ms** at the median.
 
@@ -288,4 +288,4 @@ Priorities include fast wake-up after idle periods, shorter indexing times, resp
 
 Thanks to [Everything](https://www.voidtools.com/), [Listary](https://www.listary.com/), [WinShun](https://github.com/LingCore/WinShun), [Lertaro](https://github.com/Lertaro/Lertaro) and [SpaceKnife](https://github.com/DuskXi/SpaceKnife) for inspiration.
 
-The [MIT license](LICENSE) permits commercial use, modification and redistribution with the required copyright and license notices. See [third-party notices](THIRD_PARTY_NOTICES.txt).
+The [MITNC-1.0 license](LICENSE) permits commercial use, modification and redistribution by eligible users, but grants no rights to Anthropic and other excluded parties defined in the license. See the license for its terms and the [third-party notices](THIRD_PARTY_NOTICES.txt) for dependency licenses and attribution.

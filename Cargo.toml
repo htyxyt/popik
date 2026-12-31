@@ -1,7 +1,7 @@
 [package]
 name = "popik"
 version = "0.5.1"
-license = "MIT"
+license-file = "LICENSE"
 repository = "https://github.com/htyxyt/popik"
 description = "Portable file search and file dialog navigation for Windows"
 edition = "2024"

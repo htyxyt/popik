@@ -24,7 +24,7 @@
 
 **Popik** 取自 **pop**（弹出）和 **pick**（挑选）。想找一份表格时，弹出搜索框，输入几个字，选中就能打开。要把它作为附件发出去，也可以直接在文件对话框里搜。
 
-Popik 使用 Rust、[CPUI](https://github.com/DEEIX-AI/cpui) 和 Win32 开发，**单个 EXE 即可运行**。无需安装、管理员权限、系统服务或其他搜索引擎。搜索和索引都在本机完成，支持简体中文和英文，采用 [MIT 许可](LICENSE)。
+Popik 使用 Rust、[CPUI](https://github.com/DEEIX-AI/cpui) 和 Win32 开发，**单个 EXE 即可运行**。无需安装、管理员权限、系统服务或其他搜索引擎。搜索和索引都在本机完成，支持简体中文和英文，采用 [MITNC-1.0 许可](LICENSE)。
 
 Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [100 万条合成记录的测试](#性能实测)中，唤起主窗口的中位耗时为 **2.59 ms**。
 
@@ -291,4 +291,4 @@ cargo rustc --release --locked --bin popik -- -C target-feature=+crt-static
 
 感谢 [Everything](https://www.voidtools.com/)、[Listary](https://www.listary.com/)、[WinShun](https://github.com/LingCore/WinShun)、[Lertaro](https://github.com/Lertaro/Lertaro) 和 [SpaceKnife](https://github.com/DuskXi/SpaceKnife) 带来的启发。
 
-Popik 采用 [MIT 许可证](LICENSE)，允许商用、修改和再分发，请保留版权与许可声明。依赖的许可及署名见 [第三方声明](THIRD_PARTY_NOTICES.txt)。
+Popik 采用 [MITNC-1.0 许可证](LICENSE)。该许可允许符合条件的使用者商用、修改和再分发，但不向 Anthropic 及许可中定义的其他排除方授予权利；具体条件以许可证为准。依赖的许可及署名见 [第三方声明](THIRD_PARTY_NOTICES.txt)。
