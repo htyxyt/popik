@@ -85,74 +85,6 @@ pub unsafe fn request(h: HWND) {
     });
 }
 
-struct Menu<'a> {
-    rows: &'a Items,
-    dpi: i32,
-    width: i32,
-    surface: RefCell<Option<Box<Surface>>>,
-}
-// The subclass is removed before the stack-owned menu and its rows expire.
-// The disabled header occupies position zero in this local menu.
-unsafe extern "system" fn shortcut(
-    h: HWND,
-    msg: u32,
-    w: usize,
-    l: isize,
-    _: usize,
-    data: usize,
-) -> isize {
-    let menu = &*(data as *const Menu<'_>);
-    let count = menu.rows.len();
-    if msg == WM_MEASUREITEM && w == 0 && l != 0 {
-        let m = &mut *(l as *mut MEASUREITEMSTRUCT);
-        if m.CtlType == ODT_MENU {
-            m.itemHeight = ((if m.itemID == 0 { 36 } else { 56 }) * menu.dpi / 96) as u32;
-            m.itemWidth = menu.width as u32;
-            return 1;
-        }
-    }
-    if msg == WM_DRAWITEM && w == 0 && l != 0 {
-        let d = &*(l as *const DRAWITEMSTRUCT);
-        let i = d.itemID as usize;
-        if d.CtlType == ODT_MENU && i <= count {
-            let path = if i == 0 {
-                None
-            } else {
-                Some(menu.rows[i - 1].1.to_string_lossy())
-            };
-            let title = if i > 0 {
-                &menu.rows[i - 1].0
-            } else if count == 0 {
-                crate::i18n::Msg::NoFolders.text()
-            } else {
-                crate::i18n::Msg::Jump.text()
-            };
-            let mut row = render::PlaceRow {
-                title: title.to_owned(),
-                path: path.map(|s| s.into_owned()),
-                selected: d.itemState & ODS_SELECTED != 0,
-                number: i,
-            };
-            if Surface::present(
-                &mut menu.surface.borrow_mut(),
-                d.hDC,
-                d.rcItem,
-                menu.dpi as f32 / 96.,
-                &mut row,
-            ) {
-                return 1;
-            }
-        }
-    }
-    if msg == WM_MENUCHAR {
-        let key = w & 0xffff;
-        if (49..=57).contains(&key) && key - 48 <= count {
-            return ((MNC_EXECUTE as isize) << 16) | (key - 48) as isize;
-        }
-    }
-    DefSubclassProc(h, msg, w, l)
-}
-
 pub unsafe fn show(h: HWND) {
     let Some((p, settings, rows)) = ui(|u| {
         let ready = u.manual.loading.as_ref()?.try_recv().ok()?;
@@ -168,21 +100,18 @@ pub unsafe fn show(h: HWND) {
     if GetWindowRect(p.hwnd(), &mut rect) == 0 {
         return;
     }
-    let menu = CreatePopupMenu();
-    if menu.is_null() {
-        return;
-    }
     let title = if rows.is_empty() {
         crate::i18n::Msg::NoFolders
     } else {
         crate::i18n::Msg::Jump
     };
-    AppendMenuW(menu, MF_DISABLED, 0, wide(title.text()).as_ptr());
+    let mut choices = vec![popup::Row::place(title.text(), None, 0)];
     for (i, (label, path)) in rows.iter().enumerate() {
-        let text = format!("{label}\t{}", path.display())
-            .replace('&', "&&")
-            .replace(['\n', '\r'], " ");
-        AppendMenuW(menu, 0, i + 1, wide(&text).as_ptr());
+        choices.push(popup::Row::place(
+            label,
+            Some(path.to_string_lossy().into_owned()),
+            i + 1,
+        ));
     }
     // A local menu owner also works when the search companion is disabled.
     // Never use a foreign HWND as the owner of a popup menu.
@@ -220,65 +149,29 @@ pub unsafe fn show(h: HWND) {
     );
     let mut action = 0;
     if !owner.is_null() {
-        let mut mi = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as _,
-            ..Default::default()
-        };
-        let mut width = (456 * d / 96).min((bar.right - bar.left - 6 * gap).max(1));
-        if GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mut mi) != 0 {
-            width = width.min((mi.rcWork.right - mi.rcWork.left - 64).max(1));
-        }
-        let context = Menu {
-            rows: &rows,
-            dpi: d,
-            width,
-            surface: RefCell::new(None),
-        };
-        if SetWindowSubclass(owner, Some(shortcut), 1, (&raw const context) as usize) != 0
-            && attached
-        {
-            for i in 0..=rows.len() {
-                let info = MENUITEMINFOW {
-                    cbSize: size_of::<MENUITEMINFOW>() as _,
-                    fMask: MIIM_FTYPE,
-                    fType: MFT_OWNERDRAW,
-                    ..Default::default()
-                };
-                SetMenuItemInfoW(menu, i as _, 1, &info);
-            }
-        }
-        SetForegroundWindow(owner);
-        action = if attached {
-            let params = TPMPARAMS {
-                cbSize: size_of::<TPMPARAMS>() as _,
-                rcExclude: bar,
-            };
-            TrackPopupMenuEx(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_VERTICAL | TPM_WORKAREA,
-                x,
-                y,
-                owner,
-                &params,
-            )
+        let width = if attached {
+            ((bar.right - bar.left - 2 * gap) * 96 / d).clamp(240, 456)
         } else {
-            TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                x,
-                y,
-                0,
-                owner,
-                null_mut(),
-            )
+            456
         };
+        SetForegroundWindow(owner);
+        action = popup::track(
+            owner,
+            popup::Anchor {
+                at: POINT { x, y },
+                above: if attached { bar.top } else { y },
+                width,
+                dpi: d,
+            },
+            choices,
+            Vec::new(),
+            false,
+        );
         if GetForegroundWindow() == owner && p.valid() {
             SetForegroundWindow(p.hwnd());
         }
-        RemoveWindowSubclass(owner, Some(shortcut), 1);
         DestroyWindow(owner);
     }
-    DestroyMenu(menu);
     ui(|u| u.picking = false);
     if action > 0
         && let Some((_, path)) = rows.get(action as usize - 1)

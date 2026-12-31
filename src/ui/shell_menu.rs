@@ -1,5 +1,5 @@
 //! The Shell owns the verb IDs and any cascades for one selected item.
-//! Load them only when Windows is about to open the More submenu.
+//! Resolve them when More opens, or earlier for commands pinned outside it.
 use super::*;
 use std::{
     cell::{Cell, OnceCell},
@@ -94,6 +94,23 @@ fn clean_label(s: &str) -> String {
         .replace('\0', "&")
         .trim()
         .to_owned()
+}
+pub(super) fn icon(verb: &str) -> cpui::IconName {
+    use cpui::IconName as I;
+    match verb {
+        "print" | "printto" => I::Printer,
+        "edit" => I::Edit,
+        "link" | "createshortcut" => I::Link,
+        "runas" | "runasuser" => I::Shield,
+        "cmd" | "powershell" | "windowsterminal" => I::Terminal,
+        "pintohome" | "pintostartscreen" | "taskbarpin" => I::Pin,
+        "unpinfromhome" | "unpinfromstart" | "taskbarunpin" => I::PinOff,
+        "share" | "modernsharing" | "sharing" => I::Share,
+        "sendto" => I::Send,
+        "restorepreviousversions" | "previousversions" => I::History,
+        "bluetooth" => I::Bluetooth,
+        _ => I::ExternalLink,
+    }
 }
 fn builtin(verb: &str) -> Option<i32> {
     Some(match verb {
@@ -256,7 +273,7 @@ impl ShellMenu {
             id: e.id,
             label: e.label,
             key: String::new(),
-            glyph: cpui::IconName::ExternalLink,
+            glyph: icon(verb),
             disabled: e.disabled,
         })
     }
@@ -357,17 +374,102 @@ impl ShellMenu {
         true
     }
 }
+// The original HMENUs live until the user chooses a command. Extensions
+// can populate cascades lazily based on their position in the parent.
 pub(super) unsafe fn forward(msg: u32, w: usize, l: isize) -> Option<isize> {
-    // A shell handler may send window messages synchronously. Hold no UI borrow.
     let shell = CURRENT.with(|c| c.borrow().clone())?;
-    if msg == WM_INITMENUPOPUP && w as HMENU == ui(|u| u.toolbar.root) {
-        return None;
-    }
     if msg == WM_INITMENUPOPUP && w == shell.menu as usize {
         shell.init();
     }
     shell.verbs.get()?.forward(msg, w, l)
 }
+fn mnemonic(label: &str) -> Option<char> {
+    let mut chars = label.split('\t').next()?.chars();
+    while let Some(c) = chars.next() {
+        if c == '&' {
+            let next = chars.next()?;
+            if next != '&' {
+                return Some(next.to_ascii_uppercase());
+            }
+        }
+    }
+    None
+}
+
+pub(super) unsafe fn rows(menu: HMENU, position: usize) -> Vec<popup::Row> {
+    use cpui::IconName as Icon;
+    forward(WM_INITMENUPOPUP, menu as usize, position as isize);
+    let mut rows = Vec::new();
+    let mut gap = 0;
+    for i in 0..GetMenuItemCount(menu) {
+        let mut buf = [0u16; 1024];
+        let mut info = MENUITEMINFOW {
+            cbSize: size_of::<MENUITEMINFOW>() as _,
+            fMask: MIIM_ID
+                | MIIM_STRING
+                | MIIM_STATE
+                | MIIM_BITMAP
+                | MIIM_DATA
+                | MIIM_FTYPE
+                | MIIM_SUBMENU,
+            dwTypeData: buf.as_mut_ptr(),
+            cch: buf.len() as _,
+            ..Default::default()
+        };
+        if GetMenuItemInfoW(menu, i as _, 1, &mut info) == 0 {
+            continue;
+        }
+        if info.fType & MFT_SEPARATOR != 0 {
+            if !rows.is_empty() {
+                gap = 8;
+            }
+            continue;
+        }
+        let text = String::from_utf16_lossy(&buf[..(info.cch as usize).min(buf.len())]);
+        let label = clean_label(&text);
+        let id = info.wID as i32;
+        let checked = info.fState & MFS_CHECKED != 0;
+        let glyph = if checked {
+            Icon::Check
+        } else if (2..=10).contains(&id) && info.hSubMenu.is_null() {
+            results::description(id).1
+        } else if !info.hSubMenu.is_null() {
+            Icon::FolderOpen
+        } else {
+            CURRENT.with(|c| {
+                let current = c.borrow();
+                current
+                    .as_ref()
+                    .and_then(|s| s.entries.get())
+                    .and_then(|list| list.iter().find(|e| e.id == id))
+                    .map_or(Icon::ExternalLink, |e| icon(&e.verb))
+            })
+        };
+        let custom = label.is_empty() && info.fType & MFT_OWNERDRAW != 0;
+        let mut row = popup::Row::command(results::MenuItem {
+            id,
+            label,
+            key: text
+                .split_once('\t')
+                .map(|s| s.1.to_owned())
+                .unwrap_or_default(),
+            glyph,
+            disabled: info.fState & MFS_DISABLED != 0 || info.hSubMenu.is_null() && id <= 0,
+        });
+        row.sub = info.hSubMenu;
+        row.position = i as usize;
+        row.gap = std::mem::take(&mut gap);
+        row.mnemonic = mnemonic(&text);
+        if custom {
+            row.owner_data = Some(info.dwItemData);
+        } else if !checked && info.hbmpItem as usize > 12 && info.hbmpItem as isize != -1 {
+            row.bitmap = info.hbmpItem;
+        }
+        rows.push(row);
+    }
+    rows
+}
+
 #[cfg(test)]
 pub(super) fn loaded() -> bool {
     CURRENT.with(|c| c.borrow().as_ref().is_some_and(|s| s.verbs.get().is_some()))
@@ -421,6 +523,7 @@ pub(super) unsafe fn verify_promotion(path: PathBuf) -> bool {
 fn shell_labels_and_canonical_match() {
     assert_eq!(clean_label("打开(&O)\tEnter"), "打开");
     assert_eq!(clean_label("&Copy && close"), "Copy & close");
+    assert_eq!(mnemonic("A && B (&x)\tCtrl+Y"), Some('X'));
     assert_eq!(builtin("copy"), Some(actions::COPY));
     assert_eq!(builtin("copyaspath"), Some(actions::PATH));
     assert_eq!(builtin("copyto"), None);

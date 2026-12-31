@@ -22,7 +22,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         47 => ui(|u| u.renaming.is_some()) as isize,
         66 => ui(|u| {
             let d = u.draft();
-            d.sample_type = Some(".txt".into());
+            d.sample_type = None;
             d.sample = [
                 "编辑",
                 "打印",
@@ -34,7 +34,15 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
             .iter()
             .enumerate()
             .map(|(i, t)| settings::MenuCommand::Windows {
-                verb: format!("example-{i}"),
+                verb: [
+                    "edit",
+                    "print",
+                    "bluetooth",
+                    "previousversions",
+                    "share",
+                    "link",
+                ][i]
+                    .into(),
                 label: t.to_string(),
             })
             .collect();
@@ -67,16 +75,32 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
             UpdateWindow(h);
             1
         }
+        70 => ui(|u| {
+            if u.draft().sampled {
+                u.draft().sample.len() as isize
+            } else {
+                -1
+            }
+        }),
+        71 => ui(|u| {
+            let d = u.draft();
+            let bytes = serde_json::to_vec(&d.data.result_menu).unwrap();
+            let saved: settings::ResultMenu = serde_json::from_slice(&bytes).unwrap();
+            (saved.valid()
+                && saved.0.len() == settings::ResultMenu::default().0.len() + 1
+                && saved.0[0] == (d.sample[0].clone(), settings::Placement::Top))
+                as isize
+        }),
         68 => shell_menu::verify_mapping() as isize,
         69 => shell_menu::verify_promotion(ui(|u| u.config.clone())) as isize,
         60 => shell_menu::loaded() as isize,
-        61 => ui(|u| u.toolbar.selected as isize),
-        62 => ui(|u| u.toolbar.index as isize),
+        61 => popup::inspect(false),
+        62 => popup::inspect(true),
         63 => ui(|u| match u.draft().data.result_menu.0[0].0 {
             settings::MenuCommand::Builtin(id) => id as isize,
             _ => -1,
         }),
-        50 => ui(|u| u.surface.is_some() || u.menu_surface.is_some()) as isize,
+        50 => ui(|u| u.surface.is_some()) as isize,
         52 => scroll_sample(h) as isize,
         53 => ui(|u| u.widgets.select_open.is_some() as isize),
         54 => ui(|u| u.draft().data.search_min_bytes as isize),
@@ -464,7 +488,8 @@ fn attached_picker() {
                 pid == std::process::id()
             });
             wait(|| in_menu(owner));
-            let popup = FindWindowW(w!("#32768"), null_mut());
+            let popup = FindWindowW(popup::CLASS, w!("Popik.Menu"));
+            assert_eq!(GetClassLongW(popup, GCL_STYLE) & CS_DROPSHADOW, 0);
             let menu = rect(popup);
             let bar = rect(h);
             println!(
@@ -543,8 +568,15 @@ fn attached_picker() {
 unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
     let (edit, prefs) = ui(|u| (u.edit, u.preferences.is_some()));
     let mut bounds = RECT::default();
-    let menu = if index == 29 {
-        let window = FindWindowW(w!("#32768"), null_mut());
+    let menu = if matches!(index, 29 | 35) {
+        let window = FindWindowW(
+            popup::CLASS,
+            if index == 35 {
+                w!("Popik.Submenu")
+            } else {
+                w!("Popik.Menu")
+            },
+        );
         if crate::providers::owner(window) != Some(std::process::id()) {
             return Err(std::io::Error::other("no local menu"));
         }
@@ -675,6 +707,7 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "menu-settings",
         "compact",
         "compact-index",
+        "shell-popup",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -703,14 +736,11 @@ unsafe fn scaled_window(h: HWND) {
     }
 }
 unsafe fn in_menu(h: HWND) -> bool {
-    let mut info = GUITHREADINFO {
-        cbSize: size_of::<GUITHREADINFO>() as _,
-        ..Default::default()
-    };
-    GetGUIThreadInfo(GetWindowThreadProcessId(h, null_mut()), &mut info) != 0
-        && info.flags & GUI_INMENUMODE != 0
+    let popup = FindWindowW(popup::CLASS, w!("Popik.Menu"));
+    !popup.is_null()
+        && IsWindowVisible(popup) != 0
+        && GetWindowThreadProcessId(popup, null_mut()) == GetWindowThreadProcessId(h, null_mut())
 }
-// Check the visible native popup, including any adjustment Windows makes at a screen edge.
 unsafe fn check_menu_position(h: HWND, edit: HWND, top: i32, height: i32) {
     let mut origin = POINT::default();
     assert_ne!(ClientToScreen(h, &mut origin), 0);
@@ -722,7 +752,7 @@ unsafe fn check_menu_position(h: HWND, edit: HWND, top: i32, height: i32) {
     PostMessageW(edit, WM_KEYDOWN, VK_RIGHT as usize, 1);
     let mut menu = RECT::default();
     wait(|| {
-        let popup = FindWindowW(w!("#32768"), null_mut());
+        let popup = FindWindowW(popup::CLASS, w!("Popik.Menu"));
         in_menu(h)
             && IsWindowVisible(popup) != 0
             && crate::providers::owner(popup) == Some(std::process::id())
@@ -1053,6 +1083,13 @@ fn search_window() {
                 menu_key(VK_RIGHT);
                 wait(|| get(60) == 1);
                 assert_eq!(get(68), 1);
+                let child = || FindWindowW(popup::CLASS, w!("Popik.Submenu"));
+                wait(|| IsWindowVisible(child()) != 0);
+                assert_eq!(GetClassLongW(child(), GCL_STYLE) & CS_DROPSHADOW, 0);
+                if std::env::var_os("POPIK_MENU_INSPECT").is_some() {
+                    snap(35);
+                }
+
                 menu_key(VK_ESCAPE);
                 thread::sleep(Duration::from_millis(80));
                 assert!(in_menu(h));
@@ -1060,6 +1097,22 @@ fn search_window() {
                 wait(|| !in_menu(h));
                 assert_ne!(IsWindowVisible(h), 0);
                 assert_eq!(get(69), 1);
+                // Drive hover, cascading and toolbar clicks through the root capture.
+                menu_key(VK_RIGHT);
+                wait(|| in_menu(h));
+                let root = FindWindowW(popup::CLASS, w!("Popik.Menu"));
+                assert_eq!(GetClassLongW(root, GCL_STYLE) & CS_DROPSHADOW, 0);
+                let mut client = RECT::default();
+                GetClientRect(root, &mut client);
+                let pt = |x: i32, y: i32| ((y << 16) | x) as isize;
+                PostMessageW(root, WM_MOUSEMOVE, 0, pt(px(80), client.bottom - px(18)));
+                wait(|| IsWindowVisible(child()) != 0);
+                let copy = pt(px(118), px(26));
+                PostMessageW(root, WM_MOUSEMOVE, 0, copy);
+                wait(|| child().is_null());
+                PostMessageW(root, WM_LBUTTONDOWN, 1, copy);
+                PostMessageW(root, WM_LBUTTONUP, 0, copy);
+                wait(|| !in_menu(h) && MENU_RESULT.load(Ordering::SeqCst) == actions::COPY);
                 assert_eq!(get(14), 109);
                 check_menu_position(h, edit, HEAD + 7 * ITEM, ITEM);
                 PostMessageW(edit, WM_KEYDOWN, VK_UP as usize, 1);
@@ -1094,13 +1147,9 @@ fn search_window() {
                 assert_eq!(get(4), 1);
                 let tab = |p: Page| click(69, p.y() + 20);
                 tab(Page::Menu);
-                get(66);
-                get(21);
-                snap(32);
-                SendMessageW(h, INSPECT, 64, 1);
-                snap(33);
-                SendMessageW(h, INSPECT, 64, 0);
-                assert_eq!(get(63), 4);
+                wait(|| get(70) >= 0);
+                assert!(get(70) > 0, "Windows commands should load without a picker");
+                println!("automatic Windows commands={}", get(70));
                 let drag = |x: i32, y: i32, to_x: i32, to_y: i32| {
                     let coords = |x, y| ((px(y) << 16) | px(x)) as isize;
                     SendMessageW(h, WM_LBUTTONDOWN, 1, coords(x, y));
@@ -1112,9 +1161,21 @@ fn search_window() {
                     SendMessageW(h, WM_LBUTTONUP, 0, coords(to_x, to_y));
                     get(21);
                 };
+                get(21);
+                drag(686, 169, 266, 177);
+                assert_eq!(get(71), 1, "persist only the moved Windows command");
+                click(320, 622);
+                assert_eq!(get(63), 4);
+                get(66);
+                get(21);
+                snap(32);
+                SendMessageW(h, INSPECT, 64, 1);
+                snap(33);
+                SendMessageW(h, INSPECT, 64, 0);
+                assert_eq!(get(63), 4);
                 drag(290, 180, 742, 335);
                 assert_eq!(get(63), 5);
-                drag(686, 211, 266, 177);
+                drag(686, 169, 266, 177);
                 assert_eq!(get(63), -1);
                 drag(289, 180, 405, 180);
                 assert_eq!(get(63), 5);
@@ -1411,7 +1472,7 @@ fn search_window() {
                 SendMessageW(edit, WM_SETTEXT, 0, w!("汇总 实验 .xls") as isize);
                 wait(|| get(2) == 1);
                 assert_eq!(get(5), resized);
-                // The first Escape goes to the active native menu. A second,
+                // The first Escape goes to the active popup. A second,
                 // independent key press goes to the popup.
                 let end = GetWindowTextLengthW(edit);
                 SendMessageW(edit, EM_SETSEL, end as usize, end as isize);

@@ -6,6 +6,7 @@ mod gui_tests;
 mod layout;
 mod licenses;
 mod manual;
+mod popup;
 mod preferences;
 mod prompt;
 use preferences::Draft;
@@ -83,9 +84,6 @@ struct Ui {
     hover: Target,
     widgets: render::Interaction,
     surface: Option<Box<Surface>>,
-    menu_surface: Option<Box<Surface>>,
-    menu_items: Vec<results::MenuItem>,
-    toolbar: results::Toolbar,
     available: (i32, i32),
     file_size: (i32, i32),
     file_window: FileWindow,
@@ -189,6 +187,7 @@ unsafe fn frame(h: HWND) {
         );
     }
     EndPaint(h, &ps);
+    preferences::load_commands(h);
     let redraw = ui(|u| {
         let mut moved = false;
         if let Some(offset) = u.widgets.offset.take() {
@@ -386,7 +385,6 @@ unsafe fn hide(h: HWND) {
         u.feedback = None;
         u.surface = None;
         u.widgets = Default::default();
-        u.menu_surface = None;
         u.file_window = u.shared.read().unwrap().file_window;
         // The next wake always starts empty. Discard the hidden session now
         // so file notifications won't keep rerunning the previous search.
@@ -1100,54 +1098,6 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     match msg {
         #[cfg(test)]
         gui_tests::INSPECT => return gui_tests::inspect(h, w, l),
-        WM_MENUSELECT => ui(|u| {
-            u.toolbar.selected = l as HMENU == u.toolbar.root
-                && (w >> 16) & MF_POPUP as usize == 0
-                && (w & 0xffff) as i32 == results::BAR_ID;
-        }),
-        WM_INITMENUPOPUP | WM_UNINITMENUPOPUP | WM_MENUCHAR => {
-            if msg != WM_MENUCHAR {
-                ui(|u| {
-                    if w as HMENU == u.toolbar.more {
-                        u.toolbar.expanded = msg == WM_INITMENUPOPUP;
-                    }
-                });
-            }
-            if let Some(r) = shell_menu::forward(msg, w, l) {
-                return r;
-            }
-            return DefWindowProcW(h, msg, w, l);
-        }
-        WM_MEASUREITEM if w == 0 && l != 0 => {
-            let m = &mut *(l as *mut MEASUREITEMSTRUCT);
-            if m.CtlType == ODT_MENU
-                && ui(|u| u.menu_items.iter().any(|row| row.id as u32 == m.itemID))
-            {
-                m.itemWidth = px(if crate::i18n::current() == crate::i18n::Language::En {
-                    355
-                } else {
-                    298
-                }) as _;
-                m.itemHeight = px(if m.itemID == results::BAR_ID as u32 {
-                    results::BAR_HEIGHT
-                } else {
-                    34 + results::group_gap(m.itemID as i32)
-                }) as _;
-                return 1;
-            }
-            if let Some(r) = shell_menu::forward(msg, w, l) {
-                return r;
-            }
-        }
-        WM_DRAWITEM if w == 0 && l != 0 => {
-            let draw = &*(l as *const DRAWITEMSTRUCT);
-            if draw.CtlType == ODT_MENU && ui(|u| u.draw_menu(draw)) {
-                return 1;
-            }
-            if let Some(r) = shell_menu::forward(msg, w, l) {
-                return r;
-            }
-        }
         shelf::LOADED => shelf::loaded(h),
         companion::CHECK => {
             if let Some(latest) = ui(|u| u.detected.try_iter().last()) {
@@ -1156,6 +1106,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             }
         }
         manual::READY => manual::show(h),
+        preferences::COMMANDS_READY => preferences::commands_ready(h),
         WM_HOTKEY if w == manual::HOTKEY => manual::request(h),
         companion::FINISHED => companion::finish(h, w, l != 0),
         WM_TIMER if w == FEEDBACK => {
@@ -1623,9 +1574,6 @@ unsafe fn run(config: std::path::PathBuf) {
         hover: Target::None,
         widgets: Default::default(),
         surface: None,
-        menu_surface: None,
-        menu_items: Vec::new(),
-        toolbar: Default::default(),
         available: (0, 0),
         file_size: (980, 650),
         file_window: shared.read().unwrap().file_window,

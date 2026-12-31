@@ -72,7 +72,7 @@ You can also type directly below the dialog. Here, pinyin initials, a file exten
 > [!IMPORTANT]
 > Pressing `Enter` on a file in the companion submits it to the application's Open dialog. **The app may immediately send or upload the file.** Press `Ctrl + Enter` to go to the folder without submitting. In Save As and unconfirmed dialogs, Popik only navigates.
 
-`Ctrl + G` shows source names and paths, merging duplicate folders. With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same shortcut opens a native Windows menu. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
+`Ctrl + G` shows source names and paths, merging duplicate folders. With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
 
 <details>
 <summary>13 supported file managers and tab support</summary>
@@ -124,7 +124,9 @@ Right-click a result to open its menu at the pointer. Press `→` at the end of 
 
 In **Settings → Context menu**, drag commands between sections or reorder them within a section, then select **Save**. The top row holds four commands. Adding a fifth moves the previous last command to the main list. Open stays first in the list. You can also select a command with the arrow keys, use `Ctrl + ↑ / ↓` to reorder it and press Space to change sections.
 
-Choose a sample file or folder to see which Windows commands you can drag out of **More options**. Popik reads the menu without running a command or saving the sample path in settings. Commands identified in the outer menu disappear from More options. Submenus and extensions without a unique command identifier stay in the Windows menu. The available commands depend on the selected item.
+**More options** automatically lists Windows commands you can drag to the left. Popik checks the menus for a text file, a folder and its own EXE. To add commands for another file type or folder, choose **From file…** or **From folder…**. Popik reads the menu without running commands or saving the selected path in settings.
+
+The main menu and its submenus have a thin border and no shadow. Available commands depend on the selected result. Commands moved to the outer menu disappear from More options. Only enabled top-level commands with a unique identifier can be moved. Submenus and other extensions remain available in More options.
 
 <details>
 <summary>Result menu</summary>
@@ -278,7 +280,7 @@ Hiding the window releases drawing resources while keeping the index in memory. 
 
 ## Build and architecture
 
-Use stable Rust for Windows x64 MSVC, Visual Studio C++ Build Tools and the Windows SDK. [CPUI](https://github.com/DEEIX-AI/cpui) renders [main and companion search](src/ui/render/search_view.rs), [settings](src/ui/render/options.rs), [result menu rows](src/ui/render/surface.rs) and [confirmation dialogs](src/ui/prompt.rs) on the CPU. The interface uses CPUI layouts, virtual lists, buttons, switches, radio buttons, drop-downs, number and time inputs, [drag and drop](src/ui/render/menu_editor.rs) and Windows system fonts. Win32 handles windows and focus, native text inputs, IME, menu navigation, [Windows Shell extensions](src/ui/shell_menu.rs), the system tray and global shortcuts. Popik allocates drawing buffers on first paint and releases them when the window hides.
+Use stable Rust for Windows x64 MSVC, Visual Studio C++ Build Tools and the Windows SDK. [CPUI](https://github.com/DEEIX-AI/cpui) renders [main and companion search](src/ui/render/search_view.rs), [settings](src/ui/render/options.rs), [result menus, submenus and the folder picker menu](src/ui/popup.rs) and [confirmation dialogs](src/ui/prompt.rs) on the CPU. The interface uses CPUI layouts, virtual lists, buttons, switches, radio buttons, drop-downs, number and time inputs, [drag and drop](src/ui/render/menu_editor.rs) and Windows system fonts. Win32 handles windows and focus, native text inputs, IME, [Windows Shell extensions](src/ui/shell_menu.rs), the system tray and global shortcuts. Popik allocates drawing buffers on first paint and releases them when the window hides.
 
 ```powershell
 cargo test --release --locked

@@ -4,7 +4,7 @@ mod search_view;
 mod surface;
 use crate::i18n::Msg;
 use cpui::{IconName as Icon, Response, Ui as View};
-pub(super) use surface::Interaction;
+pub(super) use surface::{Interaction, menu_row};
 fn color(value: u32) -> Color {
     Color::hex(value)
 }
@@ -82,7 +82,6 @@ pub(super) struct PlaceRow {
     pub selected: bool,
     pub number: usize,
 }
-impl Present for PlaceRow {}
 impl cpui::App for PlaceRow {
     fn ui(&mut self, ui: &mut View<'_>) {
         ui.row()

@@ -45,85 +45,6 @@ pub(super) fn description(id: i32) -> (crate::i18n::Msg, cpui::IconName) {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Toolbar {
-    pub buttons: Vec<MenuItem>,
-    pub index: usize,
-    pub selected: bool,
-    pub root: HMENU,
-    pub more: HMENU,
-    pub expanded: bool,
-}
-impl Toolbar {
-    fn choose(&self) -> i32 {
-        self.buttons
-            .get(self.index)
-            .filter(|v| !v.disabled)
-            .map_or(0, |v| v.id)
-    }
-}
-unsafe fn bar_input(msg: &MSG) -> bool {
-    let (root, count, selected, old) = ui(|u| {
-        let bar = &u.toolbar;
-        (bar.root, bar.buttons.len(), bar.selected, bar.index)
-    });
-    if count == 0 || root.is_null() {
-        return false;
-    }
-    let mut rect = RECT::default();
-    if GetMenuItemRect(null_mut(), root, 0, &mut rect) == 0 || rect.right <= rect.left {
-        return false;
-    }
-    let keyboard = msg.message == WM_KEYDOWN;
-    let next = if keyboard {
-        if !selected {
-            return false;
-        }
-        match msg.wParam as u16 {
-            VK_LEFT if old > 0 => old - 1,
-            VK_RIGHT => (old + 1) % count,
-            _ => return false,
-        }
-    } else {
-        let p = msg.pt;
-        if p.x < rect.left || p.x >= rect.right || p.y < rect.top || p.y >= rect.bottom {
-            return false;
-        }
-        ((p.x - rect.left) as usize * count) / (rect.right - rect.left) as usize
-    };
-    if next != old {
-        ui(|u| u.toolbar.index = next);
-        if selected {
-            let popup = WindowFromPoint(POINT {
-                x: rect.left + 1,
-                y: rect.top + 1,
-            });
-            if !popup.is_null() && crate::providers::owner(popup) == Some(std::process::id()) {
-                InvalidateRect(popup, null_mut(), 0);
-            }
-        }
-    }
-    keyboard
-}
-
-unsafe extern "system" fn menu_filter(code: i32, w: usize, l: isize) -> isize {
-    if code == MSGF_MENU as i32 && l != 0 && !ui(|u| u.toolbar.expanded) {
-        let msg = &*(l as *const MSG);
-        if matches!(
-            msg.message,
-            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_KEYDOWN
-        ) && bar_input(msg)
-        {
-            return 1;
-        }
-        if msg.message == WM_KEYDOWN && matches!(msg.wParam as u16, VK_LEFT | VK_ESCAPE) {
-            EndMenu();
-            return 1;
-        }
-    }
-    CallNextHookEx(null_mut(), code, w, l)
-}
-
 pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) {
     let Some(path) = ui(|u| {
         let path = u.hits.get(index)?;
@@ -133,10 +54,6 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) 
         return;
     };
     InvalidateRect(h, null_mut(), 0);
-    let menu = CreatePopupMenu();
-    if menu.is_null() {
-        return;
-    }
     let attached = ui(|u| u.dock.as_ref().map(|d| d.picker));
     use crate::i18n::Msg;
     use cpui::IconName as Icon;
@@ -250,8 +167,7 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) 
             }
         }
     }
-    let has_bar = !buttons.is_empty();
-    if has_bar {
+    if !buttons.is_empty() {
         items.insert(
             0,
             MenuItem {
@@ -273,102 +189,55 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) 
             disabled: false,
         });
     }
-    if items.is_empty() {
-        DestroyMenu(menu);
-        return;
-    }
-    let skip_bar = has_bar && items.len() > 1;
-    ui(|u| {
-        u.menu_items = items.clone();
-        u.toolbar = Toolbar {
-            buttons,
-            root: menu,
-            more,
-            ..Default::default()
-        };
-    });
-    for item in &items {
-        let mut label = wide(&item.label.replace('&', "&&"));
-        let info = MENUITEMINFOW {
-            cbSize: size_of::<MENUITEMINFOW>() as _,
-            hSubMenu: if item.id == MORE { more } else { null_mut() },
-            fMask: (if item.id == MORE { MIIM_SUBMENU } else { 0 })
-                | MIIM_ID
-                | MIIM_FTYPE
-                | MIIM_STATE
-                | MIIM_STRING,
-            fType: MFT_OWNERDRAW,
-            fState: if item.disabled {
-                MFS_DISABLED
-            } else {
-                MFS_ENABLED
-            },
-            wID: item.id as _,
-            dwTypeData: label.as_mut_ptr(),
-            ..Default::default()
-        };
-        if InsertMenuItemW(menu, u32::MAX, 1, &info) == 0 && item.id == MORE {
-            DestroyMenu(more);
-        }
-    }
-    if let Some(s) = &shell {
-        s.attach();
-    }
-    let filter = SetWindowsHookExW(
-        WH_MSGFILTER,
-        Some(menu_filter),
-        null_mut(),
-        windows_sys::Win32::System::Threading::GetCurrentThreadId(),
-    );
-    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
-    let action = if let Some(at) = pointer {
-        TrackPopupMenu(menu, flags, at.x, at.y, 0, h, null_mut())
+    let (at, above) = if let Some(at) = pointer {
+        (at, at.y)
     } else {
-        // Exclude the entire visible row. With just the lower edge as a point,
-        // Windows flips the popup over the filename when it runs out of space.
         let (layout, row) = ui(|u| (u.layout, u.row(index).saturating_sub(u.offset)));
         let top = layout.top + row as i32 * layout.row;
         let mut origin = POINT::default();
         ClientToScreen(h, &mut origin);
-        let row = RECT {
-            left: origin.x,
-            right: origin.x + px(layout.width),
-            top: origin.y + px(top - 2),
-            bottom: origin.y + px(top + layout.row + 2),
-        };
-        let params = TPMPARAMS {
-            cbSize: size_of::<TPMPARAMS>() as u32,
-            rcExclude: row,
-        };
-        PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 1);
-        if skip_bar {
-            PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 1);
-        }
-        TrackPopupMenuEx(
-            menu,
-            flags | TPM_VERTICAL | TPM_WORKAREA,
-            origin.x + px(56),
-            row.bottom,
-            h,
-            &params,
+        (
+            POINT {
+                x: origin.x + px(56),
+                y: origin.y + px(top + layout.row + 2),
+            },
+            origin.y + px(top - 2),
         )
     };
-    if !filter.is_null() {
-        UnhookWindowsHookEx(filter);
+    let rows = items
+        .into_iter()
+        .map(|item| {
+            let mut row = popup::Row::command(item);
+            if row.item.id == MORE {
+                row.sub = more;
+            }
+            row
+        })
+        .collect();
+    if let Some(s) = &shell {
+        s.attach();
     }
+    let width = if crate::i18n::current() == crate::i18n::Language::En {
+        366
+    } else {
+        312
+    };
+    let action = popup::track(
+        h,
+        popup::Anchor {
+            at,
+            above,
+            width,
+            dpi: dpi(),
+        },
+        rows,
+        buttons,
+        pointer.is_none(),
+    );
     shell_menu::ShellMenu::detach();
-    let action = ui(|u| {
-        let action = if action == BAR_ID {
-            u.toolbar.choose()
-        } else {
-            action
-        };
-        u.toolbar = Default::default();
-        u.menu_items.clear();
-        u.menu_surface = None;
-        action
-    });
-    DestroyMenu(menu);
+    if !more.is_null() {
+        DestroyMenu(more);
+    }
     #[cfg(test)]
     if pointer.is_none() {
         super::gui_tests::MENU_RESULT.store(action, Ordering::SeqCst);

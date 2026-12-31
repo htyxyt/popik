@@ -118,10 +118,11 @@ catalog! {
     MenuHint => "拖动操作可分区或排序。置顶最多 4 项，超出时末项移入普通区。", "Drag to move or reorder. A fifth pin moves the last one to the list.";
     QuickBar => "常用置顶", "Pinned";
     MenuList => "普通外部", "Main menu";
-    SampleFile => "选择示例文件", "Sample file";
-    SampleDir => "选择示例文件夹", "Sample folder";
-    SampleTip => "选择文件或文件夹，查看可移出的 Windows 命令。不会执行任何操作。", "Choose a file or folder to see its available Windows commands. No command runs.";
-    NativeTip => "其余 Windows 命令按所选项目自动显示。", "Other Windows commands depend on the selected item.";
+    SampleFile => "从文件补充…", "From file…";
+    SampleDir => "从文件夹补充…", "From folder…";
+    SampleTip => "正在读取 Windows 菜单…", "Reading Windows commands…";
+    NativeTip => "可将命令拖到左侧。实际菜单随文件类型变化。", "Drag commands to the left. Availability depends on the selected item.";
+    SampleHelp => "读取其他类型的菜单命令，不会打开或修改所选项目。", "Add commands for another type without opening or modifying the item.";
     DropHere => "拖到这里", "Drop here";
     SampleFolder => "文件夹", "Folder";
     Jump => "跳转到目录    Ctrl + G", "Jump to folder    Ctrl + G";

@@ -3,11 +3,7 @@
 use super::Ui;
 use crate::ui::{dpi, results::MenuItem};
 use cpui::{App, Context, FontSet, Frame, Offscreen, Rect, Theme};
-use windows_sys::Win32::{
-    Foundation::RECT,
-    Graphics::Gdi::*,
-    UI::Controls::{DRAWITEMSTRUCT, ODS_SELECTED},
-};
+use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
 // Messages travel to CPUI before a frame. Run actions after EndPaint, outside
 // the UI borrow: a native file picker or menu can run a nested message loop.
@@ -70,116 +66,124 @@ impl App for Ui {
     }
 }
 
-struct MenuRow {
-    bar: Vec<MenuItem>,
+pub(in crate::ui) fn menu_row(
+    ui: &mut cpui::Ui<'_>,
+    row: &crate::ui::popup::Row,
+    bar: &[MenuItem],
     column: usize,
-    item: MenuItem,
     selected: bool,
-}
-
-impl App for MenuRow {
-    fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
-        use super::{BLUE, INK, LINE, SOFT, WHITE, color};
-        if !self.bar.is_empty() {
-            ui.column()
-                .w_fill()
-                .h_fill()
-                .gap(0)
-                .bg(color(WHITE))
-                .children(|ui| {
-                    ui.row().w_fill().h_fill().gap(0).py(5).children(|ui| {
-                        for (i, b) in self.bar.iter().enumerate() {
-                            let on = self.selected && self.column == i && !b.disabled;
-                            let danger = b.id == crate::ui::actions::DELETE;
-                            let ink = if b.disabled {
-                                0xaab4c6
-                            } else if danger {
-                                0xb52d44
-                            } else if on {
-                                BLUE
-                            } else {
-                                INK
-                            };
-                            let bg = if !on {
-                                WHITE
-                            } else if danger {
-                                0xffeef0
-                            } else {
-                                SOFT
-                            };
-                            ui.column()
-                                .w_fill()
-                                .h_fill()
-                                .gap(4)
-                                .items_center()
-                                .justify_center()
-                                .bg(color(bg))
-                                .rounded(7)
-                                .children(|ui| {
-                                    ui.icon(b.glyph).size(18).text_color(color(ink));
-                                    ui.text(&b.label)
-                                        .truncate()
-                                        .text_size(13)
-                                        .text_color(color(ink));
-                                });
-                        }
-                    });
-                    ui.row().w_fill().h(1).bg(color(LINE)).children(|_| {});
-                });
-            return;
-        }
-        let item = &self.item;
-        let gap = crate::ui::results::group_gap(item.id);
-        let delete = item.id == crate::ui::actions::DELETE;
-        let ink = if item.disabled {
-            0xaab4c6
-        } else if delete {
-            0xb52d44
-        } else if self.selected {
-            BLUE
-        } else {
-            INK
-        };
-        let bg = if !self.selected {
-            WHITE
-        } else if delete {
-            0xffeef0
-        } else {
-            SOFT
-        };
+) {
+    use super::{BLUE, INK, LINE, SOFT, WHITE, color};
+    if !bar.is_empty() {
         ui.column()
             .w_fill()
             .h_fill()
             .gap(0)
             .bg(color(WHITE))
             .children(|ui| {
-                if gap > 0 {
-                    super::gap(ui, gap / 2);
-                    ui.row().w_fill().h(1).bg(color(LINE)).children(|_| {});
-                    super::gap(ui, gap / 2 - 1);
-                }
-                ui.row().w_fill().h_fill().px(4).py(1).children(|ui| {
-                    ui.row()
-                        .w_fill()
-                        .h_fill()
-                        .px(10)
-                        .gap(11)
-                        .rounded(7)
-                        .bg(color(bg))
-                        .items_center()
-                        .children(|ui| {
+                ui.row().w_fill().h_fill().gap(0).py(5).children(|ui| {
+                    for (i, b) in bar.iter().enumerate() {
+                        let on = selected && column == i && !b.disabled;
+                        let danger = b.id == crate::ui::actions::DELETE;
+                        let ink = if b.disabled {
+                            0xaab4c6
+                        } else if danger {
+                            0xb52d44
+                        } else if on {
+                            BLUE
+                        } else {
+                            INK
+                        };
+                        let bg = if !on {
+                            WHITE
+                        } else if danger {
+                            0xffeef0
+                        } else {
+                            SOFT
+                        };
+                        ui.column()
+                            .w_fill()
+                            .h_fill()
+                            .gap(4)
+                            .items_center()
+                            .justify_center()
+                            .bg(color(bg))
+                            .rounded(7)
+                            .children(|ui| {
+                                ui.icon(b.glyph).size(18).text_color(color(ink));
+                                ui.text(&b.label)
+                                    .truncate()
+                                    .text_size(13)
+                                    .text_color(color(ink));
+                            });
+                    }
+                });
+                ui.row().w_fill().h(1).bg(color(LINE)).children(|_| {});
+            });
+        return;
+    }
+    let item = &row.item;
+    let gap = row.gap;
+    let delete = item.id == crate::ui::actions::DELETE;
+    let ink = if item.disabled {
+        0xaab4c6
+    } else if delete {
+        0xb52d44
+    } else if selected {
+        BLUE
+    } else {
+        INK
+    };
+    let bg = if !selected {
+        WHITE
+    } else if delete {
+        0xffeef0
+    } else {
+        SOFT
+    };
+    ui.column()
+        .w_fill()
+        .h_fill()
+        .gap(0)
+        .bg(color(WHITE))
+        .children(|ui| {
+            if gap > 0 {
+                super::gap(ui, gap / 2);
+                ui.row().w_fill().h(1).bg(color(LINE)).children(|_| {});
+                super::gap(ui, gap / 2 - 1);
+            }
+            ui.row().w_fill().h_fill().px(4).py(1).children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .h_fill()
+                    .px(10)
+                    .gap(11)
+                    .rounded(7)
+                    .bg(color(bg))
+                    .items_center()
+                    .children(|ui| {
+                        if !row.bitmap.is_null() || row.owner_data.is_some() {
+                            ui.row().w(17).h(17).children(|_| {});
+                        } else {
                             ui.icon(item.glyph).size(17).text_color(color(
                                 if delete || item.disabled { ink } else { BLUE },
                             ));
-                            ui.text(&item.label)
-                                .text_color(color(ink))
-                                .w_fill()
-                                .truncate();
+                        }
+                        ui.text(&item.label)
+                            .text_color(color(ink))
+                            .w_fill()
+                            .truncate();
+                        if !item.key.is_empty() {
                             ui.text(&item.key).text_size(12.5).muted();
-                        });
-                });
+                        }
+                        if !row.sub.is_null() {
+                            ui.icon(cpui::IconName::ChevronRight)
+                                .size(15)
+                                .text_color(color(if selected { BLUE } else { super::SUB }));
+                        }
+                    });
             });
-    }
+        });
 }
 
 pub(in crate::ui) struct Surface {
@@ -193,7 +197,6 @@ pub(in crate::ui) trait Present: App + Sized {
         ctx.frame(buffer, self);
     }
 }
-impl Present for MenuRow {}
 impl Present for Ui {
     fn render_frame(&mut self, ctx: &mut Context, buffer: &mut Offscreen) {
         let state = &mut self.widgets;
@@ -343,33 +346,5 @@ impl Ui {
         let drawn = Surface::present(&mut surface, dc, rect, scale, self);
         self.surface = surface;
         drawn
-    }
-
-    pub(in crate::ui) fn draw_menu(&mut self, draw: &DRAWITEMSTRUCT) -> bool {
-        let Some(item) = self
-            .menu_items
-            .iter()
-            .find(|row| row.id as u32 == draw.itemID)
-        else {
-            return false;
-        };
-        let r = draw.rcItem;
-        let mut row = MenuRow {
-            bar: if item.id == crate::ui::results::BAR_ID {
-                self.toolbar.buttons.clone()
-            } else {
-                Vec::new()
-            },
-            column: self.toolbar.index,
-            item: item.clone(),
-            selected: !item.disabled && draw.itemState & ODS_SELECTED != 0,
-        };
-        Surface::present(
-            &mut self.menu_surface,
-            draw.hDC,
-            r,
-            dpi() as f32 / 96.,
-            &mut row,
-        )
     }
 }

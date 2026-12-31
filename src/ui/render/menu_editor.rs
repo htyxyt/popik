@@ -9,7 +9,7 @@ struct Drag(usize);
 
 fn describe(cmd: &MenuCommand, short: bool) -> (&str, Icon) {
     match cmd {
-        MenuCommand::Windows { label, .. } => (label.as_str(), Icon::ExternalLink),
+        MenuCommand::Windows { label, verb } => (label.as_str(), crate::ui::shell_menu::icon(verb)),
         MenuCommand::Builtin(id) => {
             let (msg, glyph) = crate::ui::results::description(*id);
             let msg = match (*id, short) {
@@ -125,8 +125,6 @@ fn zone(ui: &mut View<'_>, d: &Draft, m: &ResultMenu, p: Placement, ev: &mut Int
                 ui.text(title.text()).text_size(15).font_semibold();
                 ui.text(if top {
                     format!("{end} / 4")
-                } else if p == Placement::More {
-                    "Windows".into()
                 } else {
                     (end - start).to_string()
                 })
@@ -170,7 +168,7 @@ fn zone(ui: &mut View<'_>, d: &Draft, m: &ResultMenu, p: Placement, ev: &mut Int
                 if p == Placement::More {
                     ui.column().w_fill().p(8).gap(12).children(|ui| {
                         ui.text(
-                            if d.sample_type.is_none() {
+                            if !d.sampled {
                                 Msg::SampleTip
                             } else {
                                 Msg::NativeTip
@@ -217,22 +215,22 @@ pub(super) fn show(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 zone(ui, d, &m, Placement::List, ev);
             });
             ui.column().w_fill().h_fill().gap(10).children(|ui| {
+                zone(ui, d, &m, Placement::More, ev);
                 ui.row().w_fill().gap(8).h(32).children(|ui| {
                     for (dir, label, icon) in [
                         (false, Msg::SampleFile, Icon::FileText),
                         (true, Msg::SampleDir, Icon::FolderOpen),
                     ] {
-                        ev.response(
-                            ui.button(label.text())
-                                .outline()
-                                .icon(icon)
-                                .w_fill()
-                                .response(),
-                            Target::Sample(dir),
-                        );
+                        let r = ui
+                            .button(label.text())
+                            .outline()
+                            .icon(icon)
+                            .w_fill()
+                            .response();
+                        ui.tooltip(&r, Msg::SampleHelp.text());
+                        ev.response(r, Target::Sample(dir));
                     }
                 });
-                zone(ui, d, &m, Placement::More, ev);
             });
         });
     ev.dragging = ui.is_dragging();

@@ -12,6 +12,8 @@ pub(super) struct Draft {
     pub frame: SettingsFrame,
     pub sample: Vec<settings::MenuCommand>,
     pub sample_type: Option<String>,
+    pub fetching: Option<std::sync::mpsc::Receiver<Vec<settings::MenuCommand>>>,
+    pub sampled: bool,
     pub form: Option<Form>,
     pub recording: Option<usize>,
     pub companion: bool,
@@ -26,6 +28,18 @@ pub(super) struct Draft {
     pub error: Option<&'static str>,
 }
 impl Draft {
+    fn add_commands(&mut self, entries: Vec<settings::MenuCommand>) {
+        for entry in entries {
+            if let settings::MenuCommand::Windows { verb, .. } = &entry
+                && !self
+                    .sample
+                    .iter()
+                    .any(|c| matches!(c,settings::MenuCommand::Windows{verb:v,..} if v==verb))
+            {
+                self.sample.push(entry);
+            }
+        }
+    }
     pub fn menu(&self) -> settings::ResultMenu {
         let mut menu = self.data.result_menu.clone();
         menu.include(&self.sample);
@@ -641,12 +655,71 @@ pub(super) unsafe fn sample(h: HWND, folder: bool) {
         match result {
             Ok(Some((name, Some(entries)))) => {
                 d.sample_type = Some(name);
-                d.sample = entries;
+                d.add_commands(entries);
                 d.focus = 0;
                 d.error = None;
             }
             Ok(None) => {}
             _ => d.error = Some(crate::i18n::Msg::NoShell.text()),
+        }
+    });
+}
+
+pub(super) const COMMANDS_READY: u32 = WM_APP + 15;
+
+// Query extensions once per settings session on their own STA. A closed draft
+// drops its receiver, so an older worker cannot populate the next session.
+pub(super) unsafe fn load_commands(h: HWND) {
+    let Some(tx) = ui(|u| {
+        let d = u.preferences.as_mut()?;
+        if d.page != Page::Menu || d.fetching.is_some() || d.sampled {
+            return None;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        d.fetching = Some(rx);
+        Some(tx)
+    }) else {
+        return;
+    };
+    let hwnd = h as usize;
+    std::thread::spawn(move || {
+        use windows_sys::Win32::System::Ole::{OleInitialize, OleUninitialize};
+        let mut list = Vec::new();
+        if OleInitialize(null_mut()) >= 0 {
+            let temp = std::env::temp_dir();
+            // Use only a new, empty text file, our own program and a directory.
+            // Never enumerate personal folders or execute a verb while sampling.
+            let file = temp.join(format!(
+                "Popik-{}-{}.txt",
+                std::process::id(),
+                windows_sys::Win32::System::Threading::GetCurrentThreadId()
+            ));
+            if let Ok(f) = std::fs::File::create_new(&file) {
+                drop(f);
+                list.extend(shell_menu::sample(&file).unwrap_or_default());
+                let _ = std::fs::remove_file(file);
+            }
+            list.extend(shell_menu::sample(&temp).unwrap_or_default());
+            if let Ok(exe) = std::env::current_exe() {
+                list.extend(shell_menu::sample(&exe).unwrap_or_default());
+            }
+            OleUninitialize();
+        }
+        if tx.send(list).is_ok() {
+            PostMessageW(hwnd as HWND, COMMANDS_READY, 0, 0);
+        }
+    });
+}
+pub(super) unsafe fn commands_ready(h: HWND) {
+    ui(|u| {
+        if let Some(d) = u.preferences.as_mut()
+            && let Some(rx) = &d.fetching
+            && let Ok(entries) = rx.try_recv()
+        {
+            d.add_commands(entries);
+            d.fetching = None;
+            d.sampled = true;
+            InvalidateRect(h, null_mut(), 0);
         }
     });
 }

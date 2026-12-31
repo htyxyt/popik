@@ -72,7 +72,7 @@ Windows x64 提供两种下载方式，任选其一。两者使用完全相同�
 > [!IMPORTANT]
 > 在伴随搜索中选中文件并按 `Enter` 会把文件提交给当前应用的“打开”对话框，**可能直接触发发送或上传**。只想进入所在目录，请按 `Ctrl + Enter`。在“另存为”或无法确认能打开文件的对话框中，Popik 只跳转目录。
 
-`Ctrl + G` 列出来源和路径，相同目录合并显示。伴随搜索可见时，菜单贴着搜索栏展开，空间不足时会避让。关闭伴随搜索后，目录选择仍可用，菜单沿用 Windows 样式。选择目录不会提交文件。自动跳转可以从托盘菜单暂停。
+`Ctrl + G` 列出来源和路径，相同目录合并显示。伴随搜索可见时，菜单贴着搜索栏展开，空间不足时会避让。关闭伴随搜索后，同样的无阴影菜单会在对话框附近展开。选择目录不会提交文件。自动跳转可以从托盘菜单暂停。
 
 <details>
 <summary>支持的 13 款文件管理器与标签页范围</summary>
@@ -125,7 +125,9 @@ Windows x64 提供两种下载方式，任选其一。两者使用完全相同�
 
 在 **设置 → 右键菜单** 里，拖动命令即可换区或排序，点“保存”生效。“常用置顶”最多放 4 项，再拖入一项会把原来的末项移到“普通外部”。“打开”固定在普通区首行。也可以用方向键选择命令，按 `Ctrl + ↑ / ↓` 排序，按空格换区。
 
-点击“选择示例文件”或“选择示例文件夹”，可以从“更多选项”拖出常用的 Windows 命令。Popik 只读取可用命令，不执行命令，也不在设置中保存示例路径。外层已有的可识别命令会从“更多选项”移除。子菜单和无法唯一识别的扩展命令保留在 Windows 菜单里。切换文件类型后，只显示该项目支持的命令。
+“更多选项”自动列出本机可拖动的 Windows 命令，直接拖到左侧即可。Popik 会查询文本文件、文件夹和自身 EXE 的菜单。如果缺少某类文件的专属命令，可点“从文件补充…”或“从文件夹补充…”。查询时不会执行命令，也不会把所选路径写入设置。
+
+主菜单和“更多选项”都用细边框，不带阴影。实际命令取决于右键选中的项目。已移到外层的命令不会重复显示。只有能唯一识别且可用的顶层命令可以拖出，子菜单和其他扩展命令仍可在“更多选项”里使用。
 
 <details>
 <summary>查看右键菜单和分区设置</summary>
@@ -279,7 +281,7 @@ cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --noc
 
 ## 构建与结构
 
-开发环境使用 Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools 和 Windows SDK。[CPUI](https://github.com/DEEIX-AI/cpui) 在 CPU 上渲染[搜索与伴随窗口](src/ui/render/search_view.rs)、[设置页](src/ui/render/options.rs)、[结果菜单内容](src/ui/render/surface.rs)和[操作确认框](src/ui/prompt.rs)。界面使用内置布局、虚拟列表、按钮、开关、单选、下拉框、数字和时间输入控件，以及[拖放操作](src/ui/render/menu_editor.rs)，字体从 Windows 加载。Win32 负责窗口与焦点、原生文本框和输入法、菜单交互和 [Windows Shell 扩展](src/ui/shell_menu.rs)、系统托盘及全局快捷键。绘图缓冲区在首次绘制时创建，窗口收起后释放。搜索、索引和目录跳转都在本机完成。
+开发环境使用 Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools 和 Windows SDK。[CPUI](https://github.com/DEEIX-AI/cpui) 在 CPU 上渲染[搜索与伴随窗口](src/ui/render/search_view.rs)、[设置页](src/ui/render/options.rs)、[结果菜单、子菜单和目录选择菜单](src/ui/popup.rs)和[操作确认框](src/ui/prompt.rs)。界面使用内置布局、虚拟列表、按钮、开关、单选、下拉框、数字和时间输入控件，以及[拖放操作](src/ui/render/menu_editor.rs)，字体从 Windows 加载。Win32 负责窗口与焦点、原生文本框和输入法、[Windows Shell 扩展](src/ui/shell_menu.rs)、系统托盘及全局快捷键。绘图缓冲区在首次绘制时创建，窗口收起后释放。搜索、索引和目录跳转都在本机完成。
 
 ```powershell
 cargo test --release --locked
