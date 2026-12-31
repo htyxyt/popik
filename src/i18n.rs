@@ -48,6 +48,7 @@ macro_rules! catalog {
     }
 }
 catalog! {
+    Settings => "设置", "Settings";
     FullPath => "需要完整路径", "Use an absolute path";
     FavoriteExists => "已在 Popik 收藏夹中", "Already in Popik favorites";
     PickFolder => "请选择完整目录", "Choose an absolute folder path";

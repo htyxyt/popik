@@ -26,7 +26,7 @@
 
 Built with Rust, [CPUI](https://github.com/DEEIX-AI/cpui) and Win32, Popik runs from a **single EXE** on a standard Windows account. No installer, elevation, system service or separate search engine is required. Search and indexing work offline. The interface supports English and Simplified Chinese. [MITNC-1.0 license](LICENSE).
 
-Popik supports [13 file managers](FILE_MANAGERS.md). In a [test with one million synthetic entries](#performance), main search opened in **2.59 ms** at the median.
+Popik supports [13 file managers](FILE_MANAGERS.md). In a [test with one million synthetic entries](#performance), main search opened in **2.55 ms** at the median.
 
 ## Quick start
 
@@ -109,7 +109,7 @@ To compare files with the same name, select **File list** in **Settings → Appe
 
 ![A file list with folders, dates and sizes](assets/screenshots/list.png)
 
-Right-click a result or press `→` to manage favorites, copy paths, cut, copy, paste, rename, delete or view properties. Delete shows the full path for confirmation and defaults to No. Windows handles recycling and any further prompts.
+Right-click a result or press `→` at the end of the query to manage favorites, copy paths, cut, copy, paste, rename, delete or view properties. Delete shows the full path for confirmation and defaults to No. Windows handles recycling and any further prompts.
 
 <details>
 <summary>Result menu</summary>
@@ -138,14 +138,14 @@ Right-click a result or press `→` to manage favorites, copy paths, cut, copy, 
 | `Alt + F` | Toggle main search |
 | `Enter` / `Ctrl + Enter` | Open the item / go to its parent |
 | `↑` / `↓` | Select a result or menu command |
-| `→` / `←` | Open the selected result’s context menu / close it and keep the selection |
+| `→` / `←` | Move the caret. At the end with no text selected, `→` opens the result menu. `←` or `Esc` closes the menu and keeps the selection. |
 | `Page Up` / `Page Down` | Move one page |
 | `Home` / `End` | First / last result, or move the caret when there are no results |
 | `Ctrl + D` | Toggle favorite |
 | `F2` | Rename the selected item |
 | `Ctrl + Shift + C` | Copy its path |
 | `Ctrl + G` | Choose an open folder or favorite folder in a supported file dialog |
-| `Esc` | Cancel rename, hide main search or return to the dialog |
+| `Esc` | Close the result menu or cancel renaming first. Press again to hide main search or return to the dialog. |
 
 With results visible, use `Ctrl + Home` / `Ctrl + End` to move to the beginning or end of the query. During text composition the input method handles arrow keys.
 
@@ -162,15 +162,17 @@ After a folder jump, press `Esc` in the focused Open or Save As dialog to cancel
 
 ## Performance
 
-On Windows x64, Popik **0.5.0** used [one million synthetic records](src/search/index.rs) with caching enabled. Each of three Release test processes ran twice to warm up, then measured 30 iterations on an isolated desktop. The table shows the median of the three per-process medians and the median of the three P95 values. Timing runs from sending the window message until Popik finishes painting, excluding display refresh. P95 is the 95th percentile.
+On Windows x64, Popik **0.6.0** used [one million synthetic records](src/search/index.rs) with caching enabled. Each of three Release test processes ran twice to warm up, then measured 30 iterations on an isolated desktop. The table shows the median of the three per-process medians and the median of the three P95 values. Timing runs from sending the window message until Popik finishes painting, excluding display refresh. P95 is the 95th percentile.
 
 | Operation | Results | Median | P95 |
 | --- | ---: | ---: | ---: |
-| Show main search | — | 2.59 ms | 3.17 ms |
-| Type `sysj` | 100,000 | 32.74 ms | 35.39 ms |
-| Type `report 010` | 2,691 | 2.89 ms | 5.70 ms |
+| Show main search | — | 2.55 ms | 2.94 ms |
+| Type `sysj` | 100,000 | 30.61 ms | 35.57 ms |
+| Type `report 010` | 2,691 | 6.88 ms | 8.75 ms |
 
-After the window was hidden for one second and then idle for 60 seconds, the test process had a **54.05 MiB** private working set, 56.06 MiB of private committed memory and a 67.20 MiB total working set. Real paths, directory counts and background updates can change these results.
+Each process sent 120 wheel events through the list of 2,691 results. The median time per event was 0.89 ms and P95 was 4.33 ms, including painting and flushing GDI commands. These timings exclude display refresh.
+
+After the window was hidden for one second and then idle for 10 seconds, the test process had a **54.12 MiB** private working set, 55.78 MiB of private committed memory and a 68.06 MiB total working set. Real paths, directory counts and background updates can change these results.
 
 <details>
 <summary>Earlier measurement with a real index (0.4.4)</summary>
@@ -253,7 +255,7 @@ Hiding the window releases drawing resources while keeping the index in memory. 
 
 ## Build and architecture
 
-Use stable Rust for Windows x64 MSVC, Visual Studio C++ Build Tools and the Windows SDK. [CPUI](https://github.com/DEEIX-AI/cpui) renders main and companion search, settings and result menus on the CPU using [custom drawing areas](src/ui/render/surface.rs) and Windows system fonts. Popik handles control layout, hit testing and list scrolling. Win32 hosts the windows, native text inputs, IME, menus and global shortcuts. Popik allocates drawing buffers on first paint and releases them when the window hides.
+Use stable Rust for Windows x64 MSVC, Visual Studio C++ Build Tools and the Windows SDK. [CPUI](https://github.com/DEEIX-AI/cpui) renders [main and companion search](src/ui/render/search_view.rs), [settings](src/ui/render/options.rs) and [result menu rows](src/ui/render/surface.rs) on the CPU. The interface uses CPUI layouts, virtual lists, buttons, switches, radio buttons and drop-downs with Windows system fonts. Win32 handles windows and focus, native text inputs, IME, menu navigation, the system tray and global shortcuts. Popik allocates drawing buffers on first paint and releases them when the window hides.
 
 ```powershell
 cargo test --release --locked

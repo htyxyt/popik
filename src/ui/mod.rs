@@ -40,6 +40,7 @@ const RESULTS: u32 = WM_APP + 1;
 const TRAY: u32 = WM_APP + 2;
 const OPEN: u32 = WM_APP + 3;
 const PREFS: u32 = WM_APP + 4;
+const WIDGET_FRAME: usize = 77;
 const SCROLL_SETTINGS: usize = 76;
 const INK: u32 = 0x3b2418;
 struct Ui {
@@ -72,13 +73,13 @@ struct Ui {
     picking: bool,
     layout: Layout,
     hover: Target,
+    widgets: render::Interaction,
     surface: Option<Box<Surface>>,
     menu_surface: Option<Box<Surface>>,
     menu_items: Vec<results::MenuItem>,
     available: (i32, i32),
     file_size: (i32, i32),
     file_window: FileWindow,
-    dragging: Option<i32>,
     resizing: bool,
     wheel: i32,
     config: std::path::PathBuf,
@@ -99,9 +100,22 @@ impl Ui {
             HWND_TOPMOST
         }
     }
+    fn pointer(&mut self, x: i32, y: i32) {
+        let scale = if self.preferences.is_some() {
+            OPTIONS_W as f32 / self.layout.width.max(1) as f32
+        } else {
+            1.
+        };
+        self.widgets.pointer = Some((x as f32 * scale, y as f32 * scale));
+    }
     fn hit(&self, x: i32, y: i32) -> Target {
         if let Some(d) = &self.preferences {
-            return d.at(self.layout.width, x, y);
+            let width = self.layout.width.max(1);
+            let (x, y) = (x * OPTIONS_W / width, y * OPTIONS_W / width);
+            if d.language_focus.is_none() && y < 56 && x < 735 {
+                return Target::Move;
+            }
+            return Target::None;
         }
         let w = self.layout.width;
         if self.file_list() && (w - 156..w - 116).contains(&x) && (12..55).contains(&y) {
@@ -166,6 +180,26 @@ unsafe fn frame(h: HWND) {
         );
     }
     EndPaint(h, &ps);
+    let redraw = ui(|u| {
+        let mut moved = false;
+        if let Some(offset) = u.widgets.offset.take() {
+            if let Some(d) = &mut u.preferences {
+                d.scroll_y = (offset as i32).min(d.limit());
+                d.goal = d.scroll_y;
+            } else if u.offset != offset {
+                u.scroll(offset);
+                moved = true;
+            }
+        }
+        if moved {
+            Some(16)
+        } else {
+            u.widgets.repaint_after
+        }
+    });
+    if let Some(ms) = redraw {
+        SetTimer(h, WIDGET_FRAME, ms, None);
+    }
 }
 // The native edit keeps the system IME, caret and selection. Draw a hint even
 // when the focused edit has no v6 common-controls manifest.
@@ -336,6 +370,7 @@ unsafe fn hide(h: HWND) {
     ShowWindow(h, SW_HIDE);
     ui(|u| {
         u.surface = None;
+        u.widgets = Default::default();
         u.menu_surface = None;
         u.file_window = u.shared.read().unwrap().file_window;
         // The next wake always starts empty. Discard the hidden session now
@@ -346,7 +381,6 @@ unsafe fn hide(h: HWND) {
         }
         u.preferences = None;
         u.hover = Target::None;
-        u.dragging = None;
         u.resizing = false;
     });
     let edit = ui(|u| u.edit);
@@ -385,6 +419,7 @@ unsafe fn show(h: HWND, prefs: bool) {
         companion::detach(h);
     }
     let edit = ui(|u| {
+        u.widgets = Default::default();
         u.preferences = prefs.then(|| Draft {
             data: (**u.shared.read().unwrap()).clone(),
             sources: u.index.sources.clone(),
@@ -488,6 +523,7 @@ unsafe fn close_prefs(h: HWND, save: bool) {
                 u.rebuild_home();
             }
         }
+        u.widgets = Default::default();
         u.hover = Target::None;
         crate::i18n::set(u.shared.read().unwrap().language);
         (u.edit, changed, false)
@@ -607,9 +643,17 @@ fn rebuild_index() {
     })
 }
 
-unsafe fn click(h: HWND, x: i32, y: i32, double: bool) {
-    actions::end(h, false);
-    let t = ui(|u| u.hit(x, y));
+unsafe fn dispatch(h: HWND, t: Target, double: bool) {
+    if ui(|u| {
+        u.preferences
+            .as_ref()
+            .is_some_and(|d| d.language_focus.is_some())
+    }) && !matches!(t, Target::Language(_))
+    {
+        ui(|u| u.draft().action(Target::DismissLanguage));
+        InvalidateRect(h, null_mut(), 0);
+        return;
+    }
     match t {
         Target::Input => {
             SetFocus(ui(|u| u.edit));
@@ -652,7 +696,15 @@ unsafe fn click(h: HWND, x: i32, y: i32, double: bool) {
         Target::Cancel => close_prefs(h, false),
         Target::Done => close_prefs(h, true),
         Target::Schedule(i) => preferences::schedule(h, i),
-        Target::SearchMinimum => preferences::search_minimum(h),
+        Target::Minimum(n) => ui(|u| u.draft().data.search_min_bytes = n),
+        Target::Level(i, level) => ui(|u| {
+            let d = u.draft();
+            if let Some(rule) = d.data.priorities.0.get_mut(i) {
+                rule.level = level;
+                rule.enabled = true;
+                d.focus = i;
+            }
+        }),
         Target::Language(_) => {
             ui(|u| u.draft().action(t));
             SetWindowTextW(h, wide_msg!(PrefsTitle));
@@ -709,22 +761,7 @@ unsafe fn click(h: HWND, x: i32, y: i32, double: bool) {
             });
             SetFocus(ui(|u| u.edit));
         }
-        Target::Scroll => {
-            ui(|u| {
-                if let Some((top, len, _)) = u.layout.thumb(u.offset, u.visual_len()) {
-                    if y < top {
-                        u.scroll(u.offset.saturating_sub(u.layout.rows));
-                    } else if y >= top + len {
-                        u.scroll(u.offset + u.layout.rows);
-                    } else {
-                        u.dragging = Some(y - top);
-                    }
-                }
-            });
-            if ui(|u| u.dragging.is_some()) {
-                SetCapture(h);
-            }
-        }
+        Target::Scroll => {}
         Target::Resize => {
             ui(|u| u.resizing = true);
             SetCapture(h);
@@ -732,6 +769,16 @@ unsafe fn click(h: HWND, x: i32, y: i32, double: bool) {
         Target::None => {}
     }
     InvalidateRect(h, null_mut(), 0);
+}
+// CPUI reports clicks on release. Finish painting before a native menu,
+// a dialog or a change of window mode can dispatch more messages.
+unsafe fn deliver(h: HWND) {
+    InvalidateRect(h, null_mut(), 0);
+    UpdateWindow(h);
+    let (action, double) = ui(|u| (u.widgets.action.take(), u.widgets.double));
+    if let Some(t) = action {
+        dispatch(h, t, double);
+    }
 }
 unsafe fn modifiers() -> u32 {
     [
@@ -753,6 +800,26 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
     }
     let chord = keys::Chord(mods, k);
     if ui(|u| u.preferences.is_some()) {
+        if ui(|u| u.widgets.select_open.is_some()) {
+            let event = match k {
+                VK_UP => cpui::Key::Up,
+                VK_DOWN => cpui::Key::Down,
+                VK_HOME => cpui::Key::Home,
+                VK_END => cpui::Key::End,
+                VK_ESCAPE | VK_TAB => cpui::Key::Escape,
+                VK_RETURN => cpui::Key::Enter,
+                VK_SPACE => cpui::Key::Space,
+                _ => return true,
+            };
+            ui(|u| {
+                u.widgets.key = Some(event);
+                if matches!(k, VK_ESCAPE | VK_TAB | VK_RETURN | VK_SPACE) {
+                    u.widgets.select_open = None;
+                }
+            });
+            deliver(h);
+            return true;
+        }
         if ui(|u| u.draft().form.is_some()) {
             match k {
                 VK_ESCAPE => preferences::form(h, Target::Back),
@@ -885,6 +952,20 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
             VK_RETURN if mods == 0 => activate(h, false),
             VK_RETURN => {}
             VK_RIGHT | VK_APPS if mods == 0 => {
+                if k == VK_RIGHT {
+                    let edit = ui(|u| u.edit);
+                    let (mut start, mut end) = (0u32, 0u32);
+                    SendMessageW(
+                        edit,
+                        EM_GETSEL,
+                        (&raw mut start) as usize,
+                        (&raw mut end) as isize,
+                    );
+                    // Both indices use UTF-16 code units, as does GetWindowTextLengthW.
+                    if start != end || end != GetWindowTextLengthW(edit) as u32 {
+                        return false;
+                    }
+                }
                 if ui(|u| u.selection_lost || u.hits.is_empty()) {
                     return false;
                 }
@@ -968,6 +1049,12 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         manual::READY => manual::show(h),
         WM_HOTKEY if w == manual::HOTKEY => manual::request(h),
         companion::FINISHED => companion::finish(h, w, l != 0),
+        WM_TIMER if w == WIDGET_FRAME => {
+            KillTimer(h, WIDGET_FRAME);
+            if IsWindowVisible(h) != 0 {
+                InvalidateRect(h, null_mut(), 0);
+            }
+        }
         WM_TIMER if w == SCROLL_SETTINGS => {
             let more = ui(|u| {
                 let Some(d) = &mut u.preferences else {
@@ -1037,6 +1124,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             actions::end(h, false);
             if ui(|u| u.preferences.is_some()) {
                 ui(|u| {
+                    if u.widgets.select_open.is_some() {
+                        u.widgets.select_open = None;
+                        u.widgets.key = Some(cpui::Key::Escape);
+                    }
                     let d = u.draft();
                     d.recording = None;
                     d.language_focus = None;
@@ -1086,6 +1177,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         }
         WM_MOUSEWHEEL => {
             let delta = (w >> 16) as i16 as i32;
+            if ui(|u| u.widgets.select_open.is_some()) {
+                ui(|u| u.widgets.wheel -= delta as f32);
+                InvalidateRect(h, null_mut(), 0);
+                return 0;
+            }
             ui(|u| {
                 if let Some(d) = &mut u.preferences {
                     if d.language_focus.is_some() {
@@ -1093,16 +1189,6 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                         u.hover = Target::None;
                         InvalidateRect(h, null_mut(), 0);
                     } else if d.wheel(delta) {
-                        if matches!(
-                            u.hover,
-                            Target::Schedule(_)
-                                | Target::Toggle(_)
-                                | Target::Remove(_)
-                                | Target::Edit(_)
-                                | Target::Record(_)
-                        ) {
-                            u.hover = Target::None;
-                        }
                         SetTimer(h, SCROLL_SETTINGS, 15, None);
                     }
                     return;
@@ -1147,67 +1233,38 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 ..Default::default()
             };
             TrackMouseEvent(&mut tracking);
-            let (hover, changed, resize) = ui(|u| {
-                if let Some(d) = u.dragging
-                    && let Some((_, _, travel)) = u.layout.thumb(u.offset, u.visual_len())
-                    && travel > 0
-                {
-                    let at = (y - u.layout.top - 3 - d).clamp(0, travel) as usize;
-                    u.scroll(at * (u.visual_len() - u.layout.rows) / travel as usize);
-                    return (Target::Scroll, true, false);
-                }
+            let (hover, hand) = ui(|u| {
                 if u.resizing {
                     u.file_size = ((x + 5).max(660), (y + 5).max(302));
-                    return (Target::Resize, true, true);
+                    return (Target::Resize, false);
                 }
                 let t = u.hit(x, y);
-                let changed = t != u.hover;
                 u.hover = t;
-                (t, changed, false)
+                u.pointer(x, y);
+                (t, u.widgets.hand)
             });
             let cursor = match hover {
                 Target::Resize => IDC_SIZENWSE,
-                Target::Settings
-                | Target::Pin
-                | Target::Behavior(_)
-                | Target::Star
-                | Target::Manage
-                | Target::Schedule(_)
-                | Target::RuleFile
-                | Target::SearchMinimum
-                | Target::LanguageMenu
-                | Target::Language(_)
-                | Target::Reindex
-                | Target::Priorities
-                | Target::Excluded(_)
-                | Target::FavoriteFiles(_)
-                | Target::Tab(_)
-                | Target::Locate(_)
-                | Target::Add
-                | Target::Toggle(_)
-                | Target::Remove(_)
-                | Target::Done
-                | Target::Cancel
-                | Target::Choice(_, _)
-                | Target::Record(_)
-                | Target::Reset
-                | Target::Back
-                | Target::Confirm
-                | Target::Browse
-                | Target::Edit(_)
-                | Target::Sort(_) => IDC_HAND,
                 Target::Input => IDC_IBEAM,
+                _ if hand => IDC_HAND,
                 _ => IDC_ARROW,
             };
             SetCursor(LoadCursorW(null_mut(), cursor));
-            if resize {
+            if ui(|u| u.resizing) {
                 place(h, false);
-            } else if changed {
+            } else {
                 InvalidateRect(h, null_mut(), 0);
             }
         }
         WM_MOUSELEAVE => {
-            ui(|u| u.hover = Target::None);
+            // Mouse capture continues to deliver drag coordinates outside the client area.
+            if GetCapture() == h {
+                return 0;
+            }
+            ui(|u| {
+                u.hover = Target::None;
+                u.widgets.pointer = None;
+            });
             InvalidateRect(h, null_mut(), 0);
         }
         WM_RBUTTONUP => {
@@ -1220,16 +1277,93 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             }
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            actions::end(h, false);
             let (x, y) = coords(l);
-            click(h, x, y, msg == WM_LBUTTONDBLCLK);
+            // Establish widget bounds even on a click immediately after opening.
+            UpdateWindow(h);
+            let t = ui(|u| u.hit(x, y));
+            if matches!(t, Target::Move | Target::Resize | Target::Input) {
+                dispatch(h, t, false);
+                return 0;
+            }
+            if t == Target::Scroll
+                && ui(|u| {
+                    if u.surface.as_mut().is_some_and(|s| s.on_thumb(x, y)) {
+                        return false;
+                    }
+                    let l = u.layout;
+                    let midpoint = (u.offset as f32 + l.rows as f32 / 2.) / u.visual_len() as f32;
+                    let above = ((y - l.top) as f32) < midpoint * (l.row * l.rows as i32) as f32;
+                    u.scroll(if above {
+                        u.offset.saturating_sub(l.rows)
+                    } else {
+                        u.offset + l.rows
+                    });
+                    true
+                })
+            {
+                InvalidateRect(h, null_mut(), 0);
+                return 0;
+            }
+            SetCapture(h);
+            ui(|u| {
+                u.pointer(x, y);
+                let p = &mut u.widgets;
+                p.double = msg == WM_LBUTTONDBLCLK;
+                p.pressed = true;
+                p.down = true;
+                p.previous_select = p.select_open.take();
+                let (x, y) = p.pointer.unwrap();
+                p.scroll_drag = if let Some(d) = &u.preferences {
+                    let (top, _, height) = d.viewport();
+                    x >= (RIGHT - 12) as f32 && y >= top as f32 && y < (top + height) as f32
+                } else {
+                    t == Target::Scroll
+                };
+            });
+            deliver(h);
         }
         WM_LBUTTONUP | WM_CAPTURECHANGED => {
-            ui(|u| {
+            let (x, y) = coords(l);
+            let held = ui(|u| {
                 u.resizing = false;
-                u.dragging = None;
+                if !u.widgets.down {
+                    return false;
+                }
+                if msg == WM_LBUTTONUP {
+                    u.pointer(x, y);
+                }
+                u.widgets.down = false;
+                u.widgets.released = true;
+                u.widgets.canceled = msg == WM_CAPTURECHANGED;
+                true
             });
             if GetCapture() == h {
                 ReleaseCapture();
+            }
+            if held {
+                deliver(h);
+                if ui(|u| std::mem::take(&mut u.widgets.scroll_drag)) {
+                    // Snap fractional list offsets back to the selected row boundary.
+                    InvalidateRect(h, null_mut(), 0);
+                }
+                if msg == WM_LBUTTONUP
+                    && ui(|u| {
+                        u.preferences
+                            .as_ref()
+                            .is_some_and(|d| d.language_focus.is_some())
+                            && u.widgets.pointer.is_some_and(|(x, y)| {
+                                !(LANG_X as f32..(LANG_X + LANG_W) as f32).contains(&x)
+                                    || y > (LANG_Y + LANG_ROW) as f32
+                                    || y < (LANG_Y
+                                        - 10
+                                        - LANG_ROW * crate::i18n::Language::ALL.len() as i32)
+                                        as f32
+                            })
+                    })
+                {
+                    dispatch(h, Target::DismissLanguage, false);
+                }
             }
         }
         WM_DESTROY => {
@@ -1386,13 +1520,13 @@ unsafe fn run(config: std::path::PathBuf) {
         picking: false,
         layout: Layout::default(),
         hover: Target::None,
+        widgets: Default::default(),
         surface: None,
         menu_surface: None,
         menu_items: Vec::new(),
         available: (0, 0),
         file_size: (980, 650),
         file_window: shared.read().unwrap().file_window,
-        dragging: None,
         resizing: false,
         wheel: 0,
     };
@@ -1433,7 +1567,7 @@ unsafe fn run(config: std::path::PathBuf) {
             let composing = COMPOSING.with(|c| c.get());
             if !composing
                 && msg.lParam & (1 << 30) != 0
-                && (k == VK_RETURN
+                && (matches!(k, VK_RETURN | VK_ESCAPE)
                     || (ui(|u| u.preferences.is_none())
                         && ui(|u| {
                             u.shared

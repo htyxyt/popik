@@ -96,26 +96,6 @@ impl Draft {
         let (_, row, height) = self.viewport();
         (self.count() as i32 * row - height).max(0)
     }
-    pub fn visible(&self) -> std::ops::Range<usize> {
-        let (_, row, h) = self.viewport();
-        self.scroll_y as usize / row as usize
-            ..self
-                .count()
-                .min(((self.scroll_y + h + row - 1) / row) as usize)
-    }
-    pub fn row_y(&self, i: usize) -> i32 {
-        let (top, row, _) = self.viewport();
-        top + i as i32 * row - self.scroll_y
-    }
-    fn item_at(&self, y: i32) -> Option<usize> {
-        let (top, row, h) = self.viewport();
-        if !(top..top + h).contains(&y) {
-            return None;
-        }
-        let offset = y - top + self.scroll_y;
-        let i = (offset / row) as usize;
-        (i < self.count() && offset % row < row - 5).then_some(i)
-    }
     pub fn wheel(&mut self, delta: i32) -> bool {
         if self.form.is_some() || !(self.page.collection() || self.page == Page::Managers) {
             return false;
@@ -135,137 +115,6 @@ impl Draft {
         let y = self.focus as i32 * row;
         self.scroll_y = self.scroll_y.clamp(y + row - h, y).clamp(0, self.limit());
         self.goal = self.scroll_y;
-    }
-    pub fn at(&self, width: i32, x: i32, y: i32) -> Target {
-        let (x, y) = (x * OPTIONS_W / width.max(1), y * OPTIONS_W / width.max(1));
-        if let Some((top, rows)) = self.language_rows() {
-            if (LANG_X..LANG_X + LANG_W).contains(&x)
-                && y >= top
-                && let Some(i) = rows.into_iter().nth(((y - top) / LANG_ROW) as usize)
-            {
-                return Target::Language(Language::ALL[i]);
-            }
-            return Target::DismissLanguage;
-        }
-        if x > 755 && y < 56 {
-            return Target::Cancel;
-        }
-        if y < 56 {
-            return Target::Move;
-        }
-        if self.form.is_some() {
-            return match (x, y) {
-                (674..782, 250..298) => Target::Browse,
-                (680..782, 333..379) => Target::Confirm,
-                (573..674, 333..379) => Target::Back,
-                _ => Target::None,
-            };
-        }
-        if (LANG_X..LANG_X + LANG_W).contains(&x) && (LANG_Y..LANG_Y + LANG_ROW).contains(&y) {
-            return Target::LanguageMenu;
-        }
-        if (12..176).contains(&x) {
-            for (page, _) in TABS {
-                if (page.y()..page.y() + 42).contains(&y) {
-                    return Target::Tab(page);
-                }
-            }
-        }
-        if (FOOTER..FOOTER + 40).contains(&y) {
-            if (690..RIGHT).contains(&x) {
-                return Target::Done;
-            }
-            if (590..680).contains(&x) {
-                return Target::Cancel;
-            }
-            if self.page.collection() && (LEFT..358).contains(&x) {
-                return Target::Add;
-            }
-            if self.page == Page::Folders && self.priority {
-                if (366..478).contains(&x) {
-                    return Target::RuleFile;
-                }
-                if (486..580).contains(&x) {
-                    return Target::Reset;
-                }
-            }
-            if self.page == Page::Keys && (LEFT..358).contains(&x) {
-                return Target::Reset;
-            }
-        }
-        if !(LEFT..RIGHT).contains(&x) {
-            return Target::None;
-        }
-        if self.page == Page::Behavior {
-            return WINDOW_ROWS
-                .iter()
-                .position(|top| (*top..*top + 56).contains(&y))
-                .map_or(Target::None, Target::Behavior);
-        }
-        if self.page == Page::Managers {
-            return self.item_at(y).map_or(Target::None, Target::Toggle);
-        }
-        if self.page == Page::Folders {
-            if (63..107).contains(&y) && x >= 650 {
-                return Target::Reindex;
-            }
-            if (113..154).contains(&y) {
-                return match x {
-                    LEFT..344 => Target::Excluded(false),
-                    350..480 => Target::Excluded(true),
-                    482..592 => Target::Priorities,
-                    596..RIGHT => Target::SearchMinimum,
-                    _ => Target::None,
-                };
-            }
-            if let Some(i) = self.item_at(y) {
-                if self.priority {
-                    return match x {
-                        715.. => Target::Remove(i),
-                        657..715 => Target::Toggle(i),
-                        _ => Target::Schedule(i),
-                    };
-                }
-                if !self.excluding && (540..710).contains(&x) {
-                    return Target::Schedule(i);
-                }
-                if i < self.fixed() {
-                    return Target::Toggle(i);
-                }
-                if x >= 715 {
-                    return Target::Remove(i);
-                }
-            }
-            return Target::None;
-        }
-        if self.page == Page::Layout {
-            if (260..308).contains(&y) && x >= 690 {
-                return Target::Toggle(0);
-            }
-            for (i, top) in CARD_TOP.into_iter().enumerate() {
-                if (top..top + 145).contains(&y) && !(492..506).contains(&x) {
-                    return Target::Choice(i == 1, if x < 492 { Mode::Quick } else { Mode::Files });
-                }
-            }
-        } else if self.page == Page::Favorites && (66..108).contains(&y) {
-            return match x {
-                LEFT..316 => Target::FavoriteFiles(false),
-                322..422 => Target::FavoriteFiles(true),
-                580..RIGHT => Target::Toggle(0),
-                _ => Target::None,
-            };
-        } else if let Some(i) = self.item_at(y) {
-            if self.page == Page::Keys {
-                return Target::Record(i);
-            }
-            if (i > 0 || matches!(self.page, Page::Favorites | Page::Commands)) && x >= 715 {
-                return Target::Remove(i);
-            }
-            if self.page == Page::Commands {
-                return Target::Edit(i);
-            }
-        }
-        Target::None
     }
     pub fn action(&mut self, t: Target) {
         self.goal = self.scroll_y;
@@ -585,24 +434,14 @@ pub(super) unsafe fn form(h: HWND, t: Target) {
 }
 
 #[test]
-fn language_selector_tracks_layout_and_closes_without_selecting() {
+fn language_selector_closes_without_selecting() {
     let mut d = Draft::default();
-    assert_eq!(d.at(OPTIONS_W, 680, 32), Target::Move);
     for (page, _) in TABS {
         d.action(Target::Tab(page));
-        let selector = d.at(OPTIONS_W / 2, 50, (LANG_Y + 10) / 2);
-        assert_eq!(selector, Target::LanguageMenu);
-        d.action(selector);
-        let (top, rows) = d.language_rows().unwrap();
-        for (slot, i) in rows.enumerate() {
-            assert_eq!(
-                d.at(OPTIONS_W, 45, top + slot as i32 * LANG_ROW + 10),
-                Target::Language(Language::ALL[i])
-            );
-        }
-        let away = d.at(OPTIONS_W, 730, FOOTER + 8);
-        assert_eq!(away, Target::DismissLanguage);
-        d.action(away);
+        d.action(Target::LanguageMenu);
+        d.step_language(1);
+        assert!(d.language_rows().unwrap().1.contains(&1));
+        d.action(Target::DismissLanguage);
         assert_eq!(d.data.language, Language::ZhCn);
         assert!(d.language_rows().is_none());
     }
@@ -611,36 +450,33 @@ fn language_selector_tracks_layout_and_closes_without_selecting() {
 #[test]
 fn independent_companion_controls() {
     let mut d = Draft::default();
-    d.action(d.at(810, 650, 370));
+    d.action(Target::Choice(true, Mode::Files));
     assert_eq!(
         (d.data.mode, d.data.companion.mode),
         (Mode::Quick, Mode::Files)
     );
-    d.action(d.at(810, 753, 285));
+    d.action(Target::Toggle(0));
     assert!(!d.data.companion.enabled);
-    d.action(d.at(810, 250, 160));
+    d.action(Target::Choice(false, Mode::Quick));
     assert_eq!(d.data.companion.mode, Mode::Files);
 }
 #[test]
-fn continuous_scrolling_and_hit_testing() {
+fn scroll_limits_and_keyboard_selection() {
     let mut d = Draft::default();
-    let click = |d: &mut Draft, x, y| d.action(d.at(810, x, y));
-    click(&mut d, 70, Page::Managers.y() + 12);
+    d.action(Target::Tab(Page::Managers));
     assert!(d.wheel(-117));
     assert!(d.animate());
     assert_eq!(d.scroll_y, 39);
-    assert_eq!(d.at(810, 740, MANAGER_TOP + 26), Target::Toggle(1));
     while d.animate() {}
     for i in 0..d.count() {
         d.step(i as i32 - d.focus as i32);
-        let y = d.row_y(i) + 18;
-        assert_eq!(d.at(810, 740, y), Target::Toggle(i));
-        click(&mut d, 740, y);
+        let y = MANAGER_ROW * i as i32 - d.scroll_y;
+        assert!(y >= 0 && y + MANAGER_ROW <= d.viewport().2);
+        d.action(Target::Toggle(i));
         assert!(!d.data.managers.enabled(i));
     }
     assert!(!d.wheel(-120));
-    assert_eq!(d.at(810, 740, FOOTER + 5), Target::Done);
-    click(&mut d, 70, Page::Folders.y() + 12);
+    d.action(Target::Tab(Page::Folders));
     d.sources = Arc::new(vec![r"C:\默认目录".into()]);
     for i in 0..6 {
         d.add(PathBuf::from(format!(r"D:\素材 {i}"))).unwrap();
@@ -649,23 +485,22 @@ fn continuous_scrolling_and_hit_testing() {
     assert!(d.wheel(500));
     while d.animate() {}
     assert_eq!(d.scroll_y, 0);
-    click(&mut d, 740, 238);
+    d.action(Target::Remove(1));
     assert_eq!(d.data.folders[0], PathBuf::from(r"D:\素材 1"));
 }
 #[test]
 fn favorites_edit_separate_groups() {
     let mut d = Draft::default();
-    let click = |d: &mut Draft, x, y| d.action(d.at(810, x, y));
-    click(&mut d, 76, Page::Favorites.y() + 12);
+    d.action(Target::Tab(Page::Favorites));
     d.add(r"D:\资料".into()).unwrap();
-    click(&mut d, 360, 85);
+    d.action(Target::FavoriteFiles(true));
     assert_eq!(d.count(), 0);
     d.add(r"D:\资料\说明.txt".into()).unwrap();
-    click(&mut d, 744, 85);
+    d.action(Target::Toggle(0));
     assert!(d.data.show_windows);
-    click(&mut d, 744, 150);
+    d.action(Target::Remove(0));
     assert_eq!(d.count(), 0);
-    click(&mut d, 260, 85);
+    d.action(Target::FavoriteFiles(false));
     assert!(d.favorites().next().unwrap().1.folder);
 }
 
@@ -676,88 +511,43 @@ fn index_actions_keep_exclusions_separate() {
         sources: Arc::new(vec![r"C:\Desktop".into()]),
         ..Default::default()
     };
-    let click = |d: &mut Draft, x, y| d.action(d.at(810, x, y));
-    assert_eq!(d.at(810, 580, 190), Target::Schedule(0));
-    assert_eq!(d.at(810, 685, 129), Target::SearchMinimum);
     let saved = d.data.clone();
     d.data.search_min_bytes = 1024;
     assert!(saved.same_index(&d.data));
     assert_eq!(d.minimum_label(), "1 KiB");
-    click(&mut d, 520, 132);
+    d.action(Target::Priorities);
     assert!(d.priority && !d.excluding);
     d.add(r"D:\Reports".into()).unwrap();
-    assert_eq!(d.at(810, 560, 188), Target::Schedule(0));
-    click(&mut d, 680, 188);
+    d.action(Target::Toggle(0));
     assert!(!d.data.priorities.0[0].enabled);
     assert!(saved.same_index(&d.data));
-    click(&mut d, 749, 188);
+    d.action(Target::Remove(0));
     assert_eq!(d.data.priorities, saved.priorities);
-    click(&mut d, 260, 132);
-    click(&mut d, 740, 192);
+    d.action(Target::Excluded(false));
+    d.action(Target::Toggle(0));
     assert_eq!(d.data.disabled_roots.len(), 1);
-    click(&mut d, 740, 192);
+    d.action(Target::Toggle(0));
     assert!(d.data.disabled_roots.is_empty());
     d.add(r"D:\实验".into()).unwrap();
     assert!(d.add(r"d:\实验".into()).is_err());
-    click(&mut d, 380, 132);
+    d.action(Target::Excluded(true));
     assert!(d.excluding);
     assert_eq!(d.count(), 0);
     d.add(r"D:\实验\输出".into()).unwrap();
-    assert_eq!(d.at(810, 695, 85), Target::Reindex);
-    click(&mut d, 738, 190);
+    d.action(Target::Remove(0));
     assert!(d.data.excluded.is_empty());
-    click(&mut d, 260, 131);
+    d.action(Target::Excluded(false));
     assert_eq!(d.count(), 2);
-    click(&mut d, 740, 240);
+    d.action(Target::Remove(1));
     assert_eq!(d.count(), 1);
 }
 
-fn minimum_label(n: u64) -> String {
+pub(super) fn minimum_label(n: u64) -> String {
     match n {
         0 => crate::i18n::Msg::NoMinimum.text().into(),
         n if n.is_multiple_of(1 << 20) => format!("{} MiB", n >> 20),
         n if n.is_multiple_of(1024) => format!("{} KiB", n >> 10),
         _ => format!("{n} B"),
-    }
-}
-
-pub(super) unsafe fn search_minimum(h: HWND) {
-    const SIZES: [u64; 11] = [
-        0, 1, 512, 1024, 2048, 4096, 10240, 32768, 102400, 512000, 1048576,
-    ];
-    let current = ui(|u| u.draft().data.search_min_bytes);
-    let menu = CreatePopupMenu();
-    if menu.is_null() {
-        return;
-    }
-    for (i, &n) in SIZES.iter().enumerate() {
-        AppendMenuW(
-            menu,
-            if current == n { MF_CHECKED } else { 0 },
-            i + 1,
-            wide(&minimum_label(n)).as_ptr(),
-        );
-    }
-    let mut point = POINT::default();
-    GetCursorPos(&mut point);
-    let id = TrackPopupMenu(
-        menu,
-        TPM_RETURNCMD | TPM_RIGHTBUTTON,
-        point.x,
-        point.y,
-        0,
-        h,
-        null_mut(),
-    );
-    DestroyMenu(menu);
-    if id > 0
-        && let Some(&n) = SIZES.get(id as usize - 1)
-    {
-        ui(|u| {
-            if let Some(d) = &mut u.preferences {
-                d.data.search_min_bytes = n;
-            }
-        });
     }
 }
 

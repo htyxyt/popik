@@ -6,7 +6,7 @@ pub(super) struct MenuItem {
     pub id: i32,
     pub label: crate::i18n::Msg,
     pub key: String,
-    pub glyph: &'static str,
+    pub glyph: cpui::IconName,
     pub disabled: bool,
 }
 
@@ -34,7 +34,7 @@ unsafe extern "system" fn menu_filter(code: i32, w: usize, l: isize) -> isize {
     // Active only in this thread's native menu loop.
     if code == MSGF_MENU as i32 && l != 0 {
         let msg = &*(l as *const MSG);
-        if msg.message == WM_KEYDOWN && msg.wParam == VK_LEFT as usize {
+        if msg.message == WM_KEYDOWN && matches!(msg.wParam as u16, VK_LEFT | VK_ESCAPE) {
             EndMenu();
             return 1;
         }
@@ -57,6 +57,7 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
     }
     let attached = ui(|u| u.dock.as_ref().map(|d| d.picker));
     use crate::i18n::Msg;
+    use cpui::IconName as Icon;
     let starred = ui(|u| u.starred(&path));
     let shortcut = |id| {
         let key = binding(id);
@@ -85,7 +86,7 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
                 Msg::EnterFile
             },
             "Enter".into(),
-            "\u{e8a7}",
+            Icon::ExternalLink,
             false,
         );
     }
@@ -93,21 +94,21 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
         2,
         Msg::LocateItem,
         shortcut(keys::LOCATE),
-        "\u{e8b7}",
+        Icon::FolderOpen,
         false,
     );
     add(
         3,
         if starred { Msg::Unstar } else { Msg::AddStar },
         shortcut(keys::STAR),
-        if starred { "\u{e735}" } else { "\u{e734}" },
+        Icon::Star,
         false,
     );
     let file = path.kind() != Kind::Command;
     let root = path.path().file_name().is_none();
     if file {
-        add(actions::CUT, Msg::Cut, String::new(), "\u{e8c6}", root);
-        add(actions::COPY, Msg::Copy, String::new(), "\u{e8c8}", false);
+        add(actions::CUT, Msg::Cut, String::new(), Icon::Scissors, root);
+        add(actions::COPY, Msg::Copy, String::new(), Icon::Copy, false);
         add(
             actions::PASTE,
             if path.size().is_none() {
@@ -116,7 +117,7 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
                 Msg::PasteParent
             },
             String::new(),
-            "\u{e77f}",
+            Icon::Clipboard,
             false,
         );
     }
@@ -124,7 +125,7 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
         actions::PATH,
         Msg::CopyPath,
         shortcut(keys::COPY_PATH),
-        "\u{e71b}",
+        Icon::Link,
         false,
     );
     if file {
@@ -132,21 +133,21 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, at: POINT, keyboard: boo
             actions::RENAME,
             Msg::Rename,
             shortcut(keys::RENAME),
-            "\u{e8ac}",
+            Icon::Edit,
             root,
         );
         add(
             actions::DELETE,
             Msg::Delete,
             String::new(),
-            "\u{e74d}",
+            Icon::Trash,
             root,
         );
         add(
             actions::PROPERTIES,
             Msg::Properties,
             String::new(),
-            "\u{e946}",
+            Icon::Info,
             false,
         );
     }

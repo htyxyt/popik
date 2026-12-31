@@ -21,6 +21,10 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         40 => key(h, VK_F5, 0) as isize,
         47 => ui(|u| u.renaming.is_some()) as isize,
         50 => ui(|u| u.surface.is_some() || u.menu_surface.is_some()) as isize,
+        52 => scroll_sample(h) as isize,
+        53 => ui(|u| u.widgets.select_open.is_some() as isize),
+        54 => ui(|u| u.draft().data.search_min_bytes as isize),
+        55 => ui(|u| u.draft().data.priorities.0[0].enabled as isize),
         51 => check_scroll_frames(h) as isize,
         49 => {
             // Exercise dispatch on the window thread without synthesizing global input.
@@ -150,11 +154,31 @@ unsafe fn check_scroll_frames(h: HWND) -> bool {
     if region.is_null() {
         return false;
     }
+    // Inspect completed CPU frames separately from the timing test.
+    let sample = || {
+        ui(|u| {
+            let s = u.surface.as_ref().unwrap();
+            if settings {
+                (s.sample([0, 0, 187, 440]), s.sample([225, 105, 445, 340]))
+            } else {
+                (
+                    s.sample([0, 0, 52, 60]),
+                    s.sample([14, HEAD, 384, ITEM * 5]),
+                )
+            }
+        })
+    };
+    let (fixed, mut last) = sample();
+    let mut blank = 0;
+    let mut changed = 0;
+    let mut stale = 0;
     let mut frames = 0;
+    let mut timings = Vec::new();
     let mut ok = true;
     for delta in [-120i32, -120, -120, 120, 120, 120] {
         SendMessageW(h, WM_MOUSEWHEEL, (delta << 16) as usize, 0);
         for _ in 0..32 {
+            let start = std::time::Instant::now();
             if settings {
                 SendMessageW(h, WM_TIMER, SCROLL_SETTINGS, 0);
             }
@@ -165,6 +189,13 @@ unsafe fn check_scroll_frames(h: HWND) -> bool {
             ok &=
                 PtInRegion(region, px(38), px(37)) == 0 && PtInRegion(region, px(290), px(y)) != 0;
             UpdateWindow(h);
+            GdiFlush();
+            timings.push(start.elapsed().as_micros());
+            let (still, rows) = sample();
+            changed += usize::from(still != fixed);
+            blank += usize::from(!rows.iter().any(|c| c & 0xffffff < 0x999999));
+            stale += usize::from(last == rows);
+            last = rows;
             frames += 1;
             if ui(|u| u.preferences.as_ref().is_none_or(|d| d.scroll_y == d.goal)) {
                 break;
@@ -172,12 +203,23 @@ unsafe fn check_scroll_frames(h: HWND) -> bool {
         }
     }
     DeleteObject(region);
-    println!("scroll settings={settings} frames={frames} clipped={ok}");
-    ok && ui(|u| {
-        u.preferences
-            .as_ref()
-            .map_or(u.offset == 0, |d| d.scroll_y == 0)
-    })
+    timings.sort_unstable();
+    println!(
+        "frame paint_us={} p95={}",
+        timings[frames / 2],
+        timings[frames * 95 / 100]
+    );
+    println!(
+        "scroll settings={settings} frames={frames} clipped={ok} blank={blank} changed={changed} stale={stale}"
+    );
+    ok && changed == 0
+        && blank == 0
+        && stale == 0
+        && ui(|u| {
+            u.preferences
+                .as_ref()
+                .map_or(u.offset == 0, |d| d.scroll_y == 0)
+        })
 }
 
 // An isolated desktop has no interactive foreground. Supply that one input,
@@ -374,6 +416,7 @@ fn attached_picker() {
             SendMessageW(h, PREFS, 0, 0);
             let click = |x, y| {
                 SendMessageW(h, WM_LBUTTONDOWN, 1, ((px(y) << 16) | px(x)) as isize);
+                SendMessageW(h, WM_LBUTTONUP, 0, ((px(y) << 16) | px(x)) as isize);
             };
             click(660, 377);
             SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
@@ -576,22 +619,42 @@ unsafe fn scaled_window(h: HWND) {
         }
     }
 }
+unsafe fn in_menu(h: HWND) -> bool {
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as _,
+        ..Default::default()
+    };
+    GetGUIThreadInfo(GetWindowThreadProcessId(h, null_mut()), &mut info) != 0
+        && info.flags & GUI_INMENUMODE != 0
+}
 unsafe fn arrows(h: HWND, edit: HWND) {
     let post = |k: u16| {
         assert_ne!(PostMessageW(edit, WM_KEYDOWN, k as usize, 1), 0);
     };
-    let in_menu = || {
-        let mut info = GUITHREADINFO {
-            cbSize: size_of::<GUITHREADINFO>() as _,
-            ..Default::default()
-        };
-        GetGUIThreadInfo(GetWindowThreadProcessId(h, null_mut()), &mut info) != 0
-            && info.flags & GUI_INMENUMODE != 0
-    };
+    let in_menu = || in_menu(h);
     MENU_RESULT.store(-1, Ordering::SeqCst);
-    // Right opens the same menu even with the caret inside the query.
-    SendMessageW(edit, EM_SETSEL, 0, 0);
+    let len = GetWindowTextLengthW(edit) as usize;
+    let caret = || SendMessageW(edit, EM_GETSEL, 0, 0) as usize;
     let selected = SendMessageW(h, INSPECT, 14, 0);
+    SendMessageW(edit, EM_SETSEL, len, len as isize);
+    if len > 0 {
+        post(VK_LEFT);
+        wait(|| caret() & 0xffff < len);
+        post(VK_RIGHT);
+        wait(|| caret() == len | (len << 16));
+        assert!(!in_menu());
+        SendMessageW(edit, EM_SETSEL, 0, len as isize);
+        post(VK_RIGHT);
+        wait(|| caret() == len | (len << 16));
+        assert!(!in_menu());
+    }
+    post(VK_RIGHT);
+    wait(in_menu);
+    post(VK_ESCAPE);
+    wait(|| !in_menu() && MENU_RESULT.load(Ordering::SeqCst) == 0);
+    assert_ne!(IsWindowVisible(h), 0);
+    assert_eq!(GetWindowTextLengthW(edit) as usize, len);
+    assert_eq!(SendMessageW(h, INSPECT, 14, 0), selected);
     post(VK_RIGHT);
     wait(in_menu);
     post(VK_DOWN);
@@ -619,6 +682,7 @@ unsafe fn arrows(h: HWND, edit: HWND) {
         }
     );
 }
+#[track_caller]
 fn wait(mut f: impl FnMut() -> bool) {
     for _ in 0..100 {
         thread::sleep(Duration::from_millis(30));
@@ -672,7 +736,7 @@ fn search_window() {
                 let get = |cmd| SendMessageW(h, INSPECT, cmd, 0);
                 let click = |x, y| {
                     SendMessageW(h, WM_LBUTTONDOWN, 1, ((px(y) << 16) | px(x)) as isize);
-                    SendMessageW(h, WM_LBUTTONUP, 0, 0);
+                    SendMessageW(h, WM_LBUTTONUP, 0, ((px(y) << 16) | px(x)) as isize);
                 };
                 let snap = |i| {
                     assert_eq!(SendMessageW(h, INSPECT, 9, i), 1);
@@ -806,6 +870,7 @@ fn search_window() {
                 PostMessageW(edit, WM_KEYDOWN, VK_END as usize, 1);
                 wait(|| get(14) == 109 && get(3) > 0);
                 assert_eq!(get(49), 1);
+                arrows(h, edit);
                 assert_eq!(get(14), 109);
                 PostMessageW(edit, WM_KEYDOWN, VK_HOME as usize, 1);
                 wait(|| get(14) == 0 && get(3) == 0);
@@ -862,6 +927,16 @@ fn search_window() {
                 assert_eq!(get(19), 0);
                 tab(Page::Managers);
                 snap(4);
+                let bar = |y| ((px(y) << 16) | px(RIGHT - 4)) as isize;
+                SendMessageW(h, WM_MOUSEMOVE, 0, bar(135));
+                get(21);
+                SendMessageW(h, WM_LBUTTONDOWN, 1, bar(135));
+                SendMessageW(h, WM_MOUSEMOVE, 1, bar(240));
+                get(21);
+                SendMessageW(h, WM_LBUTTONUP, 0, bar(240));
+                assert!(get(42) > 0, "manager scrollbar drag");
+                SendMessageW(h, WM_MOUSEWHEEL, (600i32 << 16) as usize, 0);
+                wait(|| get(42) == 0);
                 scaled_window(h);
                 assert_eq!(get(51), 1, "settings scroll repaint");
                 SendMessageW(h, WM_MOUSEWHEEL, (-360i32 << 16) as usize, 0);
@@ -882,8 +957,29 @@ fn search_window() {
                 wait(|| get(8) == 0 && get(21) == 128);
                 assert_eq!(get(22), 1);
                 snap(5);
+                click(715, 134);
+                assert_eq!(get(53), 1);
+                click(715, 134);
+                assert_eq!(get(53), 0);
+                click(715, 134);
+                assert_eq!(get(53), 1);
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(53) == 0);
+                assert_eq!(get(4), 1);
+                assert_eq!(get(54), 0);
+                click(715, 134);
+                PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 1);
+                PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 1);
+                PostMessageW(h, WM_KEYDOWN, VK_RETURN as usize, 1);
+                wait(|| get(54) > 0);
+                SendMessageW(h, INSPECT, 48, 0);
                 click(523, 132);
                 snap(28);
+                assert_eq!(get(55), 1);
+                click(680, 188);
+                assert_eq!(get(55), 0);
+                click(680, 188);
+                assert_eq!(get(55), 1);
                 click(240, 132);
                 language_menu();
                 choose(1);
@@ -957,6 +1053,20 @@ fn search_window() {
                 assert_eq!(get(15), 1);
                 star();
                 snap(3);
+                let bar = |y| ((px(y) << 16) | px(get(6) as i32 - 4)) as isize;
+                SendMessageW(h, WM_LBUTTONDOWN, 1, bar(HEAD + BAR + 180));
+                SendMessageW(h, WM_LBUTTONUP, 0, bar(HEAD + BAR + 180));
+                assert_eq!(get(3), get(0), "page below thumb");
+                SendMessageW(h, WM_LBUTTONDOWN, 1, bar(HEAD + BAR + 10));
+                SendMessageW(h, WM_LBUTTONUP, 0, bar(HEAD + BAR + 10));
+                assert_eq!(get(3), 0, "page above thumb");
+                SendMessageW(h, WM_LBUTTONDOWN, 1, bar(HEAD + BAR + 10));
+                SendMessageW(h, WM_MOUSEMOVE, 1, bar(HEAD + BAR + 130));
+                get(21);
+                SendMessageW(h, WM_LBUTTONUP, 0, bar(HEAD + BAR + 130));
+                assert!(get(3) > 0, "file scrollbar drag");
+                SendMessageW(h, WM_MOUSEWHEEL, (6000i32 << 16) as usize, 0);
+                assert_eq!(get(3), 0);
                 let tall = get(5);
                 assert!(get(0) > 8);
                 PostMessageW(edit, WM_KEYDOWN, VK_NEXT as usize, 0);
@@ -1015,6 +1125,16 @@ fn search_window() {
                 SendMessageW(edit, WM_SETTEXT, 0, w!("汇总 实验 .xls") as isize);
                 wait(|| get(2) == 1);
                 assert_eq!(get(5), resized);
+                // The first Escape goes to the active native menu. A second,
+                // independent key press goes to the popup.
+                let end = GetWindowTextLengthW(edit);
+                SendMessageW(edit, EM_SETSEL, end as usize, end as isize);
+                MENU_RESULT.store(-1, Ordering::SeqCst);
+                PostMessageW(edit, WM_KEYDOWN, VK_RIGHT as usize, 1);
+                wait(|| in_menu(h));
+                PostMessageW(edit, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| MENU_RESULT.load(Ordering::SeqCst) == 0);
+                assert_ne!(IsWindowVisible(h), 0);
                 for (msg, l) in [(OPEN, 0), (TRAY, WM_LBUTTONUP as isize), (WM_HOTKEY, 0)] {
                     PostMessageW(edit, WM_KEYDOWN, VK_ESCAPE as usize, 0);
                     wait(|| IsWindowVisible(h) == 0);
@@ -1187,7 +1307,7 @@ fn desktop_latency() {
                 SendMessageW(h, PREFS, 0, 0);
                 let click = |x, y| {
                     SendMessageW(h, WM_LBUTTONDOWN, 1, ((px(y) << 16) | px(x)) as isize);
-                    SendMessageW(h, WM_LBUTTONUP, 0, 0);
+                    SendMessageW(h, WM_LBUTTONUP, 0, ((px(y) << 16) | px(x)) as isize);
                 };
                 click(65, Page::Folders.y() + 18);
                 assert_eq!(get(40), 0);
@@ -1204,6 +1324,10 @@ fn desktop_latency() {
                 wait(|| get(8) == 0 && get(2) == 2691);
             }
             counters("visible");
+            if corpus == 1_000_000 {
+                assert_eq!(get(52), 1);
+                counters("scrolled");
+            }
             if corpus == usize::MAX {
                 SetWindowTextW(edit, w!("e"));
                 wait(|| get(8) == 0);
@@ -1254,4 +1378,38 @@ fn desktop_latency() {
         }
         std::fs::remove_file(tmp).unwrap();
     }
+}
+// Time the complete wheel message through synchronous WM_PAINT, on the popup thread.
+unsafe fn scroll_sample(h: HWND) -> bool {
+    UpdateWindow(h);
+    let region = CreateRectRgn(0, 0, 0, 0);
+    if region.is_null() {
+        return false;
+    }
+    let mut frames = Vec::with_capacity(120);
+    let (mut unchanged, mut header) = (0, 0);
+    for tick in 0..120 {
+        let from = ui(|u| u.offset);
+        let delta = if tick < 60 { -120i32 } else { 120 };
+        let start = std::time::Instant::now();
+        SendMessageW(h, WM_MOUSEWHEEL, (delta << 16) as usize, 0);
+        GetUpdateRgn(h, region, 0);
+        header += (PtInRegion(region, px(30), px(32)) != 0) as usize;
+        UpdateWindow(h);
+        GdiFlush();
+        frames.push(start.elapsed().as_micros());
+        unchanged += (ui(|u| u.offset) == from) as usize;
+    }
+    DeleteObject(region);
+    frames.sort_unstable();
+    println!(
+        "wheel frames=120 median={} p95={} max={} over16ms={} header={} unchanged={} us",
+        frames[59],
+        frames[113],
+        frames[119],
+        frames.iter().filter(|&&t| t > 16667).count(),
+        header,
+        unchanged
+    );
+    unchanged == 0 && ui(|u| u.offset == 0)
 }

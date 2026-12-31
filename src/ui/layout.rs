@@ -90,16 +90,6 @@ impl Layout {
             (Column::Size, size, w - 14),
         ]
     }
-    pub fn thumb(self, offset: usize, count: usize) -> Option<(i32, i32, i32)> {
-        if count <= self.rows || self.rows == 0 {
-            return None;
-        }
-        let track = self.row * self.rows as i32 - 6;
-        let len = (track * self.rows as i32 / count as i32).max(26);
-        let travel = track - len;
-        let y = self.top + 3 + (travel as usize * offset / (count - self.rows)) as i32;
-        Some((y, len, travel))
-    }
     pub fn at(self, x: i32, y: i32, count: usize, offset: usize, prefs: bool) -> Target {
         if x < 0 || x >= self.width || y < 0 || y >= self.height {
             return Target::None;
@@ -126,7 +116,7 @@ impl Layout {
                 }
             }
         } else if y < self.top + self.row * self.rows as i32 && self.rows > 0 {
-            if x > self.width - 14 && self.thumb(offset, count).is_some() {
+            if x > self.width - 14 && count > self.rows {
                 return Target::Scroll;
             }
             let i = offset + ((y - self.top) / self.row) as usize;
@@ -178,10 +168,8 @@ pub const MANAGER_TOP: i32 = 104;
 pub const MANAGER_ROW: i32 = 60;
 pub const LIST_TOP: i32 = 125;
 pub const LIST_ROW: i32 = 62;
-pub const CARD_TOP: [i32; 2] = [105, 311];
 pub const LEFT: i32 = 216;
 pub const RIGHT: i32 = 782;
-pub const FOOTER: i32 = 494;
 pub const WINDOW_ROWS: [i32; 5] = [106, 170, 273, 337, 401];
 pub const LANG_Y: i32 = 445;
 pub const LANG_ROW: i32 = 36;
@@ -203,7 +191,8 @@ pub enum Target {
     Priorities,
     RuleFile,
     Reindex,
-    SearchMinimum,
+    Minimum(u64),
+    Level(usize, crate::search::priority::Level),
     Schedule(usize),
     LanguageMenu,
     DismissLanguage,

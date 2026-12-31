@@ -1,1012 +1,841 @@
 use super::*;
 use crate::ui::Draft;
 
-impl Painter<'_, '_> {
-    // The small mark from assets/popik.svg, in logical pixels. Draw it with
-    // the sidebar so it never needs a second pass over the window DC.
-    fn logo(&mut self) {
-        self.shape(box_at(22, 21, 32, 32), 5.75, 0x709fc8, None);
-        self.frame.stroke(
-            &[
-                Stroke::Circle(37.8, 36.75, 7.1),
-                Stroke::Line(30.7, 36.75, 30.7, 47.75),
-            ],
-            3.2,
-            Color::hex(WHITE),
-            self.clip,
-        );
-        let mut spark = cpui::Path::new();
-        spark
-            .move_to(46.45, 25.47)
-            .cubic_to(46.62, 24.73, 47.58, 24.73, 47.75, 25.47)
-            .quad_to(48.1, 26.95, 49.5, 27.28)
-            .cubic_to(50.19, 27.45, 50.19, 28.35, 49.5, 28.52)
-            .quad_to(48.1, 28.85, 47.75, 30.33)
-            .cubic_to(47.58, 31.07, 46.62, 31.07, 46.45, 30.33)
-            .quad_to(46.1, 28.85, 44.7, 28.52)
-            .cubic_to(44.01, 28.35, 44.01, 27.45, 44.7, 27.28)
-            .quad_to(46.1, 26.95, 46.45, 25.47)
-            .close();
-        self.frame.fill_path(
-            &spark,
-            cpui::FillRule::NonZero,
-            Color::hex(0xb6f2de),
-            self.clip,
-        );
-    }
+pub(super) fn logo(frame: &mut Frame<'_>, rect: Rect) {
+    let (x, y) = (rect.x, rect.y);
+    frame.rect_clipped(rect, 5.75, color(0x709fc8), rect);
+    frame.stroke(
+        &[
+            Stroke::Circle(x + 15.8, y + 15.75, 7.1),
+            Stroke::Line(x + 8.7, y + 15.75, x + 8.7, y + 26.75),
+        ],
+        3.2,
+        color(WHITE),
+        rect,
+    );
+    let mut spark = cpui::Path::new();
+    spark
+        .move_to(x + 25., y + 3.5)
+        .quad_to(x + 26., y + 6., x + 28.5, y + 7.)
+        .quad_to(x + 26., y + 8., x + 25., y + 10.5)
+        .quad_to(x + 24., y + 8., x + 21.5, y + 7.)
+        .quad_to(x + 24., y + 6., x + 25., y + 3.5)
+        .close();
+    frame.fill_path(&spark, cpui::FillRule::NonZero, color(0xb6f2de), rect);
+}
 
-    fn begin_list(&mut self, d: &Draft) {
-        let (y, _, height) = d.viewport();
-        self.clip = self.bounds.intersect(box_at(LEFT - 1, y, 568, height));
-    }
-    fn end_list(&mut self, d: &Draft) {
-        self.clip = self.bounds;
-        let (y, _, height) = d.viewport();
-        let limit = d.limit();
-        if limit > 0 {
-            let thumb = (height * height / (height + limit)).max(22);
-            let top = y + (height - thumb) * d.scroll_y / limit;
-            self.shape(box_at(RIGHT + 7, y, 4, height), 2., SOFT, None);
-            self.shape(box_at(RIGHT + 7, top, 4, thumb), 2., 0x9ab3ca, None);
-        }
-    }
-    fn switch(&mut self, x: i32, y: i32, on: bool) {
-        self.shape(
-            box_at(x, y, 40, 22),
-            11.,
-            if on { BLUE } else { 0xa4afbf },
-            None,
-        );
-        self.circle(x + if on { 29 } else { 11 }, y + 11, 8., WHITE, 0.);
-    }
-    fn index_page(&mut self, u: &Ui, d: &Draft) {
-        use crate::search::CacheState;
-        let (color, label) = match u.index.state {
-            CacheState::Checking => (BLUE, crate::i18n::Msg::Checking.text()),
-            CacheState::Expanding => (BLUE, crate::i18n::Msg::Expanding.text()),
-            CacheState::Building => (BLUE, crate::i18n::Msg::Building.text()),
-            CacheState::Saving => (BLUE, crate::i18n::Msg::SavingIndex.text()),
-            CacheState::Unavailable => (0xcc7827, crate::i18n::Msg::CacheError.text()),
-            _ if u.partial => (0xcc7827, crate::i18n::Msg::Partial.text()),
-            CacheState::Restored => (0x15906c, crate::i18n::Msg::Restored.text()),
-            CacheState::Saved => (0x15906c, crate::i18n::Msg::Ready.text()),
-        };
-        self.shape(box_at(LEFT, 60, 566, 49), 9., 0xf5f8fc, None);
-        self.circle(235, 84, 4., color, 0.);
-        let count = u.count.to_string();
-        let mut grouped = String::new();
-        for (i, c) in count.chars().enumerate() {
-            if i > 0 && (count.len() - i).is_multiple_of(3) {
-                grouped.push(',');
-            }
-            grouped.push(c);
-        }
-        self.text(
-            &msg_format!(Items, grouped),
-            box_at(249, 62, 133, 45),
-            EMPH,
-            INK,
-        );
-        self.text(label, box_at(372, 62, 275, 45), MINI, SUB);
-        for (ex, x, title, n) in [
-            (
-                false,
-                LEFT,
-                crate::i18n::Msg::Included.text(),
-                d.sources.len() + d.data.folders.len(),
-            ),
-            (
-                true,
-                350,
-                crate::i18n::Msg::Excluded.text(),
-                d.data.excluded.len(),
-            ),
-        ] {
-            let r = box_at(x, 117, 128, 36);
-            let on = !d.priority && d.excluding == ex;
-            if on || u.hover == Target::Excluded(ex) {
-                self.shape(r, 8., if on { SOFT } else { TINT }, None)
-            }
-            self.center(
-                &format!("{title}  {n}"),
-                r,
-                EMPH,
-                if on { BLUE } else { SUB },
-            );
-        }
-        let tab = box_at(482, 117, 110, 36);
-        if d.priority || u.hover == Target::Priorities {
-            self.shape(tab, 8., if d.priority { SOFT } else { TINT }, None);
-        }
-        self.center(
-            crate::i18n::Msg::Priorities.text(),
-            tab,
-            EMPH,
-            if d.priority { BLUE } else { SUB },
-        );
-        let hot = u.hover == Target::SearchMinimum;
-        self.right(
-            crate::i18n::Msg::SearchMinimum.text(),
-            box_at(596, 117, 57, 36),
-            MINI,
-            SUB,
-        );
-        self.shape(
-            box_at(660, 117, 112, 36),
-            8.,
-            if hot { TINT } else { WHITE },
-            Some(if hot { BLUE } else { LINE }),
-        );
-        self.center(&d.minimum_label(), box_at(662, 117, 83, 36), TEXT, INK);
-        self.center("\u{e70d}", box_at(742, 118, 24, 34), SYMBOL, BLUE);
-        if d.priority {
-            use crate::search::priority::Level;
-            if d.count() == 0 {
-                self.center(
-                    crate::i18n::Msg::EmptyPriority.text(),
-                    box_at(LEFT, 265, 566, 45),
-                    TEXT,
-                    SUB,
-                );
-            }
-            self.begin_list(d);
-            for i in d.visible() {
-                let rule = &d.data.priorities.0[i];
-                let y = d.row_y(i);
-                let hot = u.hover == Target::Schedule(i);
-                self.shape(
-                    box_at(LEFT, y, 566, 51),
-                    8.,
-                    if hot { TINT } else { 0xf8f9fc },
-                    (d.focus == i).then_some(0xd4e1fa),
-                );
-                let name = rule
-                    .path
-                    .rsplit('\\')
-                    .find(|s| !s.is_empty())
-                    .unwrap_or(&rule.path);
-                let color = if !rule.enabled {
-                    SUB
-                } else {
-                    match rule.level {
-                        Level::High => 0x118265,
-                        Level::Normal => BLUE,
-                        Level::Low => SUB,
-                        Level::Hide => 0xb55343,
-                    }
-                };
-                self.circle(232, y + 25, 4., color, 0.);
-                let fg = if rule.enabled { INK } else { SUB };
-                if name == rule.path {
-                    self.text(name, box_at(246, y, 290, 51), EMPH, fg);
-                } else {
-                    self.text(name, box_at(246, y + 3, 290, 23), EMPH, fg);
-                    self.text(&rule.path, box_at(246, y + 25, 290, 22), MINI, SUB);
-                }
-                self.shape(
-                    box_at(544, y + 9, 108, 33),
-                    7.,
-                    WHITE,
-                    Some(if hot { BLUE } else { LINE }),
-                );
-                self.center(rule.level.label(), box_at(545, y + 9, 80, 33), TEXT, color);
-                self.center("\u{e70d}", box_at(624, y + 9, 24, 33), SYMBOL, color);
-                self.switch(667, y + 14, rule.enabled);
-                self.center(
-                    crate::i18n::Msg::Remove.text(),
-                    box_at(715, y, 64, 51),
-                    MINI,
-                    if u.hover == Target::Remove(i) {
-                        0xc03245
-                    } else {
-                        SUB
-                    },
-                );
-            }
-            self.end_list(d);
-            if d.error.is_none() {
-                self.text(
-                    crate::i18n::Msg::PriorityHint.text(),
-                    box_at(LEFT, 446, 566, 29),
-                    MINI,
-                    SUB,
-                );
-            }
-            return;
-        }
-        if d.count() == 0 {
-            self.center(
-                if d.excluding {
-                    crate::i18n::Msg::EmptyExclude.text()
-                } else {
-                    crate::i18n::Msg::EmptyIndex.text()
-                },
-                box_at(LEFT, 246, 566, 32),
-                TITLE,
-                INK,
-            );
-            self.center(
-                if d.excluding {
-                    crate::i18n::Msg::ExclusionTip.text()
-                } else {
-                    crate::i18n::Msg::AddFolderTip.text()
-                },
-                box_at(LEFT, 281, 566, 32),
-                TEXT,
-                SUB,
-            );
-        }
-        self.begin_list(d);
-        for i in d.visible() {
-            let y = d.row_y(i);
-            let path = d.index_path(i);
-            let fixed = i < d.fixed();
-            let active = !fixed || !d.data.disabled_roots.iter().any(|p| p == path);
-            let hot = matches!(u.hover, Target::Toggle(j)|Target::Remove(j) if j==i);
-            let name = path
-                .file_name()
-                .unwrap_or(path.as_os_str())
-                .to_string_lossy();
-            self.shape(
-                box_at(LEFT, y, 566, 51),
-                8.,
-                if hot { SOFT } else { 0xf8f9fc },
-                (d.focus == i).then_some(0xd4e1fa),
-            );
-            if active && !d.excluding {
-                self.folder_icon(241, y + 25);
-            } else {
-                let color = if active { 0xc77846 } else { 0xaab4c6 };
-                self.shape(box_at(231, y + 17, 10, 6), 2., color, None);
-                self.shape(box_at(231, y + 19, 20, 14), 2., color, None);
-                self.line((236, y + 26), (246, y + 26), WHITE, 1.6);
-            }
-            self.text(
-                &name,
-                box_at(264, y + 3, if d.excluding { 365 } else { 266 }, 23),
-                EMPH,
-                if active { INK } else { SUB },
-            );
-            self.text(
-                &path.to_string_lossy(),
-                box_at(264, y + 25, if d.excluding { 444 } else { 266 }, 22),
-                MINI,
-                SUB,
-            );
-            if !d.excluding {
-                let plan = d.data.plan(path);
-                let fallback = plan == crate::settings::Plan::Auto && u.index.manual.contains(path);
-                let label = if fallback {
-                    crate::i18n::Msg::ManualFallback.text().to_owned()
-                } else {
-                    plan.label()
-                };
-                self.shape(
-                    box_at(540, y + 9, 170, 33),
-                    7.,
-                    if u.hover == Target::Schedule(i) {
-                        SOFT
-                    } else {
-                        WHITE
-                    },
-                    Some(LINE),
-                );
-                self.center(&label, box_at(541, y + 9, 145, 33), MINI, BLUE);
-                self.center("\u{e70d}", box_at(680, y + 9, 25, 33), SYMBOL, BLUE);
-            }
-            if fixed {
-                self.switch(729, y + 14, active);
-            } else {
-                self.center(
-                    crate::i18n::Msg::Remove.text(),
-                    box_at(715, y, 64, 51),
-                    MINI,
-                    if hot { 0xc03245 } else { SUB },
-                );
-            }
-        }
-        self.end_list(d);
-        if d.error.is_none() {
-            self.text(
-                if !d.data.same_index(&u.shared.read().unwrap()) {
-                    crate::i18n::Msg::ScopeSave.text()
-                } else if u.hover == Target::SearchMinimum
-                    || d.data.search_min_bytes != u.shared.read().unwrap().search_min_bytes
-                {
-                    crate::i18n::Msg::MinimumHint.text()
-                } else if d.excluding {
-                    crate::i18n::Msg::ExcludeTip.text()
-                } else {
-                    crate::i18n::Msg::PlanTip.text()
-                },
-                box_at(LEFT, 446, 566, 29),
-                MINI,
-                SUB,
-            );
-        }
-    }
-    fn language_picker(&mut self, u: &Ui, d: &Draft) {
-        let expanded = d.language_focus.is_some();
-        let hot = expanded || u.hover == Target::LanguageMenu;
-        self.shape(
-            box_at(LANG_X, LANG_Y, LANG_W, LANG_ROW),
-            8.,
-            WHITE,
-            Some(if hot { BLUE } else { LINE }),
-        );
-        self.center(
-            "\u{e774}",
-            box_at(LANG_X + 6, LANG_Y, 26, LANG_ROW),
-            SYMBOL,
-            if hot { BLUE } else { SUB },
-        );
-        self.text(
-            d.data.language.native_name(),
-            box_at(LANG_X + 37, LANG_Y, LANG_W - 64, LANG_ROW),
-            TEXT,
-            INK,
-        );
-        let x = LANG_X + LANG_W - 18;
-        let y = LANG_Y + LANG_ROW / 2;
-        let dy = if expanded { -2 } else { 2 };
-        self.line((x - 4, y - dy), (x, y + dy), SUB, 1.4);
-        self.line((x, y + dy), (x + 4, y - dy), SUB, 1.4);
+fn caption(ui: &mut View<'_>, s: &str) {
+    ui.text(s).text_size(12.5).muted().truncate().w_fill();
+}
 
-        if let Some((top, rows)) = d.language_rows() {
-            let height = LANG_ROW * rows.len() as i32;
-            self.shape(
-                box_at(LANG_X, top - 4, LANG_W, height + 8),
-                9.,
-                WHITE,
-                Some(0xcbd9e6),
-            );
-            for (slot, i) in rows.enumerate() {
-                let language = crate::i18n::Language::ALL[i];
-                let active = d.data.language == language;
-                let y = top + slot as i32 * LANG_ROW;
-                let highlighted = match u.hover {
-                    Target::Language(hover) => hover == language,
-                    _ => d.language_focus == Some(i),
-                };
-                if highlighted {
-                    self.shape(box_at(LANG_X + 4, y, LANG_W - 8, LANG_ROW), 6., SOFT, None);
-                }
-                if active {
-                    self.center(
-                        "\u{e73e}",
-                        box_at(LANG_X + 6, y, 26, LANG_ROW),
-                        SYMBOL,
-                        BLUE,
-                    );
-                }
-                self.text(
-                    language.native_name(),
-                    box_at(LANG_X + 37, y, LANG_W - 45, LANG_ROW),
-                    TEXT,
-                    if active { BLUE } else { INK },
-                );
-            }
+fn pair(ui: &mut View<'_>, name: &str, hint: &str) {
+    ui.column().w_fill().gap(2).children(|ui| {
+        ui.text(name).font_semibold().truncate().w_fill();
+        if !hint.is_empty() {
+            caption(ui, hint);
         }
-    }
-    pub(super) fn options(&mut self, u: &Ui, d: &Draft) {
-        let page = d.page;
-        let button = |p: &mut Self, t: Target, label: &str, x, y, w| {
-            let primary = matches!(t, Target::Done | Target::Confirm);
-            let hot = u.hover == t;
-            let rect = box_at(x, y, w, 38);
-            p.shape(
-                rect,
-                8.,
-                match (primary, hot) {
-                    (true, true) => 0x2d5b84,
-                    (true, false) => BLUE,
-                    (false, true) => SOFT,
-                    _ => WHITE,
-                },
-                if primary { None } else { Some(LINE) },
-            );
-            p.center(
-                label,
-                rect,
-                EMPH,
-                if primary {
-                    WHITE
-                } else if hot {
-                    BLUE
-                } else {
-                    INK
-                },
-            );
-        };
-        self.shape(box_at(0, 0, 188, 548), 0., 0xf5f7fb, None);
-        self.line((188, 0), (188, 548), LINE, 1.);
-        self.logo();
-        self.text("Popik", box_at(65, 18, 118, 36), HERO, INK);
-        self.text(
-            crate::i18n::Msg::General.text(),
-            box_at(24, 65, 135, 22),
-            MINI,
-            SUB,
-        );
-        self.text(
-            crate::i18n::Msg::Storage.text(),
-            box_at(24, 265, 135, 22),
-            MINI,
-            SUB,
-        );
-        self.text(
-            &format!(
-                "{}{}",
-                crate::i18n::Msg::Version.text(),
-                env!("CARGO_PKG_VERSION")
-            ),
-            box_at(24, 500, 140, 28),
-            MINI,
-            SUB,
-        );
-        for ((p, name), icon) in TABS.into_iter().zip([
-            "\u{e8a7}", "\u{e7f4}", "\u{e765}", "\u{e756}", "\u{e721}", "\u{e734}", "\u{e8b7}",
-        ]) {
-            let y = p.y();
-            let selected = page == p;
-            let c = if selected { BLUE } else { 0x43516a };
-            if selected || u.hover == Target::Tab(p) {
-                self.shape(
-                    box_at(12, y, 164, 42),
-                    9.,
-                    if selected { 0xe0eef8 } else { 0xeef1f6 },
-                    None,
-                );
-            }
-            if selected {
-                self.shape(box_at(12, y + 11, 3, 20), 1.5, BLUE, None);
-            }
-            self.center(icon, box_at(23, y, 28, 42), SYMBOL, c);
-            self.text(
-                name.text(),
-                box_at(59, y, 110, 42),
-                if selected { EMPH } else { TEXT },
-                c,
-            );
-        }
-        self.text(
-            TABS[page as usize].1.text(),
-            box_at(LEFT, 18, 300, 40),
-            HERO,
-            INK,
-        );
-        if d.form.is_none() {
-            self.language_picker(u, d);
-        }
-        self.line((766, 28), (778, 40), SUB, 1.6);
-        self.line((766, 40), (778, 28), SUB, 1.6);
-        if let Some(form) = &d.form {
-            self.text(
-                if form.index.is_none() {
-                    crate::i18n::Msg::NewCommand.text()
-                } else {
-                    crate::i18n::Msg::EditCommand.text()
-                },
-                box_at(LEFT, 74, 520, 30),
-                TITLE,
-                INK,
-            );
-            self.text(
-                crate::i18n::Msg::CommandName.text(),
-                box_at(LEFT, 115, 500, 26),
-                EMPH,
-                SUB,
-            );
-            self.shape(box_at(LEFT, 148, 566, 48), 8., WHITE, Some(BLUE));
-            self.text(
-                crate::i18n::Msg::Program.text(),
-                box_at(LEFT, 218, 520, 26),
-                EMPH,
-                SUB,
-            );
-            self.shape(box_at(LEFT, 250, 446, 46), 8., TINT, None);
-            self.text(
-                &form.path.to_string_lossy(),
-                box_at(230, 250, 420, 46),
-                TEXT,
-                INK,
-            );
-            button(
-                self,
-                Target::Browse,
-                crate::i18n::Msg::Browse.text(),
-                674,
-                254,
-                108,
-            );
-            button(
-                self,
-                Target::Back,
-                crate::i18n::Msg::Back.text(),
-                573,
-                336,
-                96,
-            );
-            button(
-                self,
-                Target::Confirm,
-                crate::i18n::Msg::Confirm.text(),
-                680,
-                336,
-                102,
-            );
-            self.text(
-                crate::i18n::Msg::ConfirmTip.text(),
-                box_at(LEFT, 399, 550, 26),
-                MINI,
-                SUB,
-            );
-        } else {
-            let desc = match page {
-                Page::Layout | Page::Behavior => "",
-                Page::Keys => crate::i18n::Msg::KeyTip.text(),
-                Page::Commands => crate::i18n::Msg::CommandTip.text(),
-                Page::Folders => "",
-                Page::Managers => {
-                    if u.paused {
-                        crate::i18n::Msg::Paused.text()
-                    } else {
-                        crate::i18n::Msg::ManagerTip.text()
-                    }
-                }
-                Page::Favorites => "",
-            };
-            self.text(desc, box_at(LEFT, 64, 565, 32), TEXT, SUB);
-            if page == Page::Layout {
-                for (i, y) in CARD_TOP.into_iter().enumerate() {
-                    let attached = i == 1;
-                    self.text(
-                        if attached {
-                            crate::i18n::Msg::Companion.text()
-                        } else {
-                            crate::i18n::Msg::MainSearch.text()
-                        },
-                        box_at(LEFT, y - 40, 116, 32),
-                        TITLE,
-                        INK,
-                    );
-                    self.text(
-                        if attached {
-                            crate::i18n::Msg::AttachTip.text()
-                        } else {
-                            crate::i18n::Msg::WakeTip.text()
-                        },
-                        box_at(332, y - 40, 360, 32),
-                        MINI,
-                        SUB,
-                    );
-                    if attached {
-                        self.switch(742, y - 35, d.data.companion.enabled);
-                    }
-                    for (m, left) in [(Mode::Quick, LEFT), (Mode::Files, 506)] {
-                        let chosen = m
-                            == if attached {
-                                d.data.companion.mode
-                            } else {
-                                d.data.mode
-                            };
-                        let hot = u.hover == Target::Choice(attached, m);
-                        let (title, sub) = match (attached, m) {
-                            (false, Mode::Quick) => (
-                                crate::i18n::Msg::Quick.text(),
-                                crate::i18n::Msg::QuickTip.text(),
-                            ),
-                            (false, Mode::Files) => (
-                                crate::i18n::Msg::List.text(),
-                                crate::i18n::Msg::ListTip.text(),
-                            ),
-                            (true, Mode::Quick) => (
-                                crate::i18n::Msg::Bottom.text(),
-                                crate::i18n::Msg::BottomTip.text(),
-                            ),
-                            (true, Mode::Files) => (
-                                crate::i18n::Msg::Side.text(),
-                                crate::i18n::Msg::SideTip.text(),
-                            ),
-                        };
-                        self.shape(
-                            box_at(left, y, 276, 145),
-                            11.,
-                            if chosen { 0xf5f8ff } else { WHITE },
-                            Some(if chosen || hot { BLUE } else { LINE }),
-                        );
-                        let (a, b, top) = (left + 10, 256, y + 8);
-                        self.shape(
-                            box_at(a, top, b, 82),
-                            7.,
-                            if chosen { 0xe3eff8 } else { TINT },
-                            None,
-                        );
-                        let xx = a + 18;
-                        let ww = b - 36;
-                        if attached {
-                            let host_w = if m == Mode::Quick { ww } else { ww * 55 / 100 };
-                            self.shape(box_at(xx, top + 9, host_w, 47), 4., WHITE, None);
-                            self.shape(
-                                box_at(xx + 6, top + 16, host_w - 12, 5),
-                                2.,
-                                0xe2e8f4,
-                                None,
-                            );
-                            for row in 0..3 {
-                                self.shape(
-                                    box_at(xx + 7, top + 27 + row * 8, host_w * 2 / 3 - row * 7, 3),
-                                    1.,
-                                    0xcbd6e8,
-                                    None,
-                                );
-                            }
-                            let (x, y, sw, sh) = if m == Mode::Quick {
-                                (xx, top + 60, ww, 16)
-                            } else {
-                                (xx + host_w + 5, top + 9, ww - host_w - 5, 47)
-                            };
-                            self.shape(box_at(x, y, sw, sh), 4., WHITE, Some(BLUE));
-                            self.circle(x + 9, y + 7, 2.6, BLUE, 1.2);
-                            self.line((x + 11, y + 9), (x + 13, y + 11), BLUE, 1.);
-                            self.shape(box_at(x + 18, y + 6, sw / 2, 3), 1., 0xb2cee5, None);
-                            if m == Mode::Files {
-                                for row in 0..3 {
-                                    self.shape(
-                                        box_at(x + 6, y + 17 + row * 9, sw - 14 - row * 4, 4),
-                                        1.,
-                                        0xcedaf4,
-                                        None,
-                                    );
-                                }
-                            }
-                        } else {
-                            let yy = if m == Mode::Quick { top + 31 } else { top + 10 };
-                            self.shape(
-                                box_at(xx, yy + 2, ww, if m == Mode::Quick { 24 } else { 65 }),
-                                5.,
-                                0xd4dcea,
-                                None,
-                            );
-                            self.shape(
-                                box_at(xx, yy, ww, if m == Mode::Quick { 24 } else { 65 }),
-                                5.,
-                                WHITE,
-                                None,
-                            );
-                            self.circle(xx + 12, yy + 11, 3.3, BLUE, 1.4);
-                            self.line((xx + 14, yy + 13), (xx + 17, yy + 16), BLUE, 1.);
-                            self.shape(box_at(xx + 24, yy + 10, ww / 3, 4), 2., 0xd6deeb, None);
-                            if m == Mode::Files {
-                                self.line((xx + 1, yy + 21), (xx + ww - 1, yy + 21), LINE, 1.);
-                                for i in 0..3 {
-                                    let y = yy + 26 + i * 13;
-                                    self.shape(
-                                        box_at(xx + 10, y, 7, 8),
-                                        1.5,
-                                        [0xebae45, 0x759ec4, 0x42b996][i as usize],
-                                        None,
-                                    );
-                                    self.shape(
-                                        box_at(xx + 24, y + 2, ww / 4 - i * 3, 4),
-                                        2.,
-                                        0xa9bbd7,
-                                        None,
-                                    );
-                                    self.shape(
-                                        box_at(xx + ww / 2, y + 2, ww / 3, 4),
-                                        2.,
-                                        LINE,
-                                        None,
-                                    );
-                                }
-                            }
-                        }
+    });
+}
 
-                        self.text(title, box_at(left + 15, y + 92, 225, 26), EMPH, INK);
-                        self.text(sub, box_at(left + 15, y + 116, 250, 22), MINI, SUB);
-                        self.circle(
-                            left + 252,
-                            y + 108,
-                            7.5,
-                            if chosen { BLUE } else { 0xbac6d7 },
-                            1.5,
-                        );
-                        if chosen {
-                            self.circle(left + 252, y + 108, 4.3, BLUE, 0.);
-                        }
-                    }
+fn switch(ui: &mut View<'_>, ev: &mut Interaction, mut on: bool, label: &str, i: usize) {
+    let r = ui.switch(&mut on, "").aria_label(label).response();
+    ev.response(r, Target::Toggle(i));
+}
+
+fn tab(
+    ui: &mut View<'_>,
+    ev: &mut Interaction,
+    label: &str,
+    width: i32,
+    selected: bool,
+    target: Target,
+) {
+    let b = ui.button(label).w(width);
+    ev.response(
+        if selected { b.primary() } else { b.ghost() }.response(),
+        target,
+    );
+}
+
+pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
+    ui.row()
+        .w_fill()
+        .h_fill()
+        .gap(0)
+        .bg(color(WHITE))
+        .children(|ui| {
+            sidebar(ui, d, ev);
+            ui.column().h_fill().w_fill().px(28).gap(0).children(|ui| {
+                ui.row().h(60).pt(8).w_fill().items_center().children(|ui| {
+                    ui.text(TABS[d.page as usize].1.text())
+                        .text_size(21)
+                        .font_bold();
+                    ui.spacer();
+                    ev.response(
+                        ui.button(Msg::Cancel.text())
+                            .ghost()
+                            .icon(Icon::Close)
+                            .icon_only()
+                            .tooltip(Msg::Cancel.text())
+                            .response(),
+                        Target::Cancel,
+                    );
+                });
+                if let Some(form) = &d.form {
+                    command(ui, form, ev);
+                } else {
+                    ui.key(d.page as u8, |ui| match d.page {
+                        Page::Layout => appearance(ui, d, ev),
+                        Page::Behavior => behavior(ui, d, ev),
+                        _ => collection(ui, u, d, ev),
+                    });
                 }
-            } else if page == Page::Behavior {
-                use crate::i18n::Msg;
-                self.text(
-                    Msg::StartPosition.text(),
-                    box_at(LEFT, 63, 552, 34),
-                    TITLE,
-                    INK,
-                );
-                self.text(
-                    Msg::FileBehavior.text(),
-                    box_at(LEFT, 232, 552, 34),
-                    TITLE,
-                    INK,
-                );
-                for (i, (title, hint)) in [
-                    (Msg::Centered, Msg::CenteredHint),
-                    (Msg::Remember, Msg::RememberHint),
-                    (Msg::AutoHide, Msg::AutoHideHint),
-                    (Msg::KeepOpen, Msg::KeepOpenHint),
-                    (Msg::Pin, Msg::PinHint),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let y = WINDOW_ROWS[i];
-                    let active = if i < 2 {
-                        d.data.remember_position == (i == 1)
-                    } else {
-                        d.data.file_window == crate::settings::FileWindow::MODES[i - 2]
-                    };
-                    let hot = u.hover == Target::Behavior(i);
-                    self.shape(
-                        box_at(LEFT, y, 566, 56),
-                        9.,
-                        if active {
+                if let Some(err) = d.error {
+                    ui.row().w_fill().h(30).items_center().children(|ui| {
+                        ui.text(err)
+                            .text_color(color(0xb42d38))
+                            .text_size(12.5)
+                            .w_fill()
+                            .truncate();
+                    });
+                }
+                ui.spacer();
+                if d.form.is_none() {
+                    footer(ui, d, ev);
+                }
+            });
+        });
+    if let Some((top, rows)) = d.language_rows() {
+        ui.overlay(cpui::Place::At(LANG_X as f32, (top - 4) as f32))
+            .w(LANG_W)
+            .gap(0)
+            .p(4)
+            .rounded(9)
+            .bg(color(WHITE))
+            .border(1, color(0xcbd9e6))
+            .children(|ui| {
+                for i in rows {
+                    let lang = crate::i18n::Language::ALL[i];
+                    let (_, r) = ui
+                        .row()
+                        .w_fill()
+                        .h(LANG_ROW)
+                        .px(8)
+                        .items_center()
+                        .rounded(6)
+                        .bg(color(if d.language_focus == Some(i) {
                             SOFT
-                        } else if hot {
-                            TINT
                         } else {
                             WHITE
-                        },
-                        Some(if active || hot { BLUE } else { LINE }),
-                    );
-                    self.circle(LEFT + 24, y + 28, 7., if active { BLUE } else { SUB }, 1.4);
-                    if active {
-                        self.circle(LEFT + 24, y + 28, 4., BLUE, 0.);
-                    }
-                    self.text(title.text(), box_at(LEFT + 46, y + 5, 505, 23), EMPH, INK);
-                    self.text(hint.text(), box_at(LEFT + 46, y + 28, 505, 22), MINI, SUB);
-                    if d.focus == i {
-                        self.shape(box_at(LEFT + 1, y + 18, 3, 20), 1., BLUE, None);
-                    }
+                        }))
+                        .hover(|s| s.bg(color(TINT)))
+                        .children_with_response(|ui| {
+                            ui.text(lang.native_name()).text_size(13);
+                            ui.spacer();
+                            if d.data.language == lang {
+                                ui.icon(Icon::Check).text_color(color(BLUE));
+                            }
+                        });
+                    ev.response(r, Target::Language(lang));
                 }
-            } else if page == Page::Managers {
-                self.begin_list(d);
-                for i in d.visible() {
-                    let a = &crate::providers::ADAPTERS[i];
-                    let y = d.row_y(i);
-                    let hot = u.hover == Target::Toggle(i);
-                    self.shape(
-                        box_at(LEFT, y, 566, 54),
-                        8.,
-                        if hot { SOFT } else { WHITE },
-                        Some(if d.focus == i { BLUE } else { LINE }),
-                    );
-                    self.text(
-                        if i == 0 {
-                            crate::i18n::Msg::Explorer.text()
-                        } else {
-                            a.name
-                        },
-                        box_at(LEFT + 14, y + 4, 458, 24),
-                        EMPH,
-                        INK,
-                    );
-                    self.text(a.hint.text(), box_at(LEFT + 14, y + 27, 465, 22), MINI, SUB);
-                    self.switch(725, y + 16, d.data.managers.enabled(i));
+            });
+    }
+}
+
+fn sidebar(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
+    ui.column()
+        .w(188)
+        .px(12)
+        .h_fill()
+        .gap(0)
+        .bg(color(0xf5f7fb))
+        .children(|ui| {
+            ui.row()
+                .h(64)
+                .pt(8)
+                .pl(10)
+                .items_center()
+                .gap(10)
+                .children(|ui| {
+                    ui.custom_area(0, 32, 32).revision(1);
+                    ui.text("Popik").text_size(21).font_bold();
+                });
+            let icons = [
+                Icon::WindowRestore,
+                Icon::Monitor,
+                Icon::Keyboard,
+                Icon::Terminal,
+                Icon::HardDrive,
+                Icon::Star,
+                Icon::Folders,
+            ];
+            for ((page, name), icon) in TABS.into_iter().zip(icons) {
+                if matches!(page, Page::Layout | Page::Folders) {
+                    let general = page == Page::Layout;
+                    ui.row()
+                        .h(if general { 27 } else { 32 })
+                        .pl(12)
+                        .items_center()
+                        .children(|ui| {
+                            ui.text(if general { Msg::General } else { Msg::Storage }.text())
+                                .text_size(12)
+                                .muted();
+                        });
                 }
-                self.end_list(d);
-            } else if page == Page::Folders {
-                self.index_page(u, d);
-                button(
-                    self,
-                    Target::Reindex,
-                    if u.busy {
-                        crate::i18n::Msg::Working.text()
+                let on = d.page == page;
+                let ink = color(if on { BLUE } else { 0x43516a });
+                let (_, r) = ui
+                    .row()
+                    .h(41)
+                    .w_fill()
+                    .rounded(9)
+                    .pl(13)
+                    .gap(13)
+                    .items_center()
+                    .bg(color(if on { 0xe0eef8 } else { 0xf5f7fb }))
+                    .hover(|s| s.bg(color(if on { 0xe0eef8 } else { 0xeef1f6 })))
+                    .disabled(d.form.is_some() || d.language_focus.is_some())
+                    .children_with_response(|ui| {
+                        ui.icon(icon).size(18).text_color(ink);
+                        let label = ui.text(name.text()).text_color(ink).w_fill().truncate();
+                        if on {
+                            label.font_bold();
+                        }
+                    });
+                ev.response(r, Target::Tab(page));
+                gap(ui, 2);
+            }
+            gap(ui, LANG_Y - Page::Managers.y() - 43);
+            ui.row()
+                .h(LANG_ROW)
+                .items_center()
+                .w_fill()
+                .px(4)
+                .children(|ui| {
+                    ev.response(
+                        ui.button(d.data.language.native_name())
+                            .icon(Icon::Globe)
+                            .icon_end(Icon::ChevronDown)
+                            .outline()
+                            .w_fill()
+                            .disabled(d.form.is_some())
+                            .response(),
+                        Target::LanguageMenu,
+                    );
+                });
+            ui.row().pl(10).h(60).items_center().children(|ui| {
+                ui.text(format_args!(
+                    "{}{}",
+                    Msg::Version.text(),
+                    env!("CARGO_PKG_VERSION")
+                ))
+                .text_size(12)
+                .muted();
+            });
+        });
+}
+
+fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
+    for attached in [false, true] {
+        if attached {
+            gap(ui, 16);
+        }
+        let section = if attached {
+            Msg::Companion
+        } else {
+            Msg::MainSearch
+        };
+        ui.row()
+            .w_fill()
+            .h(45)
+            .gap(16)
+            .items_center()
+            .children(|ui| {
+                ui.text(section.text()).text_size(16).font_semibold();
+                caption(
+                    ui,
+                    if attached {
+                        Msg::AttachTip
                     } else {
-                        crate::i18n::Msg::Rebuild.text()
-                    },
-                    650,
-                    65,
-                    122,
+                        Msg::WakeTip
+                    }
+                    .text(),
                 );
-            } else {
-                if page == Page::Favorites {
-                    for (files, x, label) in [
-                        (false, LEFT, crate::i18n::Msg::Folders.text()),
-                        (true, 322, crate::i18n::Msg::Files.text()),
-                    ] {
-                        let selected = d.favorite_files == files;
-                        let n = d
+                if attached {
+                    switch(ui, ev, d.data.companion.enabled, section.text(), 0);
+                }
+            });
+        ui.row().w_fill().h(145).gap(14).children(|ui| {
+            for mode in [Mode::Quick, Mode::Files] {
+                let mut choice = if attached {
+                    d.data.companion.mode
+                } else {
+                    d.data.mode
+                };
+                let selected = choice == mode;
+                let (name, desc, icon) = match (attached, mode) {
+                    (false, Mode::Quick) => (Msg::Quick, Msg::QuickTip, Icon::Search),
+                    (false, Mode::Files) => (Msg::List, Msg::ListTip, Icon::List),
+                    (true, Mode::Quick) => (Msg::Bottom, Msg::BottomTip, Icon::PanelBottom),
+                    (true, Mode::Files) => (Msg::Side, Msg::SideTip, Icon::PanelRight),
+                };
+                let target = Target::Choice(attached, mode);
+                let (_, r) = ui
+                    .column()
+                    .w_fill()
+                    .h_fill()
+                    .p(12)
+                    .gap(6)
+                    .rounded(11)
+                    .bg(color(if selected { 0xf6faff } else { WHITE }))
+                    .border(1, color(if selected { BLUE } else { LINE }))
+                    .hover(|s| s.border(1, color(BLUE)))
+                    .children_with_response(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .h(64)
+                            .items_center()
+                            .justify_center()
+                            .rounded(7)
+                            .bg(color(if selected { 0xe4f0f9 } else { TINT }))
+                            .children(|ui| {
+                                ui.icon(icon).size(36).text_color(color(if selected {
+                                    BLUE
+                                } else {
+                                    SUB
+                                }));
+                            });
+                        ev.response(ui.radio(&mut choice, mode, name.text()).response(), target);
+                        caption(ui, desc.text());
+                    });
+                ev.response(r, target);
+            }
+        });
+    }
+}
+
+fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
+    for (i, (name, hint)) in [
+        (Msg::Centered, Msg::CenteredHint),
+        (Msg::Remember, Msg::RememberHint),
+        (Msg::AutoHide, Msg::AutoHideHint),
+        (Msg::KeepOpen, Msg::KeepOpenHint),
+        (Msg::Pin, Msg::PinHint),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i == 0 || i == 2 {
+            ui.row()
+                .h(if i == 0 { 46 } else { 39 })
+                .items_center()
+                .children(|ui| {
+                    ui.text(
+                        if i == 0 {
+                            Msg::StartPosition
+                        } else {
+                            Msg::FileBehavior
+                        }
+                        .text(),
+                    )
+                    .text_size(16)
+                    .font_semibold();
+                });
+        }
+        let mut active = if i < 2 {
+            d.data.remember_position == (i == 1)
+        } else {
+            d.data.file_window == crate::settings::FileWindow::MODES[i - 2]
+        };
+        let (_, r) = ui
+            .row()
+            .w_fill()
+            .h(56)
+            .items_center()
+            .px(14)
+            .gap(10)
+            .rounded(9)
+            .bg(color(if active { SOFT } else { WHITE }))
+            .border(1, color(if active || d.focus == i { BLUE } else { LINE }))
+            .hover(|s| s.border(1, color(BLUE)))
+            .children_with_response(|ui| {
+                ev.response(
+                    ui.radio(&mut active, true, "")
+                        .aria_label(name.text())
+                        .response(),
+                    Target::Behavior(i),
+                );
+                pair(ui, name.text(), hint.text());
+            });
+        ev.response(r, Target::Behavior(i));
+        gap(ui, 8);
+    }
+}
+
+fn command(ui: &mut View<'_>, form: &crate::ui::preferences::Form, ev: &mut Interaction) {
+    gap(ui, 16);
+    ui.text(
+        if form.index.is_none() {
+            Msg::NewCommand
+        } else {
+            Msg::EditCommand
+        }
+        .text(),
+    )
+    .text_size(16)
+    .font_bold();
+    gap(ui, 18);
+    ui.text(Msg::CommandName.text()).font_semibold();
+    // Leave a slot for the same native IME editor used by rename.
+    ui.overlay(cpui::Place::At(LEFT as f32, 148.))
+        .w(RIGHT - LEFT)
+        .h(48)
+        .rounded(8)
+        .border(1, color(BLUE))
+        .children(|_| {});
+    gap(ui, 84);
+    ui.text(Msg::Program.text()).font_semibold();
+    gap(ui, 14);
+    ui.row()
+        .w_fill()
+        .h(46)
+        .gap(10)
+        .items_center()
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .h_fill()
+                .items_center()
+                .px(12)
+                .rounded(8)
+                .bg(color(TINT))
+                .children(|ui| {
+                    ui.text(form.path.to_string_lossy()).truncate().w_fill();
+                });
+            ev.response(
+                ui.button(Msg::Browse.text()).outline().w(108).response(),
+                Target::Browse,
+            );
+        });
+    gap(ui, 38);
+    ui.row()
+        .h(44)
+        .w_fill()
+        .items_center()
+        .gap(10)
+        .children(|ui| {
+            ui.spacer();
+            ev.response(
+                ui.button(Msg::Back.text()).outline().w(96).response(),
+                Target::Back,
+            );
+            ev.response(
+                ui.button(Msg::Confirm.text()).primary().w(102).response(),
+                Target::Confirm,
+            );
+        });
+    gap(ui, 18);
+    caption(ui, Msg::ConfirmTip.text());
+}
+
+fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
+    let (top, row, h) = d.viewport();
+    if d.page == Page::Folders {
+        index_header(ui, u, d, ev);
+    } else {
+        ui.row()
+            .w_fill()
+            .h(top - 60)
+            .pb(if d.page == Page::Managers { 6 } else { 14 })
+            .gap(6)
+            .items_center()
+            .children(|ui| match d.page {
+                Page::Favorites => {
+                    for (files, msg) in [(false, Msg::Folders), (true, Msg::Files)] {
+                        let count = d
                             .data
                             .favorites
                             .iter()
                             .filter(|f| f.folder != files)
                             .count();
-                        let r = box_at(x, 68, 100, 36);
-                        if selected || u.hover == Target::FavoriteFiles(files) {
-                            self.shape(r, 8., if selected { SOFT } else { TINT }, None);
-                        }
-                        self.center(
-                            &format!("{label}  {n}"),
-                            r,
-                            EMPH,
-                            if selected { BLUE } else { SUB },
+                        tab(
+                            ui,
+                            ev,
+                            &format!("{}  {count}", msg.text()),
+                            100,
+                            d.favorite_files == files,
+                            Target::FavoriteFiles(files),
                         );
                     }
-                    self.right(
-                        crate::i18n::Msg::ShowWindows.text(),
-                        box_at(568, 68, 162, 36),
-                        TEXT,
-                        SUB,
-                    );
-                    self.switch(742, 75, d.data.show_windows);
+                    ui.spacer();
+                    ui.text(Msg::ShowWindows.text()).text_size(13).muted();
+                    switch(ui, ev, d.data.show_windows, Msg::ShowWindows.text(), 0);
                 }
-                if d.count() == 0 {
-                    self.center(
-                        if page == Page::Commands {
-                            crate::i18n::Msg::CommandEmpty.text()
+                Page::Keys => caption(ui, Msg::KeyTip.text()),
+                Page::Commands => caption(ui, Msg::CommandTip.text()),
+                Page::Managers => caption(
+                    ui,
+                    if u.paused {
+                        Msg::Paused
+                    } else {
+                        Msg::ManagerTip
+                    }
+                    .text(),
+                ),
+                _ => unreachable!(),
+            });
+    }
+    let n = d.count();
+    if n == 0 {
+        let (title, hint) = match d.page {
+            Page::Folders if d.priority => (Msg::EmptyPriority, None),
+            Page::Folders if d.excluding => (Msg::EmptyExclude, Some(Msg::ExclusionTip)),
+            Page::Folders => (Msg::EmptyIndex, Some(Msg::AddFolderTip)),
+            Page::Commands => (Msg::CommandEmpty, None),
+            _ => (Msg::StarEmpty, None),
+        };
+        ui.column()
+            .w_fill()
+            .h(h)
+            .items_center()
+            .justify_center()
+            .gap(8)
+            .children(|ui| {
+                ui.text(title.text()).font_semibold();
+                if let Some(t) = hint {
+                    ui.text(t.text()).muted();
+                }
+            });
+    } else {
+        ui.key((d.priority, d.excluding, d.favorite_files), |ui| {
+            let list = ui
+                .list(n)
+                .w(cpui::Sizing::FILL)
+                .h(h)
+                .row_height(row)
+                .scrollbar(cpui::Scrollbar::Auto)
+                .show(|ui, i| {
+                    ui.row().h(row).w_fill().pr(11).pb(5).children(|ui| {
+                        entry(ui, u, d, ev, i);
+                    });
+                });
+            if ev.scroll_drag {
+                ev.offset = Some(ui.scroll_offset(&list).round() as usize);
+            } else {
+                ui.set_scroll_offset(&list, d.scroll_y);
+            }
+        });
+    }
+    if d.page == Page::Folders && d.error.is_none() {
+        let saved = u.shared.read().unwrap();
+        let hint = if d.priority {
+            Msg::PriorityHint
+        } else if !d.data.same_index(&saved) {
+            Msg::ScopeSave
+        } else if d.data.search_min_bytes != saved.search_min_bytes || ev.minimum_hover {
+            Msg::MinimumHint
+        } else if d.excluding {
+            Msg::ExcludeTip
+        } else {
+            Msg::PlanTip
+        };
+        gap(ui, 5);
+        caption(ui, hint.text());
+    }
+}
+
+fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
+    let row_action = match d.page {
+        Page::Managers => Some(Target::Toggle(i)),
+        Page::Keys => Some(Target::Record(i)),
+        Page::Commands => Some(Target::Edit(i)),
+        Page::Folders if i < d.fixed() => Some(Target::Toggle(i)),
+        Page::Folders if d.priority => Some(Target::Schedule(i)),
+        _ => None,
+    };
+    let (_, r) = ui
+        .row()
+        .w_fill()
+        .h_fill()
+        .px(12)
+        .gap(8)
+        .items_center()
+        .rounded(8)
+        .bg(color(if d.recording == Some(i) {
+            SOFT
+        } else {
+            0xf7f9fc
+        }))
+        .border(1, color(if d.focus == i { 0x9ebcdb } else { 0xf7f9fc }))
+        .hover(|s| s.bg(color(SOFT)))
+        .children_with_response(|ui| {
+            match d.page {
+                Page::Managers => {
+                    let a = &crate::providers::ADAPTERS[i];
+                    let name = if i == 0 { Msg::Explorer.text() } else { a.name };
+                    pair(ui, name, a.hint.text());
+                    switch(ui, ev, d.data.managers.enabled(i), name, i);
+                    return;
+                }
+                Page::Keys => {
+                    pair(
+                        ui,
+                        keys::LABELS[i].text(),
+                        if i == 0 { Msg::Global } else { Msg::InSearch }.text(),
+                    );
+                    let key = d.data.keys.bindings[i].label();
+                    ev.response(
+                        ui.button(if d.recording == Some(i) {
+                            Msg::Record.text()
                         } else {
-                            crate::i18n::Msg::StarEmpty.text()
-                        },
-                        box_at(LEFT, 234, 566, 40),
-                        TEXT,
-                        SUB,
+                            &key
+                        })
+                        .outline()
+                        .w(213)
+                        .response(),
+                        Target::Record(i),
+                    );
+                    return;
+                }
+                Page::Commands => {
+                    let cmd = &d.data.commands.0[i];
+                    pair(ui, &cmd.keyword, &cmd.path.to_string_lossy());
+                    ev.response(
+                        ui.button(Msg::Edit.text()).small().ghost().response(),
+                        Target::Edit(i),
                     );
                 }
-                self.begin_list(d);
-                for i in d.visible() {
-                    let y = d.row_y(i);
-                    let hot = matches!(u.hover,Target::Edit(n)|Target::Remove(n)|Target::Record(n)|Target::Toggle(n) if n==i);
-                    self.shape(
-                        box_at(LEFT, y, 566, 56),
-                        9.,
-                        if hot || d.recording == Some(i) {
-                            SOFT
-                        } else {
-                            0xf7f9fc
-                        },
-                        if d.focus == i { Some(0xd4e1fa) } else { None },
+                Page::Favorites => {
+                    let path = &d.favorites().nth(i).unwrap().1.path;
+                    pair(
+                        ui,
+                        &path
+                            .file_name()
+                            .unwrap_or(path.as_os_str())
+                            .to_string_lossy(),
+                        &path.to_string_lossy(),
                     );
-                    let mut pair = |title: &str, desc: &str| {
-                        self.text(title, box_at(232, y + 6, 390, 22), EMPH, INK);
-                        self.text(desc, box_at(232, y + 28, 390, 22), MINI, SUB);
+                }
+                Page::Folders if d.priority => {
+                    use crate::search::priority::Level;
+                    let rule = &d.data.priorities.0[i];
+                    let name = rule
+                        .path
+                        .rsplit('\\')
+                        .find(|s| !s.is_empty())
+                        .unwrap_or(&rule.path);
+                    let c = if !rule.enabled {
+                        SUB
+                    } else {
+                        match rule.level {
+                            Level::High => 0x118265,
+                            Level::Normal => BLUE,
+                            Level::Low => SUB,
+                            Level::Hide => 0xb55343,
+                        }
                     };
-                    match page {
-                        Page::Keys => {
-                            pair(
-                                keys::LABELS[i].text(),
-                                if i == 0 {
-                                    crate::i18n::Msg::Global.text()
-                                } else {
-                                    crate::i18n::Msg::InSearch.text()
-                                },
-                            );
-                            let rect = box_at(546, y + 10, 220, 36);
-                            self.shape(
-                                rect,
-                                7.,
-                                WHITE,
-                                Some(if d.recording == Some(i) { BLUE } else { LINE }),
-                            );
-                            let label = d.data.keys.bindings[i].label();
-                            self.center(
-                                if d.recording == Some(i) {
-                                    crate::i18n::Msg::Record.text()
-                                } else {
-                                    &label
-                                },
-                                rect,
-                                EMPH,
-                                BLUE,
-                            );
-                        }
-                        Page::Commands => {
-                            let a = &d.data.commands.0[i];
-                            pair(&a.keyword, &a.path.to_string_lossy());
-                            self.center(
-                                crate::i18n::Msg::Edit.text(),
-                                box_at(650, y, 64, 56),
-                                MINI,
-                                BLUE,
-                            );
-                        }
-                        Page::Favorites => {
-                            let path = &d.favorites().nth(i).unwrap().1.path;
-                            pair(
-                                &path
-                                    .file_name()
-                                    .unwrap_or(path.as_os_str())
-                                    .to_string_lossy(),
-                                &path.to_string_lossy(),
-                            );
-                        }
-                        _ => {}
-                    }
-                    if page != Page::Keys
-                        && (i > 0 || matches!(page, Page::Commands | Page::Favorites))
-                    {
-                        self.center(
-                            crate::i18n::Msg::Remove.text(),
-                            box_at(715, y, 64, 56),
-                            MINI,
-                            if u.hover == Target::Remove(i) {
-                                0xc03245
-                            } else {
-                                SUB
-                            },
+                    ui.row().w(8).h(8).rounded(4).bg(color(c)).children(|_| {});
+                    pair(ui, name, if name == rule.path { "" } else { &rule.path });
+                    let mut level = rule.level;
+                    let values = Level::ALL.map(|v| (v, v.label()));
+                    let r = ui.select(&mut level, &values).small().w(110).response();
+                    ev.select(ui, r, Target::Level(i, level));
+                    switch(ui, ev, rule.enabled, name, i);
+                }
+                Page::Folders => {
+                    let path = d.index_path(i);
+                    let fixed = i < d.fixed();
+                    let active = !fixed || !d.data.disabled_roots.iter().any(|p| p == path);
+                    ui.icon(Icon::Folder)
+                        .size(20)
+                        .text_color(color(if active && !d.excluding {
+                            0xe0a023
+                        } else {
+                            SUB
+                        }));
+                    let name = path
+                        .file_name()
+                        .unwrap_or(path.as_os_str())
+                        .to_string_lossy();
+                    pair(ui, &name, &path.to_string_lossy());
+                    if !d.excluding {
+                        let plan = d.data.plan(path);
+                        let label = if plan == crate::settings::Plan::Auto
+                            && u.index.manual.contains(path)
+                        {
+                            Msg::ManualFallback.text().to_owned()
+                        } else {
+                            plan.label()
+                        };
+                        ev.response(
+                            ui.button(label)
+                                .icon_end(Icon::ChevronDown)
+                                .small()
+                                .outline()
+                                .w(171)
+                                .response(),
+                            Target::Schedule(i),
                         );
                     }
-                }
-                self.end_list(d);
-            }
-            self.line((188, 479), (810, 479), LINE, 1.);
-            if page.collection() {
-                let label = match page {
-                    Page::Commands => crate::i18n::Msg::PlusCommand.text(),
-                    Page::Folders => {
-                        if d.excluding {
-                            crate::i18n::Msg::PlusExclude.text()
-                        } else {
-                            crate::i18n::Msg::PlusFolder.text()
-                        }
+                    if fixed {
+                        switch(ui, ev, active, &name, i);
+                        return;
                     }
-                    _ => {
-                        if d.favorite_files {
-                            crate::i18n::Msg::PlusFile.text()
-                        } else {
-                            crate::i18n::Msg::PlusStar.text()
-                        }
-                    }
-                };
-                button(self, Target::Add, label, LEFT, FOOTER, 142);
-                if page == Page::Folders && d.priority {
-                    button(
-                        self,
-                        Target::RuleFile,
-                        crate::i18n::Msg::RuleFile.text(),
-                        366,
-                        FOOTER,
-                        112,
-                    );
-                    button(
-                        self,
-                        Target::Reset,
-                        crate::i18n::Msg::Restore.text(),
-                        486,
-                        FOOTER,
-                        94,
-                    );
                 }
-            } else if page == Page::Keys {
-                button(
-                    self,
-                    Target::Reset,
-                    crate::i18n::Msg::Restore.text(),
-                    LEFT,
-                    FOOTER,
-                    142,
-                );
+                _ => unreachable!(),
             }
-            button(
-                self,
-                Target::Cancel,
-                crate::i18n::Msg::Cancel.text(),
-                590,
-                FOOTER,
-                90,
+            ev.response(
+                ui.button(Msg::Remove.text()).small().ghost().response(),
+                Target::Remove(i),
             );
-            button(
-                self,
-                Target::Done,
-                crate::i18n::Msg::Save.text(),
-                690,
-                FOOTER,
-                92,
-            );
+        });
+    if let Some(t) = row_action {
+        ev.response(r, t);
+    }
+}
+
+impl Interaction {
+    fn select(&mut self, ui: &View<'_>, r: Response, t: Target) {
+        self.hand |= r.hovered();
+        if r.pressed() && ui.input().pressed {
+            self.select_open = (self.previous_select != Some(r.id())).then_some(r.id());
         }
-        if let Some(err) = d.error {
-            self.text(err, box_at(LEFT, 450, 565, 28), MINI, 0xbc3546);
+        if r.changed() {
+            self.action = Some(t);
+            self.select_open = None;
         }
     }
+}
+
+fn index_header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
+    use crate::search::CacheState;
+    let (c, label) = match u.index.state {
+        CacheState::Checking => (BLUE, Msg::Checking),
+        CacheState::Expanding => (BLUE, Msg::Expanding),
+        CacheState::Building => (BLUE, Msg::Building),
+        CacheState::Saving => (BLUE, Msg::SavingIndex),
+        CacheState::Unavailable => (0xcc7827, Msg::CacheError),
+        _ if u.partial => (0xcc7827, Msg::Partial),
+        CacheState::Restored => (0x15906c, Msg::Restored),
+        CacheState::Saved => (0x15906c, Msg::Ready),
+    };
+    ui.row()
+        .w_fill()
+        .h(49)
+        .items_center()
+        .px(12)
+        .gap(10)
+        .rounded(9)
+        .bg(color(TINT))
+        .children(|ui| {
+            ui.row().w(8).h(8).rounded(4).bg(color(c)).children(|_| {});
+            let count = u.count.to_string();
+            let mut grouped = String::new();
+            for (i, c) in count.chars().enumerate() {
+                if i > 0 && (count.len() - i).is_multiple_of(3) {
+                    grouped.push(',');
+                }
+                grouped.push(c);
+            }
+            ui.text(msg_format!(Items, grouped)).font_semibold();
+            caption(ui, label.text());
+            ev.response(
+                ui.button(if u.busy { Msg::Working } else { Msg::Rebuild }.text())
+                    .w(120)
+                    .outline()
+                    .disabled(u.busy)
+                    .response(),
+                Target::Reindex,
+            );
+        });
+    ui.row()
+        .w_fill()
+        .h(54)
+        .items_center()
+        .gap(6)
+        .children(|ui| {
+            for (ex, title, n) in [
+                (false, Msg::Included, d.sources.len() + d.data.folders.len()),
+                (true, Msg::Excluded, d.data.excluded.len()),
+            ] {
+                tab(
+                    ui,
+                    ev,
+                    &format!("{}  {n}", title.text()),
+                    125,
+                    !d.priority && d.excluding == ex,
+                    Target::Excluded(ex),
+                );
+            }
+            tab(
+                ui,
+                ev,
+                Msg::Priorities.text(),
+                113,
+                d.priority,
+                Target::Priorities,
+            );
+            ui.spacer();
+            ui.text(Msg::SearchMinimum.text()).muted().text_size(12.5);
+            let mut min = d.data.search_min_bytes;
+            let mut opts = [
+                0, 1, 512, 1024, 2048, 4096, 10240, 32768, 102400, 512000, 1048576,
+            ]
+            .map(|n| (n, crate::ui::preferences::minimum_label(n)))
+            .to_vec();
+            if !opts.iter().any(|(n, _)| *n == min) {
+                opts.push((min, d.minimum_label()));
+            }
+            let r = ui.select(&mut min, &opts).w(113).small().response();
+            ev.minimum_hover = r.hovered();
+            ev.select(ui, r, Target::Minimum(min));
+        });
+}
+
+fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
+    ui.row().w_fill().h(1).bg(color(LINE)).children(|_| {});
+    ui.row()
+        .w_fill()
+        .h(68)
+        .gap(8)
+        .items_center()
+        .children(|ui| {
+            if d.page.collection() {
+                let add = match d.page {
+                    Page::Commands => Msg::PlusCommand,
+                    Page::Folders if d.excluding => Msg::PlusExclude,
+                    Page::Folders => Msg::PlusFolder,
+                    _ if d.favorite_files => Msg::PlusFile,
+                    _ => Msg::PlusStar,
+                };
+                ev.response(
+                    ui.button(add.text()).outline().w(139).response(),
+                    Target::Add,
+                );
+            }
+            if d.page == Page::Folders && d.priority {
+                ev.response(
+                    ui.button(Msg::RuleFile.text()).outline().w(108).response(),
+                    Target::RuleFile,
+                );
+            }
+            if d.page == Page::Keys || d.page == Page::Folders && d.priority {
+                ev.response(
+                    ui.button(Msg::Restore.text())
+                        .outline()
+                        .w(if d.page == Page::Keys { 142 } else { 94 })
+                        .response(),
+                    Target::Reset,
+                );
+            }
+            ui.spacer();
+            ev.response(
+                ui.button(Msg::Cancel.text()).outline().w(90).response(),
+                Target::Cancel,
+            );
+            ev.response(
+                ui.button(Msg::Save.text()).primary().w(92).response(),
+                Target::Done,
+            );
+        });
 }
