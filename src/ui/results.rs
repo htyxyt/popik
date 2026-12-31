@@ -18,6 +18,10 @@ pub(super) unsafe fn activate(h: HWND, locate: bool) {
     let Some(p) = ui(|u| u.current_hit()) else {
         return;
     };
+    #[cfg(test)]
+    if gui_tests::capture_activation(&p, locate) {
+        return;
+    }
     if ui(|u| u.dock.is_some()) {
         companion::act(h, &p, locate);
     } else {
@@ -258,6 +262,17 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) 
     if !more.is_null() {
         DestroyMenu(more);
     }
+    // Shell extensions and the popup run nested message loops. A refresh can
+    // move the item or invalidate the selection before a command is chosen.
+    let action = if action == 0
+        || ui(|u| {
+            u.dock.as_ref().map(|d| d.picker) == attached
+                && u.current_hit().is_some_and(|hit| hit.same_target(&path))
+        }) {
+        action
+    } else {
+        0
+    };
     #[cfg(test)]
     if pointer.is_none() && action != COMMAND {
         super::gui_tests::MENU_RESULT.store(action, Ordering::SeqCst);

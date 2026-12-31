@@ -342,6 +342,18 @@ pub struct Hits {
     ids: Vec<usize>,
 }
 impl Hits {
+    #[cfg(test)]
+    pub(crate) fn indexed(rows: &[Hit]) -> Self {
+        let snapshot = Arc::new(Table::from_hits(rows));
+        let mut ids = Vec::new();
+        snapshot.groups(|_, range| ids.extend(range));
+        Self {
+            snapshot,
+            ids,
+            extra: vec![],
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.extra.len() + self.ids.len()
     }
@@ -368,8 +380,7 @@ impl Hits {
     pub fn relocated(&self, previous: &Hit, at: usize) -> Option<usize> {
         let matches = |i: usize| {
             if i < self.extra.len() {
-                return self.extra[i].kind() == previous.kind()
-                    && self.extra[i].path() == previous.path();
+                return self.extra[i].same_target(previous);
             }
             let Some(&id) = self.ids.get(i - self.extra.len()) else {
                 return false;
@@ -1626,17 +1637,19 @@ mod tests {
         let a = f(r"D:\a\x");
         let b = f(r"D:\b\x");
         let items = vec![b.clone(), a.clone()];
-        let snapshot = Arc::new(Table::from_hits(&items));
-        let mut ids = Vec::new();
-        snapshot.groups(|_, range| ids.extend(range));
-        let hits = Hits {
-            snapshot,
-            ids,
-            extra: vec![],
-        };
+        let hits = Hits::indexed(&items);
         assert_eq!(hits.relocated(&a, 0), Some(1));
         assert_eq!(hits.relocated(&b, 1), Some(0));
         assert_eq!(hits.relocated(&f(r"D:\c\x"), 1), None);
+        let mut rows = vec![b; 257];
+        rows.push(a.clone());
+        let hits = Hits::indexed(&rows);
+        assert_eq!(hits.relocated(&a, 0), None);
+        assert_eq!(hits.relocated(&a, 1), Some(257));
+        let hits = Hits::indexed(&[a.clone(), Hit::new(a.path(), true, 0, 0)]);
+        assert_eq!(hits.relocated(&a, 257), None);
+        assert_eq!(hits.relocated(&a, 256), Some(0));
+        assert_eq!(hits.relocated(&a, 1), Some(0));
     }
 
     #[test]

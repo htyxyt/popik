@@ -553,6 +553,10 @@ fn arena_filter_matches_full_scan_with_holes_and_boundaries() {
 }
 
 impl Hit {
+    pub(crate) fn same_target(&self, other: &Self) -> bool {
+        self.kind() == other.kind() && self.path() == other.path()
+    }
+
     pub(crate) fn new(path: PathBuf, dir: bool, modified: u64, size: u64) -> Self {
         let mut out = Table::default();
         let mut block = Block::default();

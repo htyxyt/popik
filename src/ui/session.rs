@@ -3,6 +3,18 @@
 use super::*;
 
 impl Ui {
+    pub(super) fn row_hit(&self, target: Target) -> Option<search::Hit> {
+        match target {
+            Target::Row(i) | Target::Locate(i) => self.hits.get(i),
+            _ => None,
+        }
+    }
+
+    pub(super) fn matches_press(&self, target: Target, pressed: Option<&search::Hit>) -> bool {
+        pressed
+            .zip(self.row_hit(target))
+            .is_some_and(|(old, hit)| old.same_target(&hit))
+    }
     pub(super) fn current_hit(&self) -> Option<search::Hit> {
         if self.selection_lost {
             None
@@ -46,7 +58,10 @@ impl Ui {
         self.search.find(self.query.clone());
     }
     pub(super) fn select(&mut self, at: usize) {
-        self.selection_lost = false;
+        // An arrow key on a temporarily empty list cannot confirm a future row.
+        if !self.hits.is_empty() {
+            self.selection_lost = false;
+        }
         self.selected = at.min(self.hits.len().saturating_sub(1));
         if self.layout.rows > 0 && !self.hits.is_empty() {
             let row = self.row(self.selected);
@@ -98,28 +113,32 @@ impl Ui {
                 && r.query == self.query
                 && !self.home()
             {
-                let previous = (!self.pending && !self.selection_lost)
-                    .then(|| self.hits.get(self.selected))
-                    .flatten();
-                self.hits = hits;
-                if self.dock.is_none() {
-                    self.shared
-                        .read()
-                        .unwrap()
-                        .commands
-                        .prepend(&self.query.term, &mut self.hits);
-                }
-                self.pending = false;
-                if let Some(prev) = previous {
-                    if let Some(i) = self.hits.relocated(&prev, self.selected) {
-                        self.offset = i.saturating_sub(self.selected.saturating_sub(self.offset));
-                        self.selected = i;
-                    } else {
-                        self.selection_lost = true;
-                    }
-                }
-                self.selected = self.selected.min(self.hits.len().saturating_sub(1));
+                self.replace_hits(hits);
             }
         }
+    }
+
+    pub(super) fn replace_hits(&mut self, hits: search::Hits) {
+        let previous = (!self.pending && !self.selection_lost)
+            .then(|| self.hits.get(self.selected))
+            .flatten();
+        self.hits = hits;
+        if self.dock.is_none() {
+            self.shared
+                .read()
+                .unwrap()
+                .commands
+                .prepend(&self.query.term, &mut self.hits);
+        }
+        self.pending = false;
+        if let Some(prev) = previous {
+            if let Some(i) = self.hits.relocated(&prev, self.selected) {
+                self.offset = i.saturating_sub(self.selected.saturating_sub(self.offset));
+                self.selected = i;
+            } else {
+                self.selection_lost = true;
+            }
+        }
+        self.selected = self.selected.min(self.hits.len().saturating_sub(1));
     }
 }

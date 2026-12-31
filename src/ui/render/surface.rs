@@ -9,6 +9,8 @@ use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
 // the UI borrow: a native file picker or menu can run a nested message loop.
 #[derive(Default)]
 pub(in crate::ui) struct Interaction {
+    pub pressed_hit: Option<crate::search::Hit>,
+    pub right_hit: Option<crate::search::Hit>,
     pub pointer: Option<(f32, f32)>,
     pub down: bool,
     pub pressed: bool,

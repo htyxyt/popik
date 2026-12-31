@@ -8,12 +8,123 @@ pub(super) static MENU_RESULT: std::sync::atomic::AtomicI32 = std::sync::atomic:
 pub(super) static ABOUT_ACTION: std::sync::Mutex<Option<Target>> = std::sync::Mutex::new(None);
 pub const INSPECT: u32 = WM_APP + 6;
 
+const REFRESH: usize = 101;
+const ACTIVATE: usize = 102;
+const PRESS: usize = 103;
+const EMPTY_DOWN: usize = 104;
+const ORIGINAL: &str = r"D:\alpha\report.txt";
+thread_local! {
+    static ACTIVATION: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
+}
+// Stop before Shell or a file dialog can see a synthetic path.
+pub(super) fn capture_activation(hit: &search::Hit, locate: bool) -> bool {
+    if ACTIVATION.get().is_none() {
+        return false;
+    }
+    ACTIVATION.set(Some(if hit.path() == std::path::Path::new(ORIGINAL) {
+        if locate { 2 } else { 1 }
+    } else {
+        -1
+    }));
+    true
+}
+
+unsafe fn check_result_refresh(h: HWND, edit: HWND) {
+    let refresh = |n| SendMessageW(h, INSPECT, REFRESH, n);
+    let check = |expected| {
+        for locate in [0, 1] {
+            assert_eq!(
+                SendMessageW(h, INSPECT, ACTIVATE, locate),
+                if expected { 1 + locate } else { 0 }
+            );
+        }
+    };
+    refresh(-2);
+    refresh(1);
+    check(true);
+    refresh(0);
+    check(true);
+    refresh(257);
+    check(false);
+    refresh(0);
+    check(false);
+    PostMessageW(edit, WM_KEYDOWN, VK_DOWN as usize, 1);
+    wait(|| SendMessageW(h, INSPECT, ACTIVATE, 0) == 1);
+    check(true);
+    for inserted in [0, 1] {
+        let point = SendMessageW(h, INSPECT, PRESS, 0);
+        SendMessageW(h, WM_LBUTTONDBLCLK, 1, point);
+        refresh(inserted);
+        SendMessageW(h, WM_LBUTTONUP, 0, point);
+        let released = SendMessageW(h, INSPECT, PRESS, 1);
+        if inserted == 0 {
+            assert!(released > 0, "unchanged target should still work");
+        } else {
+            assert_eq!(released, 0, "row changed while pressed");
+        }
+        check(true);
+    }
+    refresh(-2);
+    for n in [1, -1] {
+        MENU_RESULT.store(-1, Ordering::SeqCst);
+        PostMessageW(h, INSPECT, 87, 0);
+        wait(|| in_menu(h));
+        refresh(n);
+        for k in [VK_DOWN, VK_RETURN] {
+            PostMessageW(edit, WM_KEYDOWN, k as usize, 1);
+        }
+        wait(|| !in_menu(h) && MENU_RESULT.load(Ordering::SeqCst) >= 0);
+        assert_eq!(
+            MENU_RESULT.load(Ordering::SeqCst) != 0,
+            n == 1,
+            "menu after refresh {n}"
+        );
+        check(n == 1);
+    }
+    refresh(-2);
+    refresh(-3);
+    SendMessageW(h, INSPECT, EMPTY_DOWN, 0);
+    refresh(-1);
+    check(false);
+}
+
 fn hotkey_param(mods: u32, vk: u16) -> isize {
     ((vk as u32) << 16 | mods) as isize
 }
 
 pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
     match cmd {
+        PRESS if l == 0 => {
+            ACTIVATION.set(Some(0));
+            let y = ui(|u| u.layout.top + u.layout.row / 2);
+            ((px(y) << 16) | px(90)) as isize
+        }
+        PRESS => ACTIVATION.take().unwrap(),
+        EMPTY_DOWN => key(h, VK_DOWN, 0) as isize,
+        REFRESH => {
+            ui(|u| {
+                let other = search::Hit::new(r"D:\beta\report.txt".into(), false, 0, 0);
+                let mut rows = vec![other.clone(); l.max(0) as usize];
+                if l != -1 {
+                    rows.push(search::Hit::new(ORIGINAL.into(), false, 0, 0));
+                }
+                rows.push(other);
+                if l == -3 {
+                    rows.clear();
+                }
+                u.replace_hits(search::Hits::indexed(&rows));
+                if l == -2 {
+                    u.select(0);
+                }
+            });
+            place(h, false);
+            1
+        }
+        ACTIVATE => {
+            ACTIVATION.set(Some(0));
+            key(h, VK_RETURN, if l == 0 { 0 } else { MOD_CONTROL });
+            ACTIVATION.take().unwrap()
+        }
         0 => ui(|u| u.layout.rows as isize),
         1 => ui(|u| u.layout.files as isize),
         2 => ui(|u| u.hits.len() as isize),
@@ -920,6 +1031,7 @@ fn attached_picker() {
             SetWindowTextW(edit, w!("cmd"));
             wait(|| get(8) == 0 && get(2) == 0);
             search("高温 (传感器 | 数据) -草稿");
+            check_result_refresh(h, edit);
             SetWindowTextW(edit, w!(""));
             wait(|| get(2) == 2 && get(14) == 0);
             PostMessageW(edit, WM_KEYDOWN, VK_DOWN as usize, 0);
@@ -1438,6 +1550,7 @@ fn search_window() {
                     snap(24);
                     scaled_window(h);
                     arrows(h, edit);
+                    check_result_refresh(h, edit);
                     SetWindowTextW(edit, w!(""));
                     wait(|| get(8) == 0 && get(2) == 6);
                     click(get(6) as i32 - 135, 32);
@@ -1532,6 +1645,7 @@ fn search_window() {
                 SendMessageW(h, INSPECT, 48, 0);
                 click(RIGHT - 44, OPTIONS_H - 42);
                 wait(|| get(8) == 0 && get(2) == 6);
+                check_result_refresh(h, edit);
                 SetWindowTextW(edit, w!("pwsh"));
                 wait(|| get(16) == 1 && get(8) == 0 && get(0) > 0);
                 snap(14);

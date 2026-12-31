@@ -867,7 +867,18 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
 unsafe fn deliver(h: HWND) {
     InvalidateRect(h, null_mut(), 0);
     UpdateWindow(h);
-    let (action, double) = ui(|u| (u.widgets.action.take(), u.widgets.double));
+    let (action, double) = ui(|u| {
+        let action = u.widgets.action.take().filter(|t| match *t {
+            Target::Row(_) | Target::Locate(_) => {
+                u.matches_press(*t, u.widgets.pressed_hit.as_ref())
+            }
+            _ => true,
+        });
+        if !u.widgets.down {
+            u.widgets.pressed_hit = None;
+        }
+        (action, u.widgets.double)
+    });
     if let Some(t) = action {
         dispatch(h, t, double);
     }
@@ -1483,10 +1494,21 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             });
             InvalidateRect(h, null_mut(), 0);
         }
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => {
+            let (x, y) = coords(l);
+            ui(|u| u.widgets.right_hit = u.row_hit(u.hit(x, y)));
+        }
         WM_RBUTTONUP => {
             actions::end(h, false);
             let (x, y) = coords(l);
-            if let Target::Row(i) | Target::Locate(i) = ui(|u| u.hit(x, y)) {
+            if let Some(i) = ui(|u| {
+                let pressed = u.widgets.right_hit.take();
+                let t = u.hit(x, y);
+                let (Target::Row(i) | Target::Locate(i)) = t else {
+                    return None;
+                };
+                u.matches_press(t, pressed.as_ref()).then_some(i)
+            }) {
                 let mut p = POINT::default();
                 GetCursorPos(&mut p);
                 result_menu(h, i, Some(p));
@@ -1524,6 +1546,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             SetCapture(h);
             ui(|u| {
                 u.pointer(x, y);
+                u.widgets.pressed_hit = if msg == WM_LBUTTONDBLCLK {
+                    u.current_hit()
+                } else {
+                    u.row_hit(t)
+                };
                 let p = &mut u.widgets;
                 p.double = msg == WM_LBUTTONDBLCLK;
                 p.pressed = true;
