@@ -90,7 +90,7 @@ fn row(ui: &mut View<'_>, d: &Draft, m: &ResultMenu, i: usize, ev: &mut Interact
     if !ui.is_dragging() {
         ui.tooltip(&r, text);
     }
-    ev.response(r, Target::MenuFocus(i));
+    ev.response(r, Target::ListFocus(i));
     target(ui, &r, *place, i, ev, false);
 }
 

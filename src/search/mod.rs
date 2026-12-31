@@ -1471,7 +1471,7 @@ mod tests {
         let hits = m.run(&entries, &q);
         assert_eq!(hits.len(), 3);
         assert_eq!(hits[0].title(), "item-2.pdf");
-        rules.0[0].enabled = false;
+        rules.0.remove(0);
         m.configure(&rules);
         assert_eq!(m.run(&entries, &q).len(), 4);
     }

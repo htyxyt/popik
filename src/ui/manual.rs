@@ -1,4 +1,4 @@
-//! Ctrl+G exists only while a shell picker is active. It never submits files.
+//! The folder menu shortcut exists only while a shell picker is active. It never submits files.
 use super::*;
 use crate::jump::picker::{self, Picker};
 use std::{path::PathBuf, sync::mpsc};
@@ -19,12 +19,17 @@ struct Pending {
 }
 
 pub unsafe fn bind(h: HWND, target: Option<Picker>) {
-    let p = target.filter(|p| p.hwnd() != h && p.valid() && p.hwnd() == picker::active());
+    let p = target.filter(|p| {
+        ui(|u| u.preferences.is_none())
+            && p.hwnd() != h
+            && p.valid()
+            && p.hwnd() == picker::active()
+    });
     if ui(|u| u.manual.bound) == p {
         return;
     }
     UnregisterHotKey(h, HOTKEY as i32);
-    let bound = p.filter(|_| register(h, HOTKEY as i32, keys::Chord(MOD_CONTROL, VK_G)));
+    let bound = p.filter(|_| register(h, HOTKEY as i32, binding(keys::JUMP)));
     ui(|u| {
         u.manual.bound = bound;
         u.manual.loading = None;
@@ -100,16 +105,16 @@ pub unsafe fn request(h: HWND) {
     });
 }
 
-fn menu_rows(rows: &Items, done: bool) -> Vec<popup::Row> {
+fn menu_rows(rows: &Items, done: bool, shortcut: &str) -> Vec<popup::Row> {
     use crate::i18n::Msg;
     let title = if !rows.is_empty() {
-        Msg::Jump
+        format!("{}    {shortcut}", Msg::Jump.text())
     } else if done {
-        Msg::NoFolders
+        Msg::NoFolders.text().into()
     } else {
-        Msg::LoadingFolders
+        Msg::LoadingFolders.text().into()
     };
-    let mut choices = vec![popup::Row::place(title.text(), None, 0)];
+    let mut choices = vec![popup::Row::place(&title, None, 0)];
     for (i, (label, path)) in rows.iter().enumerate() {
         choices.push(popup::Row::place(
             label,
@@ -143,7 +148,8 @@ pub unsafe fn show(h: HWND) {
         return;
     }
     let mut rows = choices(batch, &settings);
-    let initial = menu_rows(&rows, done);
+    let shortcut = settings.keys.bindings[keys::JUMP].label();
+    let initial = menu_rows(&rows, done, &shortcut);
     let mut refresh = || {
         if done {
             return None;
@@ -153,7 +159,7 @@ pub unsafe fn show(h: HWND) {
         let n = rows.len();
         rows.extend(batch);
         rows = choices(std::mem::take(&mut rows), &settings);
-        (rows.len() > n || (n == 0 && done)).then(|| menu_rows(&rows, done))
+        (rows.len() > n || (n == 0 && done)).then(|| menu_rows(&rows, done, &shortcut))
     };
     // A local menu owner also works when the search companion is disabled.
     // Never use a foreign HWND as the owner of a popup menu.

@@ -1,3 +1,4 @@
+use crate::i18n::Msg;
 use serde::{Deserialize, Serialize};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 pub const WAKE: usize = 0;
@@ -5,13 +6,37 @@ pub const LOCATE: usize = 1;
 pub const STAR: usize = 2;
 pub const RENAME: usize = 3;
 pub const COPY_PATH: usize = 4;
-pub const LABELS: [crate::i18n::Msg; 5] = [
-    crate::i18n::Msg::ToggleSearch,
-    crate::i18n::Msg::Locate,
-    crate::i18n::Msg::ToggleStar,
-    crate::i18n::Msg::Rename,
-    crate::i18n::Msg::CopyPath,
+pub const JUMP: usize = 5;
+pub const SETTINGS: usize = 6;
+pub const PROPERTIES: usize = 7;
+pub const MENU: usize = 8;
+pub const LABELS: [Msg; 9] = [
+    Msg::ToggleSearch,
+    Msg::Locate,
+    Msg::ToggleStar,
+    Msg::Rename,
+    Msg::CopyPath,
+    Msg::JumpMenu,
+    Msg::ShowSettings,
+    Msg::Properties,
+    Msg::ShowResultMenu,
 ];
+const FIXED: &[(Msg, Msg, &str)] = &[
+    (Msg::OpenSelected, Msg::MainSearch, "Enter"),
+    (Msg::HideSearch, Msg::MainSearch, "Esc"),
+    (Msg::SelectResults, Msg::InSearch, "↑ / ↓"),
+    (Msg::PageResults, Msg::InSearch, "PgUp / PgDn"),
+    (Msg::EdgeResults, Msg::InSearch, "Home / End"),
+    (Msg::EditEdges, Msg::InSearch, "Ctrl + Home / End"),
+    (Msg::FixedMenu, Msg::InSearch, "Menu / →"),
+    (Msg::FindSettings, Msg::InSettings, "Ctrl + F"),
+    (Msg::SwitchPages, Msg::InSettings, "Tab / Shift + Tab"),
+    (Msg::LanguageKey, Msg::InSettings, "F4"),
+    (Msg::ScanShortcut, Msg::Index, "Ctrl + Enter"),
+    (Msg::CopyProject, Msg::About, "Ctrl + C"),
+];
+pub const ROWS: usize = LABELS.len() + FIXED.len();
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Chord(pub u32, pub u16);
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -20,35 +45,41 @@ pub struct Keys {
     pub bindings: [Chord; LABELS.len()],
 }
 
-// A bare five-element list already meant "four actions + rebuild".
-// Wrap the new five actions to distinguish saved preferences unambiguously.
+// Bare lists predate the object format and include retired commands.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum SavedKeys {
-    Current { bindings: [Chord; LABELS.len()] },
+    Current { bindings: Vec<Chord> },
     Legacy(Vec<Chord>),
 }
 impl TryFrom<SavedKeys> for Keys {
     type Error = &'static str;
     fn try_from(saved: SavedKeys) -> Result<Self, Self::Error> {
-        let old = match saved {
-            SavedKeys::Current { bindings } => return Ok(Self { bindings }),
-            SavedKeys::Legacy(old) => old,
-        };
         let mut keys = Self::default();
-        match old.as_slice() {
-            [wake, locate, star, _, rename, copy] => {
-                keys.bindings = [*wake, *locate, *star, *rename, *copy];
+        let preserved = match saved {
+            SavedKeys::Current { bindings }
+                if bindings.len() == LABELS.len() || bindings.len() == JUMP =>
+            {
+                keys.bindings[..bindings.len()].copy_from_slice(&bindings);
+                bindings.len()
             }
-            [wake, locate, star, _] | [wake, locate, star, _, _] => {
-                keys.bindings[..RENAME].copy_from_slice(&[*wake, *locate, *star]);
-                for i in RENAME..LABELS.len() {
-                    if keys.bindings[..RENAME].contains(&keys.bindings[i]) {
-                        keys.bindings[i] = Chord(0, 0);
-                    }
+            SavedKeys::Current { .. } => return Err("Invalid shortcut list"),
+            SavedKeys::Legacy(old) => match old.as_slice() {
+                [wake, locate, star, _, rename, copy] => {
+                    keys.bindings[..JUMP].copy_from_slice(&[*wake, *locate, *star, *rename, *copy]);
+                    JUMP
                 }
+                [wake, locate, star, _] | [wake, locate, star, _, _] => {
+                    keys.bindings[..RENAME].copy_from_slice(&[*wake, *locate, *star]);
+                    RENAME
+                }
+                _ => return Err("Invalid shortcut list"),
+            },
+        };
+        for i in preserved..LABELS.len() {
+            if keys.bindings[..preserved].contains(&keys.bindings[i]) {
+                keys.bindings[i] = Chord(0, 0);
             }
-            _ => return Err("Invalid shortcut list"),
         }
         Ok(keys)
     }
@@ -58,7 +89,7 @@ fn old_shortcuts_drop_only_retired_actions() {
     let keys: Keys = serde_json::from_str("[[1,32],[2,13],[2,68],[2,188],[0,116]]").unwrap();
     assert_eq!(keys.bindings[WAKE], Chord(MOD_ALT, VK_SPACE));
     assert!(!keys.bindings.contains(&Chord(0, VK_F5)));
-    assert!(!keys.bindings.contains(&Chord(MOD_CONTROL, VK_OEM_COMMA)));
+    assert!(!keys.bindings[..JUMP].contains(&Chord(MOD_CONTROL, VK_OEM_COMMA)));
     let custom: Keys =
         serde_json::from_str("[[1,192],[2,13],[2,68],[2,188],[0,117],[6,80]]").unwrap();
     assert_eq!(custom.bindings[WAKE], Chord(MOD_ALT, VK_OEM_3));
@@ -84,6 +115,10 @@ impl Default for Keys {
                 Chord(MOD_CONTROL, VK_D),
                 Chord(0, VK_F2),
                 Chord(MOD_CONTROL | MOD_SHIFT, VK_C),
+                Chord(MOD_CONTROL, VK_G),
+                Chord(MOD_CONTROL, VK_OEM_COMMA),
+                Chord(MOD_ALT, VK_RETURN),
+                Chord(MOD_SHIFT, VK_F10),
             ],
         }
     }
@@ -115,19 +150,40 @@ impl Chord {
     }
 }
 impl Keys {
+    pub fn row(&self, i: usize) -> (Msg, Msg, String) {
+        if i >= LABELS.len() {
+            let (label, scope, key) = FIXED[i - LABELS.len()];
+            return (label, scope, key.into());
+        }
+        let scope = match i {
+            WAKE => Msg::Global,
+            JUMP => Msg::DialogScope,
+            _ => Msg::InSearch,
+        };
+        (LABELS[i], scope, self.bindings[i].label())
+    }
+
+    pub fn search_action(&self, chord: Chord) -> Option<usize> {
+        self.bindings
+            .iter()
+            .position(|&c| c == chord && c.1 != 0)
+            .filter(|&i| !matches!(i, WAKE | JUMP))
+    }
+
     pub fn assign(&mut self, i: usize, c: Chord) -> Result<(), &'static str> {
-        if c.1 == 0
+        if i >= LABELS.len()
+            || c.1 == 0
             || c.0 & !(MOD_CONTROL | MOD_ALT | MOD_SHIFT) != 0
             || c.label().contains('?')
             || c.0 & (MOD_CONTROL | MOD_ALT) == 0 && !(VK_F1..=VK_F11).contains(&c.1)
         {
-            return Err(crate::i18n::Msg::KeyRule.text());
+            return Err(Msg::KeyRule.text());
         }
         if c == Chord(MOD_ALT, VK_F4)
-            || c == Chord(MOD_SHIFT, VK_F10)
-            || c.0 == MOD_CONTROL && matches!(c.1, VK_C | VK_V | VK_X | VK_A | VK_Z | VK_G)
+            || (i != MENU && c == Chord(MOD_SHIFT, VK_F10))
+            || c.0 == MOD_CONTROL && matches!(c.1, VK_C | VK_V | VK_X | VK_A | VK_Z)
         {
-            return Err(crate::i18n::Msg::Reserved.text());
+            return Err(Msg::Reserved.text());
         }
         if self
             .bindings
@@ -135,16 +191,15 @@ impl Keys {
             .enumerate()
             .any(|(j, k)| i != j && *k == c)
         {
-            return Err(crate::i18n::Msg::KeyUsed.text());
+            return Err(Msg::KeyUsed.text());
         }
         self.bindings[i] = c;
         Ok(())
     }
     pub fn valid(mut self) -> bool {
-        self.bindings
-            .into_iter()
-            .enumerate()
-            .all(|(i, c)| (i >= RENAME && c == Chord(0, 0)) || self.assign(i, c).is_ok())
+        self.bindings.into_iter().enumerate().all(|(i, c)| {
+            (i >= RENAME && i != JUMP && c == Chord(0, 0)) || self.assign(i, c).is_ok()
+        })
     }
 }
 #[test]
@@ -159,7 +214,7 @@ fn single_press_keys_and_legacy_conflicts() {
     let old: Keys = serde_json::from_str("[[3,32],[0,113],[6,67],[2,188]]").unwrap();
     assert!(old.valid());
     assert_eq!(old.bindings[WAKE], Chord(MOD_CONTROL | MOD_ALT, VK_SPACE));
-    assert_eq!(&old.bindings[RENAME..], &[Chord(0, 0); 2]);
+    assert_eq!(&old.bindings[RENAME..JUMP], &[Chord(0, 0); 2]);
 }
 
 #[test]
@@ -170,4 +225,28 @@ fn shortcut_validation() {
     assert!(keys.assign(WAKE, keys.bindings[STAR]).is_err());
     keys.assign(WAKE, Chord(MOD_ALT, VK_SPACE)).unwrap();
     assert_eq!(keys.bindings[WAKE].label(), "Alt + Space");
+}
+
+#[test]
+fn added_bindings_preserve_previous_choices_and_respect_scope() {
+    let mut keys: Keys =
+        serde_json::from_str(r#"{"bindings":[[1,70],[2,13],[2,188],[0,113],[1,13]]}"#).unwrap();
+    assert!(keys.valid());
+    assert_eq!(keys.bindings[SETTINGS], Chord(0, 0));
+    assert_eq!(keys.bindings[PROPERTIES], Chord(0, 0));
+    assert_eq!(
+        keys.search_action(Chord(MOD_ALT, VK_RETURN)),
+        Some(COPY_PATH)
+    );
+    let previous = keys.bindings[JUMP];
+    assert!(keys.assign(LOCATE, previous).is_err());
+    keys.assign(JUMP, Chord(MOD_CONTROL, VK_J)).unwrap();
+    assert_eq!(keys.search_action(keys.bindings[JUMP]), None);
+    keys.assign(LOCATE, previous).unwrap();
+    assert_eq!(keys.search_action(previous), Some(LOCATE));
+    assert_eq!(keys.row(JUMP).2, "Ctrl + J");
+    assert_eq!(
+        serde_json::from_str::<Keys>(&serde_json::to_string(&keys).unwrap()).unwrap(),
+        keys
+    );
 }

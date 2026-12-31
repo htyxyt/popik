@@ -26,14 +26,16 @@ enum Location {
 }
 
 impl Finder {
-    fn search(query: &str) -> Self {
-        let query = query.trim().to_lowercase();
+    fn search(query: &str, shortcuts: &keys::Keys) -> Self {
+        let query = query.trim().to_lowercase().replace(" + ", "+");
         let mut hits = vec![];
         let mut add = |page: Page, label: &'static str, target: Location, hint: &str| {
             if query.is_empty() && label != page.title().text() {
                 return;
             }
-            let words = format!("{} {label} {hint}", page.title().text()).to_lowercase();
+            let words = format!("{} {label} {hint}", page.title().text())
+                .to_lowercase()
+                .replace(" + ", "+");
             if query.split_whitespace().all(|q| words.contains(q)) {
                 hits.push(Destination {
                     page,
@@ -97,11 +99,13 @@ impl Finder {
                     }
                 }
                 Page::Keys => {
-                    for (i, label) in keys::LABELS.into_iter().enumerate() {
-                        item(
-                            label,
+                    for i in 0..keys::ROWS {
+                        let (label, scope, key) = shortcuts.row(i);
+                        add(
+                            p,
+                            label.text(),
                             Location::Row(i),
-                            if i == 0 { Msg::Global } else { Msg::InSearch },
+                            &format!("{} {key}", scope.text()),
                         );
                     }
                 }
@@ -111,6 +115,9 @@ impl Finder {
                     item(Msg::PlusFolder, Location::Page, Msg::Priorities);
                     item(Msg::RuleFile, Location::Page, Msg::Priorities);
                     item(Msg::RestoreRules, Location::Page, Msg::Priorities);
+                    for level in crate::search::priority::Level::ALL {
+                        add(p, level.label(), Location::Page, Msg::Priorities.text());
+                    }
                 }
                 Page::Folders => {
                     item(Msg::Included, Location::Excluded(false), Msg::PlusFolder);
@@ -206,7 +213,8 @@ pub(in crate::ui) unsafe fn update(h: HWND, field: HWND) {
     let n = GetWindowTextW(field, buf.as_mut_ptr(), 128);
     let query = String::from_utf16_lossy(&buf[..n as usize]);
     ui(|u| {
-        u.draft().finder = Some(Finder::search(&query));
+        let d = u.draft();
+        d.finder = Some(Finder::search(&query, &d.data.keys));
         u.widgets.reveal_match = true;
     });
     InvalidateRect(h, null_mut(), 0);
@@ -220,7 +228,7 @@ pub(in crate::ui) unsafe fn handle(h: HWND, t: Target) {
         ui(|u| {
             let d = u.draft();
             d.recording = None;
-            d.finder = Some(Finder::search(""));
+            d.finder = Some(Finder::search("", &d.data.keys));
             u.widgets.reveal_match = true;
         });
         scale::controls();
@@ -293,7 +301,7 @@ fn lookup_only_navigates() {
         ("Arke", Page::Managers),
         ("窗口布局", Page::Layout),
         ("文件索引", Page::Folders),
-        ("启动指令", Page::Commands),
+        ("快捷指令", Page::Commands),
         ("屏蔽应用", Page::Exceptions),
         ("自动跳转", Page::Exceptions),
         ("项目地址", Page::About),
@@ -303,16 +311,24 @@ fn lookup_only_navigates() {
         ("最小", Page::Results),
         ("路径优先级", Page::Results),
     ] {
-        Finder::search(query).hits[0].open(&mut d);
+        Finder::search(query, &before.keys).hits[0].open(&mut d);
         assert_eq!(d.page, page, "{query}");
         if query == "排除" {
             assert!(d.excluding)
         }
         assert_eq!(d.data, before);
     }
+    let mut custom = before.keys;
+    custom
+        .assign(keys::JUMP, keys::Chord(MOD_CONTROL, VK_J))
+        .unwrap();
+    assert!(Finder::search("Ctrl+G", &custom).hits.is_empty());
+    Finder::search("Ctrl + J", &custom).hits[0].open(&mut d);
+    assert_eq!((d.page, d.focus), (Page::Keys, keys::JUMP));
+    assert!(d.recording.is_none());
     // A language match opens the selector and keeps the current tab.
     for language in ["English", "简体中文", "界面语言"] {
-        let hit = Finder::search(language).hits[0];
+        let hit = Finder::search(language, &before.keys).hits[0];
         assert!(matches!(hit.target, Location::Language));
         let page = d.page;
         hit.open(&mut d);
@@ -324,23 +340,30 @@ fn lookup_only_navigates() {
         "应用管理",
         "搜索框形态",
         "索引与更新",
-        "快捷指令",
+        "启动指令",
         "跳转例外",
         "搜索与目录",
         "窗口样式",
         "协议",
         "结果优先级",
     ] {
-        assert!(Finder::search(hidden).hits.is_empty(), "{hidden}");
+        assert!(
+            Finder::search(hidden, &before.keys).hits.is_empty(),
+            "{hidden}"
+        );
     }
-    assert_eq!(Finder::search("").hits.len(), TABS.len());
+    assert_eq!(Finder::search("", &before.keys).hits.len(), TABS.len());
     crate::i18n::set(crate::i18n::Language::En);
-    assert!(Finder::search("Jump exceptions").hits.is_empty());
+    assert!(
+        Finder::search("Jump exceptions", &before.keys)
+            .hits
+            .is_empty()
+    );
     assert_eq!(
-        Finder::search("excluded apps").hits[0].page,
+        Finder::search("excluded apps", &before.keys).hits[0].page,
         Page::Exceptions
     );
-    Finder::search("ALWAYS top").hits[0].open(&mut d);
+    Finder::search("ALWAYS top", &before.keys).hits[0].open(&mut d);
     assert_eq!(d.focus, 4);
     assert_eq!(d.data, before);
     crate::i18n::set(crate::i18n::Language::ZhCn);

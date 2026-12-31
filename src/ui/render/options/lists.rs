@@ -117,15 +117,12 @@ pub(super) fn heading(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction
 
 pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
     let (_, row, h) = d.viewport();
-    match d.page {
-        Page::Folders => scope_tabs(ui, d, ev),
-        Page::Results => priority_heading(ui),
-        _ => {}
+    if d.page == Page::Folders {
+        scope_tabs(ui, d, ev);
     }
     let n = d.count();
     if n == 0 {
         let (title, hint) = match d.page {
-            Page::Results => (Msg::EmptyPriority, Some(Msg::AddFolderTip)),
             Page::Folders if d.excluding => (Msg::EmptyExclude, Some(Msg::ExclusionTip)),
             Page::Folders => (Msg::EmptyIndex, Some(Msg::AddFolderTip)),
             Page::Exceptions => (Msg::NoExceptions, Some(Msg::AimTip)),
@@ -358,9 +355,8 @@ fn schedule(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize
 fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
     let row_action = match d.page {
         Page::Managers => Some(Target::Toggle(i)),
-        Page::Keys => Some(Target::Record(i)),
+        Page::Keys if i < keys::LABELS.len() => Some(Target::Record(i)),
         Page::Commands => Some(Target::Edit(i)),
-        Page::Results => Some(Target::Schedule(i)),
         _ => None,
     };
     let (_, r) = ui
@@ -388,12 +384,14 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
                     return;
                 }
                 Page::Keys => {
-                    pair(
-                        ui,
-                        keys::LABELS[i].text(),
-                        if i == 0 { Msg::Global } else { Msg::InSearch }.text(),
-                    );
-                    let key = d.data.keys.bindings[i].label();
+                    let (name, scope, key) = d.data.keys.row(i);
+                    pair(ui, name.text(), scope.text());
+                    if i >= keys::LABELS.len() {
+                        ui.row().w(213).justify_center().children(|ui| {
+                            ui.text(key).muted();
+                        });
+                        return;
+                    }
                     ev.response(
                         ui.button(if d.recording == Some(i) {
                             Msg::Record.text()
@@ -437,32 +435,6 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
                                 );
                             });
                     ui.tooltip(&label, &full);
-                }
-                Page::Results => {
-                    use crate::search::priority::Level;
-                    let rule = &d.data.priorities.0[i];
-                    let name = rule
-                        .path
-                        .rsplit('\\')
-                        .find(|s| !s.is_empty())
-                        .unwrap_or(&rule.path);
-                    let c = if !rule.enabled {
-                        SUB
-                    } else {
-                        match rule.level {
-                            Level::High => 0x118265,
-                            Level::Normal => BLUE,
-                            Level::Low => SUB,
-                            Level::Hide => 0xb55343,
-                        }
-                    };
-                    ui.row().w(8).h(8).rounded(4).bg(color(c)).children(|_| {});
-                    pair(ui, name, if name == rule.path { "" } else { &rule.path });
-                    let mut level = rule.level;
-                    let values = Level::ALL.map(|v| (v, v.label()));
-                    let r = ui.select(&mut level, &values).w(120).response();
-                    ev.select(ui, r, Target::Level(i, level));
-                    switch(ui, ev, rule.enabled, name, i);
                 }
                 Page::Folders => {
                     let path = d.index_path(i);
@@ -519,7 +491,7 @@ impl Interaction {
         self.select_value(ui, r, t, false);
     }
     fn select_value(&mut self, ui: &mut View<'_>, r: Response, t: Target, detail: bool) {
-        if let Target::Plan(i, _) | Target::Level(i, _) = t
+        if let Target::Plan(i, _) = t
             && self.focus_control == Some((i, detail))
         {
             ui.focus(&r);
@@ -610,19 +582,4 @@ fn minimum(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
         .w(148)
         .response();
     ev.select(ui, r, Target::Minimum(min));
-}
-
-fn priority_heading(ui: &mut View<'_>) {
-    ui.row()
-        .w_fill()
-        .h(INDEX_TOP - HEADER)
-        .pb(8)
-        .gap(14)
-        .items_center()
-        .children(|ui| {
-            ui.text(Msg::Priorities.text())
-                .font_semibold()
-                .text_size(16);
-            caption(ui, Msg::PriorityHint.text());
-        });
 }

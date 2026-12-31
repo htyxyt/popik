@@ -122,6 +122,7 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) 
             3 => shortcut(keys::STAR),
             actions::PATH => shortcut(keys::COPY_PATH),
             actions::RENAME => shortcut(keys::RENAME),
+            actions::PROPERTIES => shortcut(keys::PROPERTIES),
             _ => String::new(),
         };
         let disabled = root && matches!(id, actions::CUT | actions::RENAME | actions::DELETE);

@@ -28,7 +28,6 @@ impl Level {
 pub struct Rule {
     pub path: String,
     pub level: Level,
-    pub enabled: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rules(pub Vec<Rule>);
@@ -54,7 +53,6 @@ impl Default for Rules {
             .map(|(path, level)| Rule {
                 path: path.into(),
                 level,
-                enabled: true,
             })
             .collect(),
         )
@@ -78,7 +76,6 @@ impl Rules {
     pub fn add(&mut self, path: String) -> usize {
         let key = resolve(&path);
         if let Some(i) = self.0.iter().position(|r| resolve(&r.path) == key) {
-            self.0[i].enabled = true;
             return i;
         }
         self.0.insert(
@@ -86,7 +83,6 @@ impl Rules {
             Rule {
                 path,
                 level: Level::High,
-                enabled: true,
             },
         );
         0
@@ -106,7 +102,7 @@ impl Compiled {
         }
         *self = Self::default();
         self.source.clone_from(&rules.0);
-        for rule in rules.0.iter().filter(|r| r.enabled) {
+        for rule in &rules.0 {
             if let [ch @ (b'.' | b'~' | b'$'), b'*'] = rule.path.as_bytes() {
                 self.prefixes.push((*ch, rule.level));
             } else if let Some(path) = resolve(&rule.path) {

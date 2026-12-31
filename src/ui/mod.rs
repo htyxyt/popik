@@ -456,9 +456,9 @@ unsafe fn show(h: HWND, prefs: bool) {
         SetForegroundWindow(h);
         return;
     }
+    manual::bind(h, None);
     if !prefs {
         let source = GetForegroundWindow();
-        manual::bind(h, None);
         companion::detach(h);
         probe_folder(h, source, None);
     }
@@ -513,11 +513,30 @@ unsafe fn close_prefs(h: HWND, save: bool) {
             next,
         )
     });
+    // Probe only changed dialog bindings. A swap with the outgoing global key
+    // is safe because that registration is ours until the save succeeds.
+    let jump = ui(|u| u.draft().data.keys.bindings[keys::JUMP]);
+    if save && jump != binding(keys::JUMP) && !(old != 0 && jump == binding(keys::WAKE)) {
+        if !register(h, manual::HOTKEY as i32, jump) {
+            ui(|u| {
+                let d = u.draft();
+                d.action(Target::Tab(Page::Keys));
+                d.focus = keys::JUMP;
+                d.error = Some(crate::i18n::Msg::JumpKeyError.text());
+                d.step(0);
+            });
+            InvalidateRect(h, null_mut(), 0);
+            return;
+        }
+        UnregisterHotKey(h, manual::HOTKEY as i32);
+    }
     if old != new && !register(h, new, chord) {
         ui(|u| {
             let d = u.draft();
             d.action(Target::Tab(Page::Keys));
+            d.focus = keys::WAKE;
             d.error = Some(crate::i18n::Msg::GlobalKeyError.text());
+            d.step(0);
         });
         InvalidateRect(h, null_mut(), 0);
         return;
@@ -763,7 +782,6 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
             preferences::finder::handle(h, t)
         }
         Target::Done => close_prefs(h, true),
-        Target::Schedule(i) => schedule_control(h, i, false),
         Target::Scan(i) => ui(|u| {
             let Some(d) = &u.preferences else { return };
             if d.can_scan(i, u.busy, &u.shared.read().unwrap()) {
@@ -774,21 +792,14 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
             }
         }),
         Target::Minimum(n) => ui(|u| u.draft().data.search_min_bytes = n),
-        Target::Level(i, level) => ui(|u| {
-            let d = u.draft();
-            if let Some(rule) = d.data.priorities.0.get_mut(i) {
-                rule.level = level;
-                rule.enabled = true;
-                d.focus = i;
-            }
-        }),
         Target::Language(_) => {
             ui(|u| u.draft().action(t));
             SetWindowTextW(h, wide_msg!(PrefsTitle));
         }
         Target::Reindex => rebuild_index(),
         Target::Sample(folders) => preferences::sample(h, folders),
-        Target::MenuFocus(_)
+        Target::ListFocus(_)
+        | Target::Level(..)
         | Target::DropCommand(..)
         | Target::Shift(..)
         | Target::Plan(..)
@@ -864,13 +875,12 @@ unsafe fn deliver(h: HWND) {
 unsafe fn schedule_control(h: HWND, i: usize, detail: bool) {
     let ready = ui(|u| {
         let d = u.draft();
-        if (d.page == Page::Folders && d.excluding) || i >= d.count() {
+        if d.excluding || i >= d.count() {
             return false;
         }
         d.focus = i;
         d.step(0);
         let detail = detail
-            && d.page == Page::Folders
             && matches!(
                 d.data.plan(d.index_path(i)),
                 settings::Plan::Every(_) | settings::Plan::Daily(_)
@@ -920,7 +930,10 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
     }
     let chord = keys::Chord(mods, k);
     if ui(|u| u.preferences.is_some()) {
-        if k == VK_ESCAPE && ui(|u| u.widgets.dragging) {
+        if ui(|u| u.widgets.dragging) {
+            if k != VK_ESCAPE {
+                return true;
+            }
             ui(|u| u.widgets.key = Some(cpui::Key::Escape));
             deliver(h);
             return true;
@@ -1022,7 +1035,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                     ui(|u| u.widgets.key = Some(cpui::Key::Enter));
                     deliver(h);
                 }
-                VK_APPS if ui(|u| matches!(u.draft().page, Page::Folders | Page::Results)) => {
+                VK_APPS if ui(|u| u.draft().page == Page::Folders) => {
                     schedule_control(h, ui(|u| u.draft().focus), mods == MOD_SHIFT)
                 }
                 VK_INSERT if ui(|u| u.draft().page == Page::Commands) => {
@@ -1061,6 +1074,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                         )),
                         VK_UP => d.step(-1),
                         VK_DOWN => d.step(1),
+                        VK_LEFT | VK_RIGHT if d.page == Page::Results => d.move_rule(k == VK_RIGHT),
                         VK_LEFT | VK_RIGHT if d.page == Page::Folders => {
                             d.action(Target::Excluded(k == VK_RIGHT))
                         }
@@ -1073,9 +1087,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                         VK_SPACE if d.page == Page::Behavior => d.action(Target::Behavior(d.focus)),
                         VK_SPACE if d.page == Page::Keys => d.action(Target::Record(d.focus)),
                         VK_DELETE if d.page.collection() => d.action(Target::Remove(d.focus)),
-                        VK_SPACE
-                            if matches!(d.page, Page::Managers | Page::Folders | Page::Results) =>
-                        {
+                        VK_SPACE if matches!(d.page, Page::Managers | Page::Folders) => {
                             d.action(Target::Toggle(d.focus))
                         }
                         _ => {}
@@ -1087,22 +1099,22 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
         InvalidateRect(h, null_mut(), 0);
         return true;
     }
-    let action = ui(|u| {
-        u.shared
-            .read()
-            .unwrap()
-            .keys
-            .bindings
-            .iter()
-            .position(|c| *c == chord)
-    });
+    let action = ui(|u| u.shared.read().unwrap().keys.search_action(chord));
     match action {
+        Some(keys::SETTINGS) => show(h, true),
+        Some(keys::MENU) => {
+            if ui(|u| u.current_hit().is_some()) {
+                result_menu(h, ui(|u| u.selected), None);
+            }
+        }
         Some(keys::LOCATE) => activate(h, true),
         Some(keys::STAR) => shelf::toggle(h, ui(|u| u.current_hit())),
-        Some(i @ (keys::RENAME | keys::COPY_PATH)) => {
+        Some(i @ (keys::RENAME | keys::COPY_PATH | keys::PROPERTIES)) => {
             if let Some(hit) = ui(|u| u.current_hit()) {
                 if i == keys::COPY_PATH {
                     actions::apply(h, hit, actions::PATH);
+                } else if i == keys::PROPERTIES && hit.kind() != Kind::Command {
+                    actions::apply(h, hit, actions::PROPERTIES);
                 } else if hit.kind() != Kind::Command && hit.path().file_name().is_some() {
                     actions::apply(h, hit, actions::RENAME);
                 }
@@ -1354,9 +1366,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             let delta = (w >> 16) as i16 as i32;
             if ui(|u| {
                 u.widgets.select_open.is_some()
-                    || u.preferences
-                        .as_ref()
-                        .is_some_and(|d| d.page == Page::Menu || d.finder.is_some())
+                    || u.preferences.as_ref().is_some_and(|d| {
+                        matches!(d.page, Page::Menu | Page::Results) || d.finder.is_some()
+                    })
             }) {
                 ui(|u| u.widgets.wheel -= delta as f32);
                 InvalidateRect(h, null_mut(), 0);
@@ -1780,8 +1792,8 @@ unsafe fn run(config: std::path::PathBuf) {
                                 .read()
                                 .unwrap()
                                 .keys
-                                .bindings
-                                .contains(&keys::Chord(mods, k))
+                                .search_action(keys::Chord(mods, k))
+                                .is_some()
                         })))
             {
                 continue;

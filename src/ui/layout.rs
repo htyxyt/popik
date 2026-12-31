@@ -40,7 +40,7 @@ impl SettingsFrame {
         self.fit(60, 84)
     }
     pub fn nav_row(self) -> i32 {
-        self.fit(26, 39)
+        self.fit(24, 36)
     }
     pub fn brand(self) -> i32 {
         self.fit(46, 64)
@@ -66,7 +66,7 @@ impl SettingsFrame {
         }
     }
     pub fn group(self) -> i32 {
-        self.fit(21, 32)
+        self.fit(19, 29)
     }
     pub fn language(self) -> i32 {
         self.fit(32, 47)
@@ -218,13 +218,13 @@ pub enum Page {
     #[default]
     Layout,
     Behavior,
-    Keys,
-    Results,
     Folders,
+    Results,
+    Favorites,
     Managers,
     Exceptions,
+    Keys,
     Menu,
-    Favorites,
     Commands,
     About,
 }
@@ -258,13 +258,13 @@ use crate::i18n::Msg;
 pub const TABS: [(Page, Msg, Option<Msg>); 11] = [
     (Page::Layout, Msg::Layout, Some(Msg::Windows)),
     (Page::Behavior, Msg::Behavior, None),
-    (Page::Keys, Msg::Keys, None),
-    (Page::Results, Msg::Results, Some(Msg::SearchNavigation)),
-    (Page::Folders, Msg::Index, None),
-    (Page::Managers, Msg::Managers, None),
-    (Page::Exceptions, Msg::Exceptions, None),
-    (Page::Menu, Msg::ResultMenu, Some(Msg::ActionsGroup)),
+    (Page::Folders, Msg::Index, Some(Msg::SearchNavigation)),
+    (Page::Results, Msg::Results, None),
     (Page::Favorites, Msg::Favorites, None),
+    (Page::Managers, Msg::Managers, Some(Msg::AutoJumpGroup)),
+    (Page::Exceptions, Msg::Exceptions, None),
+    (Page::Keys, Msg::Keys, Some(Msg::ActionsGroup)),
+    (Page::Menu, Msg::ResultMenu, None),
     (Page::Commands, Msg::Commands, None),
     (Page::About, Msg::About, None),
 ];
@@ -272,10 +272,12 @@ pub const FIND_Y: i32 = 88;
 pub const CLOSE_SPACE: i32 = 48;
 pub const INDEX_TOP: i32 = HEADER + 56;
 pub const INDEX_ROW: i32 = 68;
+pub const ABOUT_GAP: i32 = 13;
 
 pub const MANAGER_ROW: i32 = 72;
 
 pub const LIST_ROW: i32 = 76;
+pub const KEY_ROW: i32 = 61;
 pub const SIDEBAR: i32 = 212;
 pub const PADDING: i32 = 36;
 #[cfg(test)]
@@ -320,9 +322,8 @@ pub enum Target {
     Level(usize, crate::search::priority::Level),
     DropCommand(usize, crate::settings::Placement, usize),
     Sample(bool),
-    MenuFocus(usize),
+    ListFocus(usize),
     Shift(usize, bool),
-    Schedule(usize),
     Plan(usize, crate::settings::Plan),
     Scan(usize),
     Language(crate::i18n::Language),

@@ -189,11 +189,36 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         58 => ui(|u| u.draft().data.disabled_roots.len() as isize),
         59 => key(h, VK_A, MOD_CONTROL) as isize,
         57 => ui(|u| u.widgets.schedule_edit.is_some() as isize),
-        55 => ui(|u| u.draft().data.priorities.0[0].enabled as isize),
+        55 => ui(|u| u.draft().data.priorities.0.len() as isize),
+        83 => key(h, VK_OEM_COMMA, MOD_CONTROL) as isize,
+        84 => key(h, VK_J, MOD_CONTROL) as isize,
+        87 => key(h, VK_F10, MOD_SHIFT) as isize,
+        85 => ui(|u| u.draft().data.priorities.0[0].level as isize),
+        86 => {
+            let edit = ui(|u| u.edit);
+            let taken = keys::Chord(MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F7);
+            if !register(edit, 45, taken) {
+                return 0;
+            }
+            let previous = binding(keys::JUMP);
+            ui(|u| u.draft().data.keys.bindings[keys::JUMP] = taken);
+            close_prefs(h, true);
+            UnregisterHotKey(edit, 45);
+            let rejected = binding(keys::JUMP) == previous
+                && ui(|u| {
+                    u.preferences
+                        .as_ref()
+                        .is_some_and(|d| d.error.is_some() && d.focus == keys::JUMP)
+                });
+            if rejected {
+                ui(|u| u.draft().data.keys.bindings[keys::JUMP] = previous);
+            }
+            rejected as isize
+        }
         51 => check_scroll_frames(h) as isize,
         49 => {
             // Exercise dispatch on the window thread without synthesizing global input.
-            assert!(!key(h, VK_OEM_COMMA, MOD_CONTROL));
+            assert!(!key(h, VK_G, MOD_CONTROL));
             assert!(!key(h, VK_HOME, MOD_CONTROL));
             assert!(!key(h, VK_END, MOD_SHIFT));
             if ui(|u| u.hits.is_empty()) {
@@ -224,7 +249,12 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
                 h,
                 crate::jump::picker::Picker::detect(crate::jump::picker::active()),
             );
-            1
+            let edit = ui(|u| u.edit);
+            let occupied = !register(edit, 43, keys::Chord(MOD_CONTROL, VK_J));
+            let previous_free = register(edit, 44, keys::Chord(MOD_CONTROL, VK_G));
+            UnregisterHotKey(edit, 43);
+            UnregisterHotKey(edit, 44);
+            (occupied && previous_free) as isize
         }
         11 => {
             activate(h, true);
@@ -515,6 +545,10 @@ fn attached_picker() {
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(&image, "Popik private dialog test").unwrap();
         let mut prefs = settings::Settings::default();
+        prefs
+            .keys
+            .assign(keys::JUMP, keys::Chord(MOD_CONTROL, VK_J))
+            .unwrap();
         prefs.folders.push(root.clone());
         prefs.add_favorite(folder.clone(), true).unwrap();
         prefs.add_favorite(image.clone(), false).unwrap();
@@ -674,7 +708,7 @@ fn attached_picker() {
             let menu = rect(popup);
             let bar = rect(h);
             println!(
-                "Ctrl+G menu {}..{} at {}, bar {}..{} at {}",
+                "Folder menu menu {}..{} at {}, bar {}..{} at {}",
                 menu.top,
                 menu.bottom,
                 menu.left,
@@ -685,7 +719,7 @@ fn attached_picker() {
             assert!((menu.left - bar.left).abs() <= px(12));
             assert!(menu.top >= bar.top + px(HEAD) || menu.bottom <= bar.top);
             println!(
-                "Ctrl+G visible after {:?} (includes polling)",
+                "Folder menu visible after {:?} (includes polling)",
                 started.elapsed()
             );
             assert_eq!(menu.bottom - menu.top, px(100) + 2);
@@ -700,7 +734,7 @@ fn attached_picker() {
             if !arrived {
                 PostMessageW(owner, WM_CANCELMODE, 0, 0);
             }
-            assert!(arrived, "Ctrl+G favorite navigation");
+            assert!(arrived, "Folder menu favorite navigation");
             // Select the delayed manager row after unrelated keypad input.
             wait(|| !in_menu(owner));
             assert_eq!(front(picker), 1);
@@ -721,7 +755,7 @@ fn attached_picker() {
             }
             assert!(
                 check_picker(picker, &std::env::current_dir().unwrap()),
-                "Ctrl+G manager navigation"
+                "Folder menu manager navigation"
             );
             search("ＧＷＣＧＱ　＊。txt　size：＜１０ＫＢ");
             assert_eq!(SendMessageW(h, INSPECT, 9, 8), 1);
@@ -1083,7 +1117,7 @@ unsafe fn arrows(h: HWND, edit: HWND) {
     assert_ne!(IsWindowVisible(h), 0);
     assert_eq!(GetWindowTextLengthW(edit) as usize, len);
     assert_eq!(SendMessageW(h, INSPECT, 14, 0), selected);
-    post(VK_RIGHT);
+    PostMessageW(h, INSPECT, 87, 0);
     wait(in_menu);
     post(VK_DOWN);
     if SendMessageW(h, INSPECT, 13, 0) == 0 {
@@ -1547,6 +1581,9 @@ fn search_window() {
                 click(770, HEADER + 35);
                 assert_eq!(get(18), 1);
                 assert_eq!(get(17), 0);
+                click(770, HEADER + keys::JUMP as i32 * KEY_ROW + 25);
+                assert_eq!(get(84), 1);
+                assert_eq!(get(17), 0);
                 tab(Page::Commands);
                 snap(13);
                 click(777, HEADER + LIST_ROW + 36);
@@ -1681,11 +1718,28 @@ fn search_window() {
                 SendMessageW(h, INSPECT, 64, 1);
                 snap(38);
                 SendMessageW(h, INSPECT, 64, 0);
-                assert_eq!(get(55), 1);
-                click(RIGHT - 107, INDEX_TOP + 30);
-                assert_eq!(get(55), 0);
-                click(RIGHT - 107, INDEX_TOP + 30);
-                assert_eq!(get(55), 1);
+                let count = get(55);
+                get(21);
+                let rule_at = |x, y| ((px(y) << 16) | px(x)) as isize;
+                SendMessageW(h, WM_LBUTTONDOWN, 1, rule_at(680, INDEX_TOP + 64));
+                SendMessageW(h, WM_MOUSEMOVE, 1, rule_at(696, INDEX_TOP + 66));
+                get(21);
+                assert_eq!(get(67), 1);
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(67) == 0);
+                SendMessageW(h, WM_LBUTTONUP, 0, rule_at(370, INDEX_TOP + 105));
+                assert_eq!(get(85), 1, "Escape cancels the drag");
+                drag(680, INDEX_TOP + 64, 370, INDEX_TOP + 105);
+                assert_eq!(get(85), 0, "move into empty High group");
+                PostMessageW(h, WM_KEYDOWN, VK_RIGHT as usize, 1);
+                wait(|| get(85) == 1);
+                PostMessageW(h, WM_KEYDOWN, VK_LEFT as usize, 1);
+                wait(|| get(85) == 0);
+                PostMessageW(h, WM_KEYDOWN, VK_SPACE as usize, 1);
+                PostMessageW(h, WM_KEYDOWN, VK_DELETE as usize, 1);
+                wait(|| get(55) == count - 1);
+                click(570, OPTIONS_H - 42);
+                assert_eq!(get(55), count);
                 tab(Page::Folders);
                 assert_eq!(get(22), 1);
                 click(300, HEADER + 24);
@@ -1728,7 +1782,13 @@ fn search_window() {
                 assert_eq!(get(4), 1);
                 click(RIGHT - 44, OPTIONS_H - 42);
                 wait(|| get(1) == 1 && get(2) == 6 && get(8) == 0);
-                SendMessageW(h, PREFS, 0, 0);
+                assert_eq!(get(83), 1);
+                assert_eq!(get(4), 1);
+                assert_eq!(
+                    get(86),
+                    1,
+                    "dialog binding must reject a competing registration"
+                );
                 assert_eq!(
                     get(20),
                     1,
@@ -1862,6 +1922,10 @@ fn search_window() {
             run(path.clone());
             t.join().unwrap();
             let settings = settings::Settings::load(&path);
+            assert_eq!(
+                settings.keys.bindings[keys::JUMP],
+                keys::Chord(MOD_CONTROL, VK_J)
+            );
             assert_eq!(
                 settings.keys.bindings[0],
                 keys::Chord(MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F9)

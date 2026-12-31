@@ -1,5 +1,6 @@
 mod about;
 mod lists;
+mod priorities;
 pub(super) mod window;
 use super::*;
 use crate::ui::Draft;
@@ -117,6 +118,7 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
                         ui.key(d.page as u8, |ui| match d.page {
                             Page::About => about::show(ui, u, d, ev),
                             Page::Menu => super::menu_editor::show(ui, d, ev),
+                            Page::Results => priorities::show(ui, d, ev),
                             Page::Layout => appearance(ui, d, ev),
                             Page::Behavior => behavior(ui, d, ev),
                             _ => collection(ui, u, d, ev),
@@ -253,6 +255,9 @@ fn sidebar(
                     Page::Commands => Icon::Terminal,
                     Page::About => {
                         ui.spacer();
+                        gap(ui, (ABOUT_GAP - 1) / 2);
+                        ui.row().h(1).w_fill().bg(color(0xd7dfeb)).children(|_| {});
+                        gap(ui, (ABOUT_GAP - 1) / 2);
                         Icon::Info
                     }
                 };
@@ -418,6 +423,7 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 Page::Layout => caption(ui, Msg::WindowKeys.text()),
                 Page::Behavior => caption(ui, Msg::SelectKeys.text()),
                 Page::Menu => caption(ui, Msg::MenuKeys.text()),
+                Page::Results => caption(ui, Msg::PriorityKeys.text()),
                 Page::About => about::version(ui),
                 _ => {
                     ui.spacer();

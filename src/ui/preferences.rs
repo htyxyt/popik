@@ -1,4 +1,5 @@
 use super::*;
+use crate::search::priority::Level;
 use crate::settings::Settings;
 use std::path::PathBuf;
 pub(super) struct Form {
@@ -9,6 +10,8 @@ pub(super) struct Form {
 #[derive(Default)]
 pub(super) struct Draft {
     pub data: Settings,
+    // Presentation order only. Keep the stored rules untouched when navigating.
+    pub priority_order: Vec<usize>,
     pub frame: SettingsFrame,
     pub sample: Vec<settings::MenuCommand>,
     pub sample_type: Option<String>,
@@ -58,6 +61,9 @@ impl Draft {
     fn navigate(&mut self, page: Page) {
         self.positions[self.page as usize] = (self.focus, self.scroll_y);
         self.page = page;
+        if page == Page::Results {
+            self.group_rules();
+        }
         let (focus, scroll) = self.positions[page as usize];
         self.focus = focus.min(self.count().saturating_sub(1));
         self.scroll_y = scroll.min(self.limit());
@@ -131,7 +137,7 @@ impl Draft {
             Page::Layout | Page::About => 0,
             Page::Behavior => WINDOW_OPTIONS.len(),
             Page::Commands => self.data.commands.0.len(),
-            Page::Keys => keys::LABELS.len(),
+            Page::Keys => keys::ROWS,
             Page::Menu => self.menu().0.len(),
         }
     }
@@ -139,6 +145,7 @@ impl Draft {
         let (top, row, bottom) = match self.page {
             Page::Menu => (HEADER, 49, 12),
             Page::Managers => (HEADER, MANAGER_ROW, 10),
+            Page::Keys => (HEADER, KEY_ROW, 10),
             Page::Folders => (INDEX_TOP, INDEX_ROW, 40),
             Page::Results => (INDEX_TOP, INDEX_ROW, 10),
             _ => (HEADER, LIST_ROW, 10),
@@ -149,6 +156,26 @@ impl Draft {
             row,
             self.frame.height - top - reserve - self.frame.footer(),
         )
+    }
+    fn group_rules(&mut self) {
+        let rules = &self.data.priorities.0;
+        self.priority_order.clear();
+        self.priority_order.extend(0..rules.len());
+        self.priority_order.sort_by_key(|&i| rules[i].level);
+    }
+    pub fn move_rule(&mut self, right: bool) {
+        let Some(&index) = self.priority_order.get(self.focus) else {
+            return;
+        };
+        let current = self.data.priorities.0[index].level as usize;
+        let next = if right {
+            current + 1
+        } else {
+            current.saturating_sub(1)
+        };
+        if let Some(&level) = Level::ALL.get(next) {
+            self.action(Target::Level(self.focus, level));
+        }
     }
     pub fn limit(&self) -> i32 {
         let (_, row, height) = self.viewport();
@@ -171,10 +198,22 @@ impl Draft {
     pub fn step(&mut self, by: i32) {
         self.focus =
             (self.focus as i32 + by).clamp(0, self.count().saturating_sub(1) as i32) as usize;
+        if self.page == Page::Results {
+            return;
+        }
         let (_, row, h) = self.viewport();
         let y = self.focus as i32 * row;
         self.scroll_y = self.scroll_y.clamp(y + row - h, y).clamp(0, self.limit());
         self.goal = self.scroll_y;
+    }
+    fn reveal_rule(&mut self, index: usize) {
+        self.group_rules();
+        self.focus = self
+            .priority_order
+            .iter()
+            .position(|&i| i == index)
+            .unwrap();
+        self.step(0);
     }
     pub fn action(&mut self, t: Target) {
         self.goal = self.scroll_y;
@@ -207,10 +246,10 @@ impl Draft {
                 self.excluding = excluding;
                 self.focus = 0;
             }
-            Target::Toggle(i) if self.page == Page::Results => {
-                if let Some(rule) = self.data.priorities.0.get_mut(i) {
-                    rule.enabled = !rule.enabled;
-                    self.focus = i;
+            Target::Level(i, level) if self.page == Page::Results => {
+                if let Some(&index) = self.priority_order.get(i) {
+                    self.data.priorities.0[index].level = level;
+                    self.reveal_rule(index);
                 }
             }
             Target::Toggle(i) if self.page == Page::Folders && i < self.fixed() => {
@@ -227,7 +266,9 @@ impl Draft {
                 let n = self.fixed();
                 if i >= n && i < self.count() {
                     if self.page == Page::Results {
-                        self.data.priorities.0.remove(i);
+                        self.data.priorities.0.remove(self.priority_order[i]);
+                        self.group_rules();
+                        self.focus = i;
                     } else if self.excluding {
                         self.data.excluded.remove(i);
                     } else {
@@ -237,16 +278,21 @@ impl Draft {
                     self.step(0);
                 }
             }
-            Target::Record(i) => {
+            Target::Record(i) if self.page == Page::Keys && i < keys::LABELS.len() => {
                 self.recording = Some(i);
                 self.focus = i;
             }
             Target::Reset if self.page == Page::Results => {
                 self.data.priorities = Default::default();
+                self.group_rules();
                 self.focus = 0;
                 self.step(0);
             }
-            Target::MenuFocus(i) if self.page == Page::Menu && i < self.count() => self.focus = i,
+            Target::ListFocus(i)
+                if matches!(self.page, Page::Menu | Page::Results) && i < self.count() =>
+            {
+                self.focus = i
+            }
             Target::DropCommand(i, p, slot) if self.page == Page::Menu && i < self.count() => {
                 let mut m = self.menu();
                 self.focus = m.relocate(i, p, slot);
@@ -325,11 +371,11 @@ impl Draft {
                 return Err(crate::i18n::Msg::PickFolder.text());
             }
             if self.page == Page::Results {
-                self.focus = self
+                let index = self
                     .data
                     .priorities
                     .add(path.to_string_lossy().into_owned());
-                self.step(0);
+                self.reveal_rule(index);
                 return Ok(());
             }
             if !self.excluding && self.sources.iter().any(same) {
@@ -639,10 +685,14 @@ fn index_actions_keep_exclusions_separate() {
     d.action(Target::Tab(Page::Results));
     assert_eq!(d.page, Page::Results);
     d.add(r"D:\Reports".into()).unwrap();
-    d.action(Target::Toggle(0));
-    assert!(!d.data.priorities.0[0].enabled);
+    assert_eq!(d.data.priorities.0[0].level, Level::High);
+    d.action(Target::Level(0, Level::Hide));
+    assert_eq!(d.priority_order[d.focus], 0);
+    d.move_rule(false);
+    assert_eq!(d.data.priorities.0[0].level, Level::Low);
+    assert_eq!(d.priority_order[d.focus], 0);
     assert!(saved.same_index(&d.data));
-    d.action(Target::Remove(0));
+    d.action(Target::Remove(d.focus));
     assert_eq!(d.data.priorities, saved.priorities);
     d.action(Target::Tab(Page::Folders));
     d.action(Target::Toggle(0));
@@ -800,6 +850,7 @@ fn settings_sidebar_and_list_fit_all_heights() {
             + f.search_row()
             + groups * f.group()
             + TABS.len() as i32 * f.nav_row()
+            + ABOUT_GAP
             + LANG_ROW
             + f.language();
         assert!(used <= f.height);
@@ -865,4 +916,30 @@ fn jump_exceptions_edit_only_the_draft() {
     assert!(d.data.same_index(&saved));
     d.action(Target::Remove(0));
     assert_eq!(d.data, saved);
+}
+
+#[test]
+fn priority_moves_and_fixed_shortcuts_are_non_destructive() {
+    let mut d = Draft::default();
+    d.action(Target::Tab(Page::Results));
+    let saved = d.data.priorities.clone();
+    d.action(Target::Toggle(0));
+    assert_eq!(d.data.priorities, saved);
+    for level in Level::ALL {
+        d.action(Target::Level(d.focus, level));
+        assert_eq!(d.priority_order[d.focus], 0);
+        assert_eq!(d.data.priorities.0[0].level, level);
+        assert_eq!(d.data.priorities.0.len(), saved.0.len());
+    }
+    while d.count() > 0 {
+        d.action(Target::Remove(d.focus));
+    }
+    d.move_rule(true);
+    d.action(Target::Reset);
+    assert_eq!(d.data.priorities, saved);
+    d.action(Target::Tab(Page::Keys));
+    for i in keys::LABELS.len()..keys::ROWS {
+        d.action(Target::Record(i));
+        assert!(d.recording.is_none());
+    }
 }
