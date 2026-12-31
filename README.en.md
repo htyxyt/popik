@@ -74,7 +74,7 @@ You can also type directly below the dialog. Here, pinyin initials, a file exten
 
 When you switch quickly between file managers, Popik follows only the last window you used. It skips automatic navigation if the lookup times out, the active path is ambiguous or you are editing the dialog's address bar.
 
-`Ctrl + G` shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended without renumbering existing entries. Background tabs that expose only a short name may be missing. With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
+`Ctrl + G` shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended at the end. The menu hides row numbers, but `1` through `9` still select the first nine entries. If a manager exposes only short tab names, visit the tab and wait for the address bar to update. Some custom tabs cannot be identified. See [file manager support](FILE_MANAGERS.md#标签页与活动路径). With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
 
 <details>
 <summary>13 supported file managers and tab support</summary>

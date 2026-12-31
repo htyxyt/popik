@@ -80,7 +80,6 @@ pub(super) struct PlaceRow {
     pub title: String,
     pub path: Option<String>,
     pub selected: bool,
-    pub number: usize,
 }
 impl cpui::App for PlaceRow {
     fn ui(&mut self, ui: &mut View<'_>) {
@@ -115,9 +114,6 @@ impl cpui::App for PlaceRow {
                                     .w_fill();
                                 ui.text(path).text_size(13).muted().truncate().w_fill();
                             });
-                            if (1..=9).contains(&self.number) {
-                                ui.text(self.number).muted().text_size(13);
-                            }
                         } else {
                             ui.text(&self.title).muted().font_semibold().text_size(13);
                         }

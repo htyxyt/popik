@@ -46,7 +46,6 @@ impl Row {
         row.place = Some(render::PlaceRow {
             title: title.to_owned(),
             path,
-            number,
             selected: false,
         });
         row

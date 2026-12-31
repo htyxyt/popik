@@ -19,8 +19,21 @@ pub(super) fn read(h: HWND) -> Option<PathBuf> {
 }
 pub(super) fn choices(h: HWND) -> Vec<PathBuf> {
     // The manual reader already runs in a bounded, independent MTA.
-    super::owner(h)
-        .and_then(|pid| unsafe { lookup(h, pid, "CurrentPathGet", true) })
+    let Some(pid) = super::owner(h) else {
+        return vec![];
+    };
+    let started = std::time::Instant::now();
+    let read = || unsafe { lookup(h, pid, "CurrentPathGet", true) };
+    // The WinUI/WPF address field can be temporarily absent while changing tabs.
+    // Reconnect once, leaving time for the remaining windows of this provider.
+    read()
+        .or_else(|| {
+            if started.elapsed() > Duration::from_millis(420) {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+            (super::owner(h) == Some(pid)).then(read).flatten()
+        })
         .unwrap_or_default()
 }
 fn paths(h: HWND) -> Option<Vec<PathBuf>> {

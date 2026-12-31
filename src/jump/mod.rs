@@ -154,7 +154,7 @@ unsafe extern "system" fn sample_tab(_: HWND, _: u32, timer: usize, _: u32) {
             && SEQUENCE.load(Ordering::Acquire) == sequence
             && settings.read().unwrap().managers.enabled(i)
         {
-            crate::providers::tab_paths(h, pid, Some(&path));
+            crate::providers::tab_paths(h, pid, std::slice::from_ref(&path));
         }
     });
 }
@@ -600,7 +600,7 @@ fn observe_tab(managers: &Managers, id: usize, path: std::path::PathBuf, sequenc
     if managers.enabled(i) && ADAPTERS[i].observe_tabs(h) {
         worker(&OBSERVING[i], false, move || {
             if sequence == SEQUENCE.load(Ordering::Acquire) {
-                crate::providers::tab_paths(id as HWND, pid, Some(&path));
+                crate::providers::tab_paths(id as HWND, pid, std::slice::from_ref(&path));
             }
         });
     }
@@ -645,7 +645,7 @@ pub fn opened_progressive(managers: &Managers, preview: impl FnMut(Folders)) -> 
         worker(&READING[i], i == 0, move || {
             crate::i18n::set(language);
             let mut folders = crate::providers::OpenFolders::default();
-            let mut single = std::collections::HashMap::new();
+            let mut primary = std::collections::HashMap::new();
             for &(rank, id, pid) in &group {
                 if std::time::Instant::now() >= until {
                     return;
@@ -653,10 +653,8 @@ pub fn opened_progressive(managers: &Managers, preview: impl FnMut(Folders)) -> 
                 let h = id as HWND;
                 if owner(h) == Some(pid) && managers.identify(&class(h), h) == Some(i) {
                     let rows = folders.read(&managers, &class(h), h);
-                    if let [(_, path)] = rows.as_slice()
-                        && ADAPTERS[i].inspect_tabs()
-                    {
-                        single.insert(id, path.clone());
+                    if ADAPTERS[i].inspect_tabs() {
+                        primary.insert(id, rows.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
                     }
                     if tx.send((rank, rows)).is_err() {
                         return;
@@ -667,6 +665,7 @@ pub fn opened_progressive(managers: &Managers, preview: impl FnMut(Folders)) -> 
                 // Slow UI Automation must not lock out fresh primary reads on the next hotkey.
                 worker(&TAB_READS[i], false, move || {
                     crate::i18n::set(language);
+                    let mut tabs = crate::providers::ManualTabs::default();
                     for (rank, id, pid) in group {
                         if std::time::Instant::now() >= until {
                             return;
@@ -675,14 +674,12 @@ pub fn opened_progressive(managers: &Managers, preview: impl FnMut(Folders)) -> 
                         if owner(h) != Some(pid) || managers.identify(&class(h), h) != Some(i) {
                             continue;
                         }
-                        let rows = crate::providers::tab_paths(
-                            h,
-                            pid,
-                            single.get(&id).map(|p| p.as_path()),
-                        )
-                        .into_iter()
-                        .map(|p| (ADAPTERS[i].label().to_owned(), p))
-                        .collect();
+                        let paths = primary.get(&id).map(Vec::as_slice).unwrap_or_default();
+                        let rows = tabs
+                            .read(&ADAPTERS[i], h, pid, paths)
+                            .into_iter()
+                            .map(|p| (ADAPTERS[i].label().to_owned(), p))
+                            .collect();
                         if tx.send((rank, rows)).is_err() {
                             return;
                         }

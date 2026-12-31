@@ -548,6 +548,25 @@ fn attached_picker() {
                 PostMessageW(owner, WM_CANCELMODE, 0, 0);
             }
             assert!(arrived, "Ctrl+G favorite navigation");
+            // A delayed manager row still has its numeric shortcut even though
+            // the popup no longer renders a trailing number.
+            wait(|| !in_menu(owner));
+            assert_eq!(front(picker), 1);
+            assert_eq!(get(25), 1);
+            PostMessageW(h, WM_HOTKEY, manual::HOTKEY, 0);
+            wait(|| {
+                owner = FindWindowW(w!("STATIC"), w!("Popik.ManualMenu"));
+                crate::providers::owner(owner) == Some(std::process::id()) && in_menu(owner)
+            });
+            wait(|| {
+                let popup = FindWindowW(popup::CLASS, w!("Popik.Menu"));
+                !popup.is_null() && rect(popup).bottom - rect(popup).top > menu.bottom - menu.top
+            });
+            PostMessageW(owner, WM_CHAR, 50, 1);
+            assert!(
+                check_picker(picker, &std::env::current_dir().unwrap()),
+                "Ctrl+G manager navigation"
+            );
             search("ＧＷＣＧＱ　＊。txt　size：＜１０ＫＢ");
             assert_eq!(SendMessageW(h, INSPECT, 9, 8), 1);
             arrows(h, edit);

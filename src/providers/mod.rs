@@ -7,6 +7,7 @@ mod captions;
 mod combo;
 pub(crate) use combo::{capture_focus, remember};
 mod explorer;
+mod opus;
 mod pulse;
 mod tabs;
 mod totalcmd;
@@ -69,7 +70,7 @@ pub(crate) fn owner(h: HWND) -> Option<u32> {
     (pid != 0).then_some(pid)
 }
 
-fn process_name(window: HWND) -> Option<String> {
+fn process_path(window: HWND) -> Option<String> {
     use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::*};
     // Only request image-name access and close the process handle on both paths.
     unsafe {
@@ -84,14 +85,17 @@ fn process_name(window: HWND) -> Option<String> {
         if ok == 0 {
             return None;
         }
-        let image = String::from_utf16(&buf[..n as usize]).ok()?;
-        Some(
-            std::path::Path::new(&image)
-                .file_name()?
-                .to_str()?
-                .to_owned(),
-        )
+        String::from_utf16(&buf[..n as usize]).ok()
     }
+}
+
+fn process_name(window: HWND) -> Option<String> {
+    Some(
+        std::path::Path::new(&process_path(window)?)
+            .file_name()?
+            .to_str()?
+            .to_owned(),
+    )
 }
 
 fn local_path(path: &str) -> Option<PathBuf> {
@@ -338,7 +342,7 @@ impl Adapter {
     // Background tab history must not walk an entire file list just to
     // learn a short caption. Ctrl+G still explicitly requests all tab data.
     pub(super) fn observe_tabs(&self, h: HWND) -> bool {
-        self.inspect_tabs() && tabs::native_strips(h).next().is_some()
+        self.inspect_tabs() && (self.name == "Files" || tabs::native_strips(h).next().is_some())
     }
     fn accepts_class(&self, class: &str) -> bool {
         self.classes.iter().any(|c| match c.strip_suffix('*') {
@@ -406,8 +410,34 @@ impl OpenFolders {
             .collect()
     }
 }
+#[derive(Default)]
+pub(crate) struct ManualTabs {
+    opus: std::collections::HashMap<u32, Vec<(usize, PathBuf)>>,
+}
+impl ManualTabs {
+    pub fn read(
+        &mut self,
+        adapter: &Adapter,
+        h: HWND,
+        pid: u32,
+        active: &[PathBuf],
+    ) -> Vec<PathBuf> {
+        if adapter.name == "Directory Opus" {
+            let rows = self
+                .opus
+                .entry(pid)
+                .or_insert_with(|| opus::tabs(h, pid).unwrap_or_default());
+            return rows
+                .iter()
+                .filter(|(id, _)| *id == h as usize && owner(h) == Some(pid))
+                .filter_map(|(_, p)| normalize_folder(p.clone()))
+                .collect();
+        }
+        tab_paths(h, pid, active)
+    }
+}
 // Called in an MTA on the manual reader or the post-navigation observer.
-pub(crate) fn tab_paths(h: HWND, pid: u32, active: Option<&std::path::Path>) -> Vec<PathBuf> {
+pub(crate) fn tab_paths(h: HWND, pid: u32, active: &[PathBuf]) -> Vec<PathBuf> {
     if owner(h) != Some(pid) {
         return vec![];
     }

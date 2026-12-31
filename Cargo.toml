@@ -1,6 +1,6 @@
 [package]
 name = "popik"
-version = "0.7.4"
+version = "0.7.5"
 license-file = "LICENSE"
 repository = "https://github.com/htyxyt/popik"
 description = "Portable file search and file dialog navigation for Windows"
@@ -22,7 +22,7 @@ windows = { version = "0.61.3", features = [
 ] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_StationsAndDesktops", "Win32_Security", "Win32_Security_Authorization", "Win32_System_RemoteDesktop",
-    "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Threading","Win32_System_DataExchange",
+    "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Threading","Win32_System_DataExchange", "Win32_System_Pipes",
     "Win32_System_Time", "Win32_System_SystemInformation", "Win32_System_IO", "Win32_System_Ioctl", "Win32_Storage_FileSystem", "Win32_System_Memory", "Win32_System_Ole",
     "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Accessibility", "Win32_UI_Controls",
     "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"
