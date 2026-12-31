@@ -233,6 +233,7 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) 
         rows,
         buttons,
         pointer.is_none(),
+        None,
     );
     shell_menu::ShellMenu::detach();
     if !more.is_null() {

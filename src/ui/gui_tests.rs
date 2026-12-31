@@ -356,7 +356,18 @@ fn attached_picker() {
             )
             .unwrap();
             dlg.SetFolder(&initial).unwrap();
-            dlg.Show(None).unwrap();
+            let result = dlg.Show(None);
+            if std::env::var_os("POPIK_CANCEL_PICKER").is_some() {
+                assert_eq!(
+                    result.unwrap_err().code(),
+                    windows::core::HRESULT::from_win32(ERROR_CANCELLED)
+                );
+                drop(initial);
+                drop(dlg);
+                com::CoUninitialize();
+                return;
+            }
+            result.unwrap();
             let result = dlg
                 .GetResult()
                 .unwrap()
@@ -409,16 +420,16 @@ fn attached_picker() {
             let edit = GetDlgItem(h, 1);
             let get = |i| SendMessageW(h, INSPECT, i, 0);
             let front = |win: HWND| SendMessageW(h, INSPECT, 10, win as isize);
-            let mut helper = std::process::Command::new(std::env::current_exe().unwrap())
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
                 .args([
                     "--ignored",
                     "--exact",
                     "ui::gui_tests::attached_picker",
                     "--nocapture",
                 ])
-                .env("POPIK_PRIVATE_PICKER", std::process::id().to_string())
-                .spawn()
-                .unwrap();
+                .env("POPIK_PRIVATE_PICKER", std::process::id().to_string());
+            let mut helper = command.spawn().unwrap();
             HOST_PID.store(helper.id(), Ordering::SeqCst);
             let mut picker = null_mut();
             wait(|| {
@@ -479,6 +490,7 @@ fn attached_picker() {
             wait(|| get(0) == 0);
             assert_eq!(front(picker), 1);
             assert_eq!(get(25), 1);
+            let started = std::time::Instant::now();
             PostMessageW(h, WM_HOTKEY, manual::HOTKEY, 0);
             let mut owner = null_mut();
             wait(|| {
@@ -503,6 +515,12 @@ fn attached_picker() {
             );
             assert!((menu.left - bar.left).abs() <= px(12));
             assert!(menu.top >= bar.top + px(HEAD) || menu.bottom <= bar.top);
+            println!(
+                "Ctrl+G visible after {:?} (includes polling)",
+                started.elapsed()
+            );
+            assert_eq!(menu.bottom - menu.top, px(100) + 2);
+            wait(|| rect(popup).bottom - rect(popup).top > menu.bottom - menu.top);
             PostMessageW(owner, WM_CHAR, 49, 1);
             let arrived = check_picker(picker, &sub);
             if !arrived {
@@ -551,6 +569,29 @@ fn attached_picker() {
             close_dialog.0 = null_mut();
             wait(|| get(13) == 0 && IsWindowVisible(h) == 0);
             assert_eq!(get(50), 0, "detaching releases the companion surface");
+            // Cancel from a focused companion without clicking the host dialog.
+            let mut helper = command.env("POPIK_CANCEL_PICKER", "1").spawn().unwrap();
+            HOST_PID.store(helper.id(), Ordering::SeqCst);
+            wait(|| {
+                picker = FindWindowW(w!("#32770"), w!("Popik private open"));
+                crate::providers::owner(picker) == Some(helper.id())
+                    && Picker::detect(picker).is_some()
+            });
+            close_dialog.0 = picker;
+            assert_eq!(front(picker), 1);
+            assert_eq!(get(25), 1);
+            assert_eq!(front(h), 1);
+            SetWindowTextW(edit, w!("test"));
+            PostMessageW(h, WM_HOTKEY, manual::HOTKEY, 0);
+            wait(|| in_menu(h));
+            PostMessageW(edit, WM_KEYDOWN, VK_ESCAPE as _, 1);
+            wait(|| !in_menu(h));
+            assert!(IsWindowVisible(picker) != 0 && helper.try_wait().unwrap().is_none());
+            PostMessageW(edit, WM_KEYDOWN, VK_ESCAPE as _, 1);
+            wait(|| helper.try_wait().unwrap().is_some());
+            assert!(helper.wait().unwrap().success());
+            close_dialog.0 = null_mut();
+            wait(|| get(13) == 0 && IsWindowVisible(h) == 0);
             SendMessageW(h, OPEN, 0, 0);
             wait(|| get(1) == 0 && get(0) == 0);
         });

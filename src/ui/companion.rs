@@ -208,7 +208,20 @@ pub(super) unsafe fn sync(h: HWND, discovered: Option<Picker>) {
     SetTimer(h, TIMER, 40, None);
 }
 
-pub(super) unsafe fn escape(h: HWND) {
+// Escape in the attached edit has the same meaning as Cancel in the
+// original picker. Never redirect it to a new foreground window.
+pub(super) unsafe fn cancel_picker(h: HWND) {
+    let Some(p) = ui(|u| u.dock.as_ref().map(|d| d.picker)) else {
+        return;
+    };
+    if !p.valid() {
+        detach(h);
+    } else if picker::active() == h {
+        PostMessageW(p.hwnd(), WM_COMMAND, IDCANCEL as usize, 0);
+    }
+}
+
+pub(super) unsafe fn return_to_picker(h: HWND) {
     let (edit, p) = ui(|u| (u.edit, u.dock.as_ref().unwrap().picker));
     SetWindowTextW(edit, w!(""));
     if p.valid() {

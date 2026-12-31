@@ -126,6 +126,7 @@ catalog! {
     DropHere => "拖到这里", "Drop here";
     SampleFolder => "文件夹", "Folder";
     Jump => "跳转到目录    Ctrl + G", "Jump to folder    Ctrl + G";
+    LoadingFolders => "正在读取目录…", "Reading folders…";
     NoFolders => "没有可用目录，请打开文件管理器或收藏文件夹", "Open a file manager or add a favorite folder first";
     MoreOptions => "更多选项", "More options";
     NoShell => "此项没有可用的 Windows 菜单", "Windows menu unavailable for this item";

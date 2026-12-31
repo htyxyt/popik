@@ -334,18 +334,11 @@ impl Drop for Window {
     }
 }
 impl Window {
-    unsafe fn open(
-        owner: HWND,
+    unsafe fn geometry(
         anchor: &Anchor,
         parent: Option<RECT>,
-        menu: HMENU,
-        rows: Vec<Row>,
-        bar: Vec<MenuItem>,
-        keyboard: bool,
-    ) -> Option<Self> {
-        if rows.is_empty() {
-            return None;
-        }
+        rows: &[Row],
+    ) -> Option<(i32, i32, i32, i32, i32, i32)> {
         let mut mi = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as _,
             ..Default::default()
@@ -379,6 +372,45 @@ impl Window {
         };
         let x = x.clamp(r.left, r.right - width);
         let y = y.clamp(r.top, r.bottom - size);
+        Some((d, x, y, width, size, height))
+    }
+    unsafe fn update_places(&mut self, anchor: &Anchor, rows: Vec<Row>) {
+        let Some((_, x, y, width, size, height)) = Self::geometry(anchor, None, &rows) else {
+            return;
+        };
+        self.change(|m| {
+            m.rows = rows;
+            m.height = height;
+        });
+        self.rect = RECT {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + size,
+        };
+        SetWindowPos(
+            self.h,
+            null_mut(),
+            x,
+            y,
+            width,
+            size,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+    }
+    unsafe fn open(
+        owner: HWND,
+        anchor: &Anchor,
+        parent: Option<RECT>,
+        menu: HMENU,
+        rows: Vec<Row>,
+        bar: Vec<MenuItem>,
+        keyboard: bool,
+    ) -> Option<Self> {
+        if rows.is_empty() {
+            return None;
+        }
+        let (d, x, y, width, size, height) = Self::geometry(anchor, parent, &rows)?;
         let mut model = Model {
             rows,
             bar,
@@ -512,7 +544,14 @@ fn close_children(stack: &mut Vec<Window>, keep: usize) {
     }
 }
 
-unsafe fn run(owner: HWND, stack: &mut Vec<Window>) -> i32 {
+type Refresh<'a> = &'a mut dyn FnMut() -> Option<Vec<Row>>;
+
+unsafe fn run(
+    owner: HWND,
+    stack: &mut Vec<Window>,
+    anchor: &Anchor,
+    mut refresh: Option<Refresh<'_>>,
+) -> i32 {
     let root = stack[0].h;
     let places = stack[0].panel.borrow().model.rows[0].place.is_some();
     let mut hover = None;
@@ -540,6 +579,11 @@ unsafe fn run(owner: HWND, stack: &mut Vec<Window>) -> i32 {
         let current = stack.last().unwrap();
         match msg.message {
             WM_TIMER if msg.hwnd == root => {
+                if pressed.is_none()
+                    && let Some(next) = refresh.as_mut().and_then(|f| f())
+                {
+                    stack[0].update_places(anchor, next);
+                }
                 if let Some((deadline, point)) = delay
                     && Instant::now() >= deadline
                 {
@@ -735,6 +779,7 @@ pub(super) unsafe fn track(
     rows: Vec<Row>,
     bar: Vec<MenuItem>,
     keyboard: bool,
+    refresh: Option<Refresh<'_>>,
 ) -> i32 {
     let cls = WNDCLASSW {
         lpfnWndProc: Some(proc),
@@ -748,7 +793,7 @@ pub(super) unsafe fn track(
         return 0;
     };
     let mut stack = vec![root];
-    let result = run(owner, &mut stack);
+    let result = run(owner, &mut stack, &anchor, refresh);
     KillTimer(stack[0].h, 1);
     if GetCapture() == stack[0].h {
         ReleaseCapture();

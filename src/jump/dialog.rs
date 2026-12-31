@@ -61,7 +61,9 @@ pub(super) fn send(h: HWND, msg: u32, w: usize, l: isize) -> Option<usize> {
 // Return focus only if our address edit has just turned back into a toolbar.
 fn restore_focus(dialog: HWND, band: HWND, edit: HWND, previous: HWND, current: impl Fn() -> bool) {
     unsafe {
-        for _ in 0..12 {
+        // The shell can keep its temporary address edit focused for longer
+        // than a frame, especially when the destination is slow to populate.
+        for _ in 0..60 {
             sleep(Duration::from_millis(5));
             if !current() || IsChild(dialog, band) == 0 {
                 return;

@@ -456,6 +456,7 @@ pub fn listen(
 // Out-of-process providers may block even after a transaction timeout.
 const COUNT: usize = ADAPTERS.len();
 static READING: [AtomicBool; COUNT] = [const { AtomicBool::new(false) }; COUNT];
+static TAB_READS: [AtomicBool; COUNT] = [const { AtomicBool::new(false) }; COUNT];
 static OBSERVING: [AtomicBool; COUNT] = [const { AtomicBool::new(false) }; COUNT];
 fn worker(slot: &'static AtomicBool, shell: bool, f: impl FnOnce() + Send + 'static) {
     if slot.swap(true, Ordering::AcqRel) {
@@ -501,10 +502,17 @@ fn observe_tab(managers: &Managers, id: usize, path: std::path::PathBuf, sequenc
     }
 }
 
-// Take one Z-order snapshot. Query unrelated providers independently and
-// restore the order after collection, regardless of which one replies first.
-pub fn opened(managers: &Managers) -> Vec<(String, std::path::PathBuf)> {
+// Take one Z-order snapshot and query unrelated providers independently.
+type Folders = Vec<(String, std::path::PathBuf)>;
+
+#[cfg(test)]
+pub fn opened(managers: &Managers) -> Folders {
+    opened_progressive(managers, |_| {})
+}
+
+pub fn opened_progressive(managers: &Managers, preview: impl FnMut(Folders)) -> Folders {
     let until = std::time::Instant::now() + Duration::from_millis(1200);
+    let first = std::time::Instant::now() + Duration::from_millis(24);
     let mut windows: [Vec<_>; COUNT] = std::array::from_fn(|_| vec![]);
     unsafe {
         let mut h = GetTopWindow(null_mut());
@@ -552,45 +560,100 @@ pub fn opened(managers: &Managers) -> Vec<(String, std::path::PathBuf)> {
                 }
             }
             if ADAPTERS[i].inspect_tabs() {
-                for (rank, id, pid) in group {
-                    if std::time::Instant::now() >= until {
-                        return;
+                // Slow UI Automation must not lock out fresh primary reads on the next hotkey.
+                worker(&TAB_READS[i], false, move || {
+                    crate::i18n::set(language);
+                    for (rank, id, pid) in group {
+                        if std::time::Instant::now() >= until {
+                            return;
+                        }
+                        let h = id as HWND;
+                        if owner(h) != Some(pid) || managers.identify(&class(h), h) != Some(i) {
+                            continue;
+                        }
+                        let rows = crate::providers::tab_paths(
+                            h,
+                            pid,
+                            single.get(&id).map(|p| p.as_path()),
+                        )
+                        .into_iter()
+                        .map(|p| (ADAPTERS[i].label().to_owned(), p))
+                        .collect();
+                        if tx.send((rank, rows)).is_err() {
+                            return;
+                        }
                     }
-                    let h = id as HWND;
-                    if owner(h) != Some(pid) || managers.identify(&class(h), h) != Some(i) {
-                        continue;
-                    }
-                    let rows =
-                        crate::providers::tab_paths(h, pid, single.get(&id).map(|p| p.as_path()))
-                            .into_iter()
-                            .map(|p| (ADAPTERS[i].label().to_owned(), p))
-                            .collect();
-                    if tx.send((rank, rows)).is_err() {
-                        return;
-                    }
-                }
+                });
             }
         });
     }
     drop(tx);
-    let mut batches = vec![];
-    while let Ok(batch) =
-        rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
-    {
-        batches.push(batch);
-    }
-    batches.sort_by_key(|(rank, _)| *rank);
+    collect_folders(rx, first, until, preview)
+}
+
+fn collect_folders(
+    rx: mpsc::Receiver<(usize, Folders)>,
+    first: std::time::Instant,
+    until: std::time::Instant,
+    mut preview: impl FnMut(Folders),
+) -> Folders {
+    use std::time::Instant;
+    let mut batches = Vec::new();
+    let mut output = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    batches
-        .into_iter()
-        .flat_map(|(_, rows)| rows)
-        .filter(|(_, path)| seen.insert(path.to_string_lossy().to_lowercase()))
-        .collect()
+    let mut deadline = first;
+    loop {
+        let done = loop {
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(batch) => batches.push(batch),
+                Err(mpsc::RecvTimeoutError::Disconnected) => break true,
+                Err(mpsc::RecvTimeoutError::Timeout) => break deadline == until,
+            }
+        };
+        // Keep Z-order inside each delivery. Appending later replies preserves
+        // both numeric shortcuts and the target under the pointer.
+        batches.sort_by_key(|(rank, _)| *rank);
+        let old = output.len();
+        output.extend(
+            batches
+                .drain(..)
+                .flat_map(|(_, rows)| rows)
+                .filter(|(_, path)| seen.insert(path.to_string_lossy().to_lowercase())),
+        );
+        if done {
+            return output;
+        }
+        if deadline == first || output.len() > old {
+            preview(output.clone());
+        }
+        deadline = (Instant::now() + Duration::from_millis(40)).min(until);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progressive_folders_preserve_numbers_when_a_slow_tab_replies() {
+        let (tx, rx) = mpsc::channel();
+        let folder = |name: &str| ("Test".to_string(), std::path::PathBuf::from(name));
+        tx.send((4, vec![folder("D:/second")])).unwrap();
+        tx.send((3, vec![folder("D:/first")])).unwrap();
+        let mut slow = Some(tx);
+        let start = std::time::Instant::now();
+        let all = collect_folders(rx, start, start + Duration::from_secs(1), |first| {
+            assert_eq!(first, vec![folder("D:/first"), folder("D:/second")]);
+            slow.take()
+                .unwrap()
+                .send((1, vec![folder("D:/FIRST"), folder("D:/late")]))
+                .unwrap();
+        });
+        assert_eq!(
+            all,
+            vec![folder("D:/first"), folder("D:/second"), folder("D:/late")]
+        );
+    }
 
     #[test]
     fn settling_prefers_latest_and_cancels_stale_reads() {

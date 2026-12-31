@@ -9,7 +9,13 @@ type Items = Vec<(String, PathBuf)>;
 #[derive(Default)]
 pub struct State {
     bound: Option<Picker>,
-    loading: Option<mpsc::Receiver<(Picker, Arc<settings::Settings>, Items)>>,
+    loading: Option<Pending>,
+}
+
+struct Pending {
+    picker: Picker,
+    settings: Arc<settings::Settings>,
+    rx: mpsc::Receiver<(Items, bool)>,
 }
 
 pub unsafe fn bind(h: HWND, target: Option<Picker>) {
@@ -62,48 +68,46 @@ pub unsafe fn request(h: HWND) {
         if u.manual.loading.is_some() {
             return None;
         }
-        u.manual.loading = Some(rx);
-        Some(u.shared.read().unwrap().clone())
+        let settings = u.shared.read().unwrap().clone();
+        u.manual.loading = Some(Pending {
+            picker: p,
+            settings: settings.clone(),
+            rx,
+        });
+        Some(settings)
     }) else {
         return;
     };
     let popup = h as usize;
     std::thread::spawn(move || {
         crate::i18n::set(settings.language);
-        let rows = choices(
-            if cfg!(test) {
-                vec![]
-            } else {
-                jump::opened(&settings.managers)
-            },
-            &settings,
-        );
-        if tx.send((p, settings, rows)).is_ok() {
-            // The UI thread owns the receiver and rechecks the picker before use.
-            PostMessageW(popup as HWND, READY, 0, 0);
-        }
+        let mut first = true;
+        let mut publish = |items: Items, done| {
+            if tx.send((items, done)).is_ok() && first {
+                first = false;
+                PostMessageW(popup as HWND, READY, 0, 0);
+            }
+        };
+        #[cfg(not(test))]
+        let rows = jump::opened_progressive(&settings.managers, |rows| publish(rows, false));
+        #[cfg(test)]
+        let rows = {
+            publish(vec![], false);
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            vec![("Test".into(), std::env::current_dir().unwrap())]
+        };
+        publish(rows, true);
     });
 }
 
-pub unsafe fn show(h: HWND) {
-    let Some((p, settings, rows)) = ui(|u| {
-        let ready = u.manual.loading.as_ref()?.try_recv().ok()?;
-        u.manual.loading = None;
-        Some(ready)
-    }) else {
-        return;
-    };
-    if !current(h, p) || !ui(|u| Arc::ptr_eq(&settings, &u.shared.read().unwrap())) {
-        return;
-    }
-    let mut rect = RECT::default();
-    if GetWindowRect(p.hwnd(), &mut rect) == 0 {
-        return;
-    }
-    let title = if rows.is_empty() {
-        crate::i18n::Msg::NoFolders
+fn menu_rows(rows: &Items, done: bool) -> Vec<popup::Row> {
+    use crate::i18n::Msg;
+    let title = if !rows.is_empty() {
+        Msg::Jump
+    } else if done {
+        Msg::NoFolders
     } else {
-        crate::i18n::Msg::Jump
+        Msg::LoadingFolders
     };
     let mut choices = vec![popup::Row::place(title.text(), None, 0)];
     for (i, (label, path)) in rows.iter().enumerate() {
@@ -113,6 +117,44 @@ pub unsafe fn show(h: HWND) {
             i + 1,
         ));
     }
+    choices
+}
+
+pub unsafe fn show(h: HWND) {
+    let Some((
+        Pending {
+            picker: p,
+            settings,
+            rx,
+        },
+        (batch, mut done),
+    )) = ui(|u| {
+        let ready = u.manual.loading.as_ref()?.rx.try_iter().last()?;
+        Some((u.manual.loading.take()?, ready))
+    })
+    else {
+        return;
+    };
+    if !current(h, p) || !ui(|u| Arc::ptr_eq(&settings, &u.shared.read().unwrap())) {
+        return;
+    }
+    let mut rect = RECT::default();
+    if GetWindowRect(p.hwnd(), &mut rect) == 0 {
+        return;
+    }
+    let mut rows = choices(batch, &settings);
+    let initial = menu_rows(&rows, done);
+    let mut refresh = || {
+        if done {
+            return None;
+        }
+        let (batch, finished) = rx.try_iter().last()?;
+        done = finished;
+        let n = rows.len();
+        rows.extend(batch);
+        rows = choices(std::mem::take(&mut rows), &settings);
+        (rows.len() > n || (n == 0 && done)).then(|| menu_rows(&rows, done))
+    };
     // A local menu owner also works when the search companion is disabled.
     // Never use a foreign HWND as the owner of a popup menu.
     let d = scale::target(
@@ -163,9 +205,10 @@ pub unsafe fn show(h: HWND) {
                 width,
                 dpi: d,
             },
-            choices,
+            initial,
             Vec::new(),
             false,
+            Some(&mut refresh),
         );
         if GetForegroundWindow() == owner && p.valid() {
             SetForegroundWindow(p.hwnd());

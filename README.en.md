@@ -72,7 +72,7 @@ You can also type directly below the dialog. Here, pinyin initials, a file exten
 > [!IMPORTANT]
 > Pressing `Enter` on a file in the companion submits it to the application's Open dialog. **The app may immediately send or upload the file.** Press `Ctrl + Enter` to go to the folder without submitting. In Save As and unconfirmed dialogs, Popik only navigates.
 
-`Ctrl + G` shows source names and paths, merging duplicate folders. With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
+`Ctrl + G` shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended without renumbering existing entries. With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
 
 <details>
 <summary>13 supported file managers and tab support</summary>
@@ -164,13 +164,13 @@ The main menu and its submenus have a thin border and no shadow. Available comma
 | `F2` | Rename the selected item |
 | `Ctrl + Shift + C` | Copy its path |
 | `Ctrl + G` | Choose an open folder or favorite folder in a supported file dialog |
-| `Esc` | Close the result menu or cancel renaming first. Press again to hide main search or return to the dialog. |
+| `Esc` | Close the result menu or cancel renaming first. Press again to hide main search or cancel the file dialog from companion search. |
 
 With results visible, use `Ctrl + Home` / `Ctrl + End` to move to the beginning or end of the query. During text composition the input method handles arrow keys.
 
 Open Settings from the sliders icon in the top right of the search window or from the tray menu. Toggle search, locate parent, favorite, rename and copy path are configurable. Only the toggle is global. Popik registers `Ctrl + G` temporarily for supported dialogs. No double-tap gestures are used.
 
-After a folder jump, press `Esc` in the focused Open or Save As dialog to cancel it. If you are typing in the companion, the first `Esc` clears the search and returns focus to the dialog.
+Press `Esc` in the companion search box or the Open or Save As dialog to cancel the dialog. If the `Ctrl + G` menu is open, press `Esc` once to close the menu and again to cancel the dialog.
 
 <details>
 <summary>Shortcut settings</summary>

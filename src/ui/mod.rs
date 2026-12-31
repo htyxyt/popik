@@ -572,7 +572,7 @@ unsafe fn close_prefs(h: HWND, save: bool) {
         shelf::refresh(h);
     }
     if ui(|u| u.dock.is_some() && !u.shared.read().unwrap().companion.enabled) {
-        companion::escape(h);
+        companion::return_to_picker(h);
         companion::detach(h);
         return;
     }
@@ -1039,7 +1039,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
             }
         }
         _ => match k {
-            VK_ESCAPE if ui(|u| u.dock.is_some()) => companion::escape(h),
+            VK_ESCAPE if ui(|u| u.dock.is_some()) => companion::cancel_picker(h),
             VK_ESCAPE => hide(h),
             VK_RETURN if mods == 0 => activate(h, false),
             VK_RETURN => {}
