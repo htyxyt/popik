@@ -56,16 +56,16 @@ If `Alt + F` conflicts with an app's File menu, open **Settings → Shortcuts** 
 
 ## Window layouts
 
-Open **Settings → Search layout** from the sliders icon in search or from the tray. Choose a layout in each row, then click **Save**. The two choices are independent.
+Open **Settings → Layout** from the sliders icon in search or from the tray. Choose a layout in each row, then click **Save**. The two choices are independent.
 
-Click **Find settings** in the sidebar or press `Ctrl + F` to search all settings pages for an option such as “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Use `Tab` or `Shift + Tab` to switch pages. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
+Click **Find settings** in the sidebar or press `Ctrl + F` to search the names and descriptions of settings across all pages. Try “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Use `Tab` or `Shift + Tab` to switch pages. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
 
 [Settings → About](assets/screenshots/about-en.png) shows the version, the story behind the name and the project URL. Click the URL to open the project in your default browser, or use **Copy URL** or `Ctrl + C` to copy the address. Popik does not check for updates.
 
 - **Main search** opens with `Alt + F`. Pick **Search bar** for a single line that expands as you type, or **File list** to compare paths, dates and sizes.
 - **Companion** follows standard file dialogs. Choose **Bottom bar** or **Side panel**, or turn off the companion without changing main search.
 
-![Search layout settings with File list selected for main search and Bottom bar for the companion](assets/screenshots/settings-en.png)
+![Layout settings with File list selected for main search and Bottom bar for the companion](assets/screenshots/settings-en.png)
 
 ## Picking files in a dialog
 
@@ -82,7 +82,7 @@ When you switch quickly between file managers, Popik follows only the last windo
 
 `Ctrl + G` shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended at the end. Click a folder or use the Up and Down arrow keys and press `Enter`. If a manager exposes only short tab names, visit the tab and wait for the address bar to update. Some custom tabs cannot be identified. See [file manager support](FILE_MANAGERS.md#支持范围). With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
 
-To keep an app’s default folder, open **Settings → Jump exceptions**. Drag the crosshair onto its window or click **Choose EXE**. Check the executable path and click **Save**. A matching full path disables automatic navigation for that app. Companion search and `Ctrl + G` stay available. Remove the entry and save to restore automatic navigation. [View Jump exceptions](assets/screenshots/jump-exceptions-en.png).
+To keep an app’s default folder, open **Settings → Excluded apps**. Drag the crosshair onto its window or click **Choose EXE**. Check the executable path and click **Save**. A matching full path disables automatic navigation for that app. Companion search and `Ctrl + G` stay available. Remove the entry and save to restore automatic navigation. [View Excluded apps](assets/screenshots/jump-exceptions-en.png).
 
 <details>
 <summary>13 supported file managers and tab support</summary>
@@ -126,7 +126,7 @@ Popik highlights matches, prioritizes apps for ordinary main-window queries and 
 
 When you invoke main search from an enabled file manager, matches in its active folder and subfolders come first within each priority level. Companion search uses the current file dialog folder. Matches elsewhere remain available. If the folder cannot be identified, global ranking applies. Clicking a column header overrides this order.
 
-To compare files with the same name, select **File list** in **Settings → Search layout**. Check the folder, modification time and size, click a column to sort, or pin the list to keep it on top.
+To compare files with the same name, select **File list** in **Settings → Layout**. Check the folder, modification time and size, click a column to sort, or pin the list to keep it on top.
 
 ![A file list with folders, dates and sizes](assets/screenshots/list.png)
 
@@ -240,7 +240,7 @@ cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --noc
 
 ## Search scope and ranking
 
-Choose folders to include or exclude in **Settings → Indexing**. Adjust the file size filter and path priorities in **Settings → Search results**.
+Choose folders to include or exclude in **Settings → File index**. Adjust the file size filter and path priorities in **Settings → Search results**.
 
 | Option | Effect |
 | --- | --- |
