@@ -502,7 +502,7 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
 }
 
 impl Interaction {
-    fn select(&mut self, ui: &mut View<'_>, r: Response, t: Target) {
+    pub(super) fn select(&mut self, ui: &mut View<'_>, r: Response, t: Target) {
         self.select_value(ui, r, t, false);
     }
     fn select_value(&mut self, ui: &mut View<'_>, r: Response, t: Target, detail: bool) {
