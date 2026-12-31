@@ -97,7 +97,7 @@ catalog! {
     Pin => "始终置顶", "Always on top";
     PinHint => "保持打开并显示在其他普通窗口上方", "Keep the file list open above ordinary windows";
     PositionError => "无法保存窗口位置", "Could not save the window position";
-    Layout => "窗口布局", "Window layout";
+    Layout => "窗口布局", "Layout";
     Keys => "快捷键", "Shortcuts";
     Commands => "启动指令", "Commands";
     Index => "文件索引", "File index";
