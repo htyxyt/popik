@@ -814,7 +814,7 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
         | Target::FavoriteFiles(_)
         | Target::Remove(_)
         | Target::Toggle(_) => ui(|u| u.draft().action(t)),
-        Target::Edit(_) | Target::Template(_) | Target::Back | Target::Confirm | Target::Browse => {
+        Target::Edit(_) | Target::Back | Target::Confirm | Target::Browse => {
             preferences::form(h, t)
         }
         Target::Add if ui(|u| u.draft().page == Page::Commands) => preferences::form(h, t),
@@ -1559,7 +1559,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             if let Some(image) = image {
                 let page = ui(|u| u.preferences.as_ref().map(|d| d.page));
                 match (page, image) {
-                    (Some(Page::Commands), Some(path)) => preferences::program(h, path),
+                    (Some(Page::Commands), Some(path)) if ui(|u| u.draft().form.is_some()) => {
+                        preferences::program(h, path)
+                    }
                     (Some(Page::Exceptions), Some(path)) => ui(|u| {
                         let d = u.draft();
                         d.error = d.add(path).err();

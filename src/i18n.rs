@@ -127,12 +127,10 @@ catalog! {
     CommandExists => "指令名称已被使用，请换一个名称。", "This name is taken. Choose another.";
     CommandMissing => "找不到本地程序，请重新选择 EXE 文件。", "Local app unavailable. Choose its EXE file again.";
     LinkUnsupported => "仅支持指向本地 EXE 且不带参数的快捷方式，请直接选择程序。", "Choose an EXE directly. Shortcuts must point to a local EXE without arguments.";
-    ToolTemplates => "快速添加", "Quick add";
     Calculator => "计算器", "Calculator";
     Notepad => "记事本", "Notepad";
     TaskManager => "任务管理器", "Task Manager";
     SnipTool => "截图工具", "Snipping Tool";
-    MyCommands => "我的指令", "My commands";
     AppHint => "选择本地 EXE，或将准星拖到已打开的应用窗口。", "Choose a local EXE or drag the crosshair onto an open app.";
     NameHint => "设置一个好记的短名称，例如 jsq 或 计算器。", "Choose a short name, such as calc.";
     NoApp => "尚未选择程序", "No application selected";

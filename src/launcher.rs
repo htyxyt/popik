@@ -15,25 +15,15 @@ pub struct Alias {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Commands(pub Vec<Alias>);
 
-pub fn tools() -> [(Msg, &'static str, &'static str); 4] {
-    let zh = crate::i18n::current() == crate::i18n::Language::ZhCn;
-    [
-        (Msg::Calculator, if zh { "jsq" } else { "calc" }, "calc.exe"),
-        (Msg::Notepad, if zh { "bj" } else { "note" }, "notepad.exe"),
-        (
-            Msg::TaskManager,
-            if zh { "rw" } else { "task" },
-            "Taskmgr.exe",
-        ),
-        (
-            Msg::SnipTool,
-            if zh { "jt" } else { "snip" },
-            "SnippingTool.exe",
-        ),
-    ]
-}
+// Keep saved keywords stable across display language changes.
+const TOOLS: [(Msg, &str, &str); 4] = [
+    (Msg::Calculator, "jsq", "calc.exe"),
+    (Msg::Notepad, "bj", "notepad.exe"),
+    (Msg::TaskManager, "rw", "Taskmgr.exe"),
+    (Msg::SnipTool, "jt", "SnippingTool.exe"),
+];
 
-fn system_dir() -> &'static Path {
+pub(crate) fn system_dir() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
         std::env::var_os("SystemRoot")
@@ -44,6 +34,13 @@ fn system_dir() -> &'static Path {
 }
 
 pub fn tool_name(path: &Path) -> Option<&'static str> {
+    let file = path.file_name()?;
+    if file.eq_ignore_ascii_case("pwsh.exe") {
+        return Some("PowerShell");
+    }
+    if file.eq_ignore_ascii_case("powershell.exe") {
+        return Some("Windows PowerShell");
+    }
     if !path
         .parent()?
         .as_os_str()
@@ -51,19 +48,13 @@ pub fn tool_name(path: &Path) -> Option<&'static str> {
     {
         return None;
     }
-    let file = path.file_name()?;
-    tools()
+    if file.eq_ignore_ascii_case("cmd.exe") {
+        return Some(Msg::Cmd.text());
+    }
+    TOOLS
         .into_iter()
         .find(|(_, _, exe)| file.eq_ignore_ascii_case(std::ffi::OsStr::new(exe)))
         .map(|(name, _, _)| name.text())
-}
-
-pub fn template(i: usize) -> Alias {
-    let (_, word, file) = tools()[i];
-    Alias {
-        keyword: word.into(),
-        path: system_dir().join(file),
-    }
 }
 
 fn drive(path: &Path) -> Option<u8> {
@@ -176,7 +167,7 @@ impl Default for Commands {
                 .flatten()
                 .find(|p| p.is_absolute() && p.exists())
                 .unwrap_or_else(|| root.join(r"WindowsPowerShell\v1.0\powershell.exe"));
-                Commands(vec![
+                let mut entries = vec![
                     Alias {
                         keyword: "pwsh".into(),
                         path: ps,
@@ -185,7 +176,17 @@ impl Default for Commands {
                         keyword: "cmd".into(),
                         path: root.join("cmd.exe"),
                     },
-                ])
+                ];
+                for (_, word, file) in TOOLS {
+                    let path = root.join(file);
+                    if available(&path) {
+                        entries.push(Alias {
+                            keyword: word.into(),
+                            path,
+                        });
+                    }
+                }
+                Commands(entries)
             })
             .clone()
     }
@@ -240,12 +241,7 @@ impl Commands {
         };
         let a = &self.0[index];
         let name = a.path.file_stem().unwrap_or_default().to_string_lossy();
-        let label = match name.to_ascii_lowercase().as_str() {
-            "cmd" => crate::i18n::Msg::Cmd.text(),
-            "pwsh" => "PowerShell",
-            "powershell" => "Windows PowerShell",
-            _ => tool_name(&a.path).unwrap_or(&name),
-        };
+        let label = tool_name(&a.path).unwrap_or(&name);
         hits.command(Hit::special(
             &a.path,
             format!("{}   ·   {}", a.keyword, label),
@@ -258,16 +254,34 @@ impl Commands {
 mod tests {
     use super::*;
     #[test]
+    fn saved_commands_do_not_regain_removed_defaults() {
+        use crate::settings::Settings;
+        let mut settings = Settings::default();
+        for count in [2, 0] {
+            settings.commands.0.truncate(count);
+            let json = serde_json::to_vec(&settings).unwrap();
+            let loaded: Settings = serde_json::from_slice(&json).unwrap();
+            assert_eq!(loaded.commands, settings.commands);
+        }
+    }
+
+    #[test]
     fn local_alias_rules() {
         let mut commands = Commands::default();
-        assert_eq!(commands.0.len(), 2);
-        for i in 0..tools().len() {
-            let a = template(i);
-            assert!(commands.find(&a.keyword).is_none());
-            commands.put(None, &a.keyword, a.path).unwrap();
-            assert_eq!(commands.find(&a.keyword), Some(2 + i));
-            assert_eq!(commands.find(&format!("{} arg", a.keyword)), None);
+        assert_eq!(commands.find("pwsh"), Some(0));
+        assert_eq!(commands.find("cmd"), Some(1));
+        for (name, word, file) in TOOLS {
+            let path = system_dir().join(file);
+            let found = commands.find(word);
+            assert_eq!(found.is_some(), available(&path));
+            if let Some(i) = found {
+                assert_eq!(commands.0[i].path, path);
+                assert_eq!(tool_name(&path), Some(name.text()));
+                assert_eq!(commands.find(&format!("{word} arg")), None);
+                commands.0.remove(i);
+            }
         }
+        assert_eq!(commands.0.len(), 2);
         for p in [
             r"\\server\share\app.exe",
             "https://example.invalid/a.exe",
@@ -352,7 +366,11 @@ mod tests {
     #[test]
     #[ignore = "launch built-in terminals hidden with fixed exit arguments"]
     fn live_launch_targets() {
-        for a in Commands::default().0 {
+        for a in Commands::default()
+            .0
+            .into_iter()
+            .filter(|a| matches!(a.keyword.as_str(), "cmd" | "pwsh"))
+        {
             use std::{os::windows::ffi::OsStrExt, ptr::null_mut};
             use windows_sys::{
                 Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_HIDE},

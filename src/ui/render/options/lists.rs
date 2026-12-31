@@ -46,7 +46,11 @@ pub(super) fn command(
                 caption(ui, Msg::NoApp.text());
             } else {
                 let name = form.path.file_name().unwrap_or_default().to_string_lossy();
-                pair(ui, &name, &full);
+                pair(
+                    ui,
+                    crate::launcher::tool_name(&form.path).unwrap_or(&name),
+                    &full,
+                );
             }
         });
     if !full.is_empty() {
@@ -68,28 +72,6 @@ pub(super) fn command(
                 Target::Browse,
             );
             aim(ui, ev);
-        });
-}
-
-fn tools(ui: &mut View<'_>, ev: &mut Interaction) {
-    ui.row()
-        .w_fill()
-        .h(INDEX_TOP - HEADER)
-        .pb(12)
-        .gap(10)
-        .items_center()
-        .children(|ui| {
-            style::label(ui, Msg::ToolTemplates.text());
-            for (i, &(name, word, file)) in crate::launcher::tools().iter().enumerate() {
-                ev.response(
-                    ui.button(name.text())
-                        .outline()
-                        .w_fill()
-                        .tooltip(format!("{word}   ·   {file}"))
-                        .response(),
-                    Target::Template(i),
-                );
-            }
         });
 }
 
@@ -126,15 +108,7 @@ pub(super) fn heading(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction
             }
         }
         Page::Keys => caption(ui, Msg::KeyTip.text()),
-        Page::Commands => section(
-            ui,
-            Msg::MyCommands,
-            if u.aiming {
-                Msg::AimTip
-            } else {
-                Msg::CommandTip
-            },
-        ),
+        Page::Commands => caption(ui, Msg::CommandTip.text()),
         Page::Managers => {
             caption(
                 ui,
@@ -160,8 +134,6 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
     let (_, row, h) = d.viewport();
     if d.page == Page::Folders {
         scope_tabs(ui, d, ev);
-    } else if d.page == Page::Commands {
-        tools(ui, ev);
     }
     let n = d.count();
     if n == 0 {

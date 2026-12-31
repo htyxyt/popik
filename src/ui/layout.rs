@@ -337,7 +337,6 @@ pub enum Target {
     Reset,
     Edit(usize),
     Browse,
-    Template(usize),
     Confirm,
     Back,
     Cancel,

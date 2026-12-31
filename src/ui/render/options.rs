@@ -426,7 +426,7 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     Target::Add,
                 );
             }
-            if matches!(d.page, Page::Exceptions | Page::Commands) {
+            if d.page == Page::Exceptions {
                 aim(ui, ev);
             }
             if d.page == Page::Results {

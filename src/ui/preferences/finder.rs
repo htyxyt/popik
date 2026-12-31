@@ -145,12 +145,9 @@ impl Finder {
                 }
                 Page::Commands => {
                     item(Msg::PlusCommand, Location::Page, Msg::NewCommand);
-                    item(Msg::Aim, Location::Page, Msg::AimTip);
+                    item(Msg::Aim, Location::Page, Msg::AppHint);
                     item(Msg::Browse, Location::Page, Msg::AppHint);
                     item(Msg::CommandName, Location::Page, Msg::NameHint);
-                    for (tool, _, _) in crate::launcher::tools() {
-                        item(tool, Location::Page, Msg::ToolTemplates);
-                    }
                 }
                 Page::Exceptions => {
                     item(Msg::Aim, Location::Page, Msg::AimTip);

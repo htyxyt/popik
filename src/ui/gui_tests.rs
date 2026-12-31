@@ -372,7 +372,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         94 => ui(|u| u.draft().error.is_some() as isize),
         95 => ui(|u| u.draft().data.commands.0.len() as isize),
         96 => ui(|u| {
-            let path = crate::launcher::template(0).path;
+            let path = crate::launcher::system_dir().join("calc.exe");
             u.hits.command(search::Hit::special(
                 &path,
                 "calc.exe".into(),
@@ -382,7 +382,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
             1
         }),
         97 => {
-            preferences::program(h, crate::launcher::template(1).path);
+            preferences::program(h, crate::launcher::system_dir().join("notepad.exe"));
             1
         }
         19 => ui(|u| u.draft().form.is_some() as isize),
@@ -713,7 +713,12 @@ fn attached_picker() {
             SendMessageW(h, WM_LBUTTONDOWN, 1, commands);
             SendMessageW(h, WM_LBUTTONUP, 0, commands);
             assert_eq!(get(72), Page::Commands as isize);
-            SendMessageW(h, WM_LBUTTONDOWN, 1, pos(LEFT + 206, OPTIONS_H - 42));
+            let originals = get(95);
+            let add = pos(LEFT + 64, OPTIONS_H - 42);
+            SendMessageW(h, WM_LBUTTONDOWN, 1, add);
+            SendMessageW(h, WM_LBUTTONUP, 0, add);
+            assert_eq!(get(19), 1);
+            SendMessageW(h, WM_LBUTTONDOWN, 1, pos(LEFT + 206, 325));
             assert_eq!(get(77), 1);
             SendMessageW(h, WM_MOUSEMOVE, 1, release);
             SendMessageW(h, WM_LBUTTONUP, 0, release);
@@ -724,7 +729,7 @@ fn attached_picker() {
             );
             PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
             wait(|| get(19) == 0);
-            assert_eq!(get(95), 2);
+            assert_eq!(get(95), originals);
             PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
             wait(|| get(4) == 0);
             assert_eq!(front(picker), 1);
@@ -1158,7 +1163,7 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "priorities-en",
         "compact-results-en",
         "layout-companion",
-        "template",
+        "add-command",
         "commands-en",
         "compact-command",
         "command-menu",
@@ -1489,7 +1494,10 @@ fn search_window() {
                 assert_eq!(String::from_utf16_lossy(&buf[..len as usize]), "calc");
                 PostMessageW(field, WM_KEYDOWN, VK_ESCAPE as usize, 1);
                 wait(|| get(19) == 0);
-                assert_eq!(get(95), 2);
+                assert_eq!(
+                    get(95),
+                    crate::launcher::Commands::default().0.len() as isize
+                );
                 PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
                 wait(|| get(4) == 0);
                 SetWindowTextW(edit, w!(""));
@@ -1799,32 +1807,40 @@ fn search_window() {
                     let n = GetWindowTextW(field, buf.as_mut_ptr(), 64);
                     String::from_utf16_lossy(&buf[..n as usize])
                 };
+                let originals = get(95);
                 SendMessageW(h, WM_LBUTTONDOWN, 1, aim);
+                assert_eq!(get(77), 0, "no crosshair outside the editor");
+                SendMessageW(h, WM_LBUTTONUP, 0, aim);
+                click(LEFT + 64, OPTIONS_H - 42);
+                assert_eq!(get(19), 1);
+                assert!(word().is_empty());
+                let edit_aim = ((px(325) << 16) | px(LEFT + 206)) as isize;
+                SendMessageW(h, WM_LBUTTONDOWN, 1, edit_aim);
                 assert_eq!(get(77), 1);
                 PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
                 wait(|| get(77) == 0);
-                assert_eq!(get(19), 0);
-                click(400, HEADER + 22);
                 assert_eq!(get(19), 1);
-                assert_eq!(word(), "jsq");
+                get(97);
+                assert_eq!(word(), "notepad");
                 snap(47);
                 SetWindowTextW(field, w!("myapp"));
                 get(97);
                 assert_eq!(word(), "myapp");
                 PostMessageW(field, WM_KEYDOWN, VK_ESCAPE as usize, 1);
                 wait(|| get(19) == 0);
-                click(400, HEADER + 22);
-                assert_eq!(word(), "jsq");
+                click(LEFT + 64, OPTIONS_H - 42);
+                get(97);
+                assert_eq!(word(), "notepad");
                 SetWindowTextW(field, w!("CMD"));
                 PostMessageW(field, WM_KEYDOWN, VK_RETURN as usize, 1);
                 wait(|| get(94) == 1);
-                assert_eq!(get(95), 2);
+                assert_eq!(get(95), originals);
                 assert_eq!(get(19), 1);
-                SetWindowTextW(field, w!("jsq"));
+                SetWindowTextW(field, w!("mynote"));
                 PostMessageW(field, WM_KEYDOWN, VK_RETURN as usize, 1);
                 wait(|| get(19) == 0);
-                assert_eq!(get(95), 3);
-                click(777, INDEX_TOP + LIST_ROW + 36);
+                assert_eq!(get(95), originals + 1);
+                click(777, HEADER + LIST_ROW + 36);
                 assert_eq!(get(19), 1);
                 let field = GetDlgItem(h, 2);
                 SetWindowTextW(field, w!("terminal"));
@@ -1994,13 +2010,13 @@ fn search_window() {
                 assert_eq!(get(23), 1);
                 tab(Page::Commands);
                 snap(48);
-                click(404, HEADER + 22);
+                click(777, HEADER + LIST_ROW + 36);
                 assert_eq!(get(19), 1);
                 SendMessageW(h, INSPECT, 64, 1);
                 snap(49);
-                SendMessageW(h, INSPECT, 64, 0);
-                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                click(730, 482);
                 wait(|| get(19) == 0);
+                SendMessageW(h, INSPECT, 64, 0);
                 tab(Page::Layout);
                 snap(18);
                 key(VK_DOWN);
@@ -2059,10 +2075,10 @@ fn search_window() {
                 wait(|| get(4) == 0 && get(2) == 6);
                 assert_eq!(get(37), 1);
                 snap(10);
-                SetWindowTextW(edit, w!("jsq"));
+                SetWindowTextW(edit, w!("mynote"));
                 wait(|| get(8) == 0 && get(16) == 1);
                 snap(51);
-                SetWindowTextW(edit, w!("jsq arg"));
+                SetWindowTextW(edit, w!("mynote arg"));
                 wait(|| get(8) == 0 && get(16) == 0);
                 SetWindowTextW(edit, w!("cmd"));
                 wait(|| get(8) == 0 && get(16) == 0);
@@ -2214,10 +2230,15 @@ fn search_window() {
                 }
             );
             assert_eq!(settings.commands.0[1].keyword, "terminal");
-            assert_eq!(settings.commands.0[2].keyword, "jsq");
+            let added = settings
+                .commands
+                .0
+                .iter()
+                .find(|cmd| cmd.keyword == "mynote")
+                .unwrap();
             assert_eq!(
-                settings.commands.0[2].path,
-                crate::launcher::template(0).path
+                added.path,
+                crate::launcher::system_dir().join("notepad.exe")
             );
             let m = settings.managers;
             assert!(!m.explorer && !m.arke && !m.files && m.onecommander);

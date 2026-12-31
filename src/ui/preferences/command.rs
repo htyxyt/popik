@@ -170,15 +170,10 @@ pub(in crate::ui) unsafe fn form(h: HWND, t: Target) {
             },
             None,
         ),
-        Target::Edit(i) | Target::Template(i) => {
-            let index = (t == Target::Edit(i)).then_some(i);
-            let alias = if index.is_some() {
-                ui(|u| u.draft().data.commands.0[i].clone())
-            } else {
-                launcher::template(i)
-            };
+        Target::Edit(i) => {
+            let alias = ui(|u| u.draft().data.commands.0[i].clone());
             let error = (!launcher::available(&alias.path)).then_some(Msg::CommandMissing);
-            begin(h, index, alias, error);
+            begin(h, Some(i), alias, error);
         }
         _ => unreachable!(),
     }

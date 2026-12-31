@@ -150,7 +150,6 @@ impl Draft {
             Page::Menu => (HEADER, 49, 12),
             Page::Managers => (HEADER, MANAGER_ROW, 10),
             Page::Keys => (HEADER, KEY_ROW, 10),
-            Page::Commands => (INDEX_TOP, LIST_ROW, 10),
             Page::Folders => (INDEX_TOP, INDEX_ROW, 40),
             Page::Results => (INDEX_TOP, INDEX_ROW, 10),
             _ => (HEADER, LIST_ROW, 10),
@@ -813,7 +812,7 @@ fn settings_sidebar_and_list_fit_all_heights() {
             d.error = Some("test");
             let (top, row, visible) = d.viewport();
             assert!(visible >= row * 2);
-            if matches!(p, Page::Results | Page::Folders | Page::Commands) {
+            if matches!(p, Page::Results | Page::Folders) {
                 assert_eq!(top, HEADER + 56);
             } else if p.collection() || matches!(p, Page::Managers | Page::Keys) {
                 assert_eq!(top, HEADER);
