@@ -4,6 +4,7 @@ mod companion;
 #[cfg(test)]
 mod gui_tests;
 mod layout;
+mod licenses;
 mod manual;
 mod preferences;
 mod prompt;
@@ -1703,6 +1704,10 @@ unsafe fn run(config: std::path::PathBuf) {
 static CORNER: i32 = 2;
 pub(crate) fn launch() {
     unsafe {
+        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--licenses")) {
+            licenses::show();
+            return;
+        }
         // A tray app has no persistent taskbar window. If the launching
         // file manager stays alive, Task Manager can fold the resident into
         // that manager. Hand off once before opening the profile or watching

@@ -26,11 +26,20 @@
 
 Built with Rust, [CPUI](https://github.com/DEEIX-AI/cpui) and Win32, Popik runs from a **single EXE** on a standard Windows account. No installer, elevation, system service or separate search engine is required. Search and indexing work offline. The interface supports English and Simplified Chinese. [MITNC-1.0 license](LICENSE).
 
-Popik supports [13 file managers](FILE_MANAGERS.md). In a [test with one million synthetic entries](#performance), main search opened in **2.55 ms** at the median.
+Popik supports [13 file managers](FILE_MANAGERS.md). In a [test with one million synthetic entries](#performance), main search opened in **2.40 ms** at the median.
+
+**New in 0.7.0**　CPUI now renders search, the companion and settings. You can [drag commands to customize the context menu](#customize-the-context-menu), set each folder’s update schedule directly in Indexing and press `Ctrl + G` to choose a folder beside the companion search bar.
 
 ## Quick start
 
-Download the asset ending in `win-x64.zip` from [Releases](https://github.com/htyxyt/popik/releases/latest), extract it to a writable folder and run `Popik.exe`. You can change the interface language in the Settings sidebar.
+Choose either download for Windows x64. Both contain the same executable.
+
+| Download | How to use it |
+| --- | --- |
+| [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | Save it in a writable folder and double-click to run |
+| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.0/Popik-v0.7.0-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
+
+Both license texts are embedded in the EXE. Run `.\Popik.exe --licenses` in PowerShell from the program folder to read them without starting the indexer. Change the interface language in the Settings sidebar.
 
 | To do this | Try this |
 | --- | --- |
@@ -109,6 +118,8 @@ To compare files with the same name, select **File list** in **Settings → Appe
 
 ![A file list with folders, dates and sizes](assets/screenshots/list.png)
 
+### Customize the context menu
+
 Right-click a result to open its menu at the pointer. Press `→` at the end of the query to open the menu below the selected item, or above it if space is limited. Use the menu to manage favorites, copy paths, cut, copy, paste, rename, delete or view properties. Delete shows the full path for confirmation and defaults to Cancel. Windows handles recycling and any further prompts.
 
 In **Settings → Context menu**, drag commands between sections or reorder them within a section, then select **Save**. The top row holds four commands. Adding a fifth moves the previous last command to the main list. Open stays first in the list. You can also select a command with the arrow keys, use `Ctrl + ↑ / ↓` to reorder it and press Space to change sections.
@@ -144,7 +155,7 @@ Choose a sample file or folder to see which Windows commands you can drag out of
 | `Alt + F` | Toggle main search |
 | `Enter` / `Ctrl + Enter` | Open the item / go to its parent |
 | `↑` / `↓` | Select a result or menu command |
-| `→` / `←` | Move the caret. At the end with no text selected, `→` opens the result menu. `←` or `Esc` closes the menu and keeps the selection. |
+| `→` / `←` | Move the caret. At the end with no text selected, `→` opens the result menu. Use the arrow keys to move between pinned commands. Press `Esc` to close one menu level at a time and keep the selection. |
 | `Page Up` / `Page Down` | Move one page |
 | `Home` / `End` | First / last result, or move the caret when there are no results |
 | `Ctrl + D` | Toggle favorite |
@@ -168,17 +179,17 @@ After a folder jump, press `Esc` in the focused Open or Save As dialog to cancel
 
 ## Performance
 
-On Windows x64, Popik **0.6.0** used [one million synthetic records](src/search/index.rs) with caching enabled. Each of three Release test processes ran twice to warm up, then measured 30 iterations on an isolated desktop. The table shows the median of the three per-process medians and the median of the three P95 values. Timing runs from sending the window message until Popik finishes painting, excluding display refresh. P95 is the 95th percentile.
+On Windows x64, Popik **0.7.0** used [one million synthetic records](src/search/index.rs) with caching enabled. Each of three Release test processes ran twice to warm up, then measured 30 iterations on an isolated desktop. The table shows the median of the three per-process medians and the median of the three P95 values. Timing runs from sending the window message until Popik finishes painting, excluding display refresh. P95 is the 95th percentile.
 
 | Operation | Results | Median | P95 |
 | --- | ---: | ---: | ---: |
-| Show main search | — | 2.55 ms | 2.94 ms |
-| Type `sysj` | 100,000 | 30.61 ms | 35.57 ms |
-| Type `report 010` | 2,691 | 6.88 ms | 8.75 ms |
+| Show main search | — | 2.40 ms | 3.53 ms |
+| Type `sysj` | 100,000 | 31.18 ms | 35.36 ms |
+| Type `report 010` | 2,691 | 7.16 ms | 9.69 ms |
 
-Each process sent 120 wheel events through the list of 2,691 results. The median time per event was 0.89 ms and P95 was 4.33 ms, including painting and flushing GDI commands. These timings exclude display refresh.
+Each process sent 120 wheel events through the list of 2,691 results. The median time per event was 0.94 ms and P95 was 4.21 ms, including painting and flushing GDI commands. These timings exclude display refresh.
 
-After the window was hidden for one second and then idle for 10 seconds, the test process had a **54.12 MiB** private working set, 55.78 MiB of private committed memory and a 68.06 MiB total working set. Real paths, directory counts and background updates can change these results.
+After the window was hidden for one second and then idle for 10 seconds, the test process had a **54.66 MiB** private working set, 56.38 MiB of private committed memory and a 68.66 MiB total working set. Real paths, directory counts and background updates can change these results.
 
 <details>
 <summary>Earlier measurement with a real index (0.4.4)</summary>
@@ -261,13 +272,13 @@ Exit Popik from the tray, back up `settings.json`, and replace `Popik.exe` while
 | `index.bin` | Local index reused on the next launch |
 | [`folders.txt`](config/folders.example.txt) | Optional additional folders |
 
-These files may contain private paths. When sharing Popik, use the original ZIP from [Releases](https://github.com/htyxyt/popik/releases/latest).
+These files may contain private paths. When sharing Popik, use the original EXE or ZIP from [Releases](https://github.com/htyxyt/popik/releases/latest).
 
 Hiding the window releases drawing resources while keeping the index in memory. Hover over the tray icon to see Popik and the current hotkey.
 
 ## Build and architecture
 
-Use stable Rust for Windows x64 MSVC, Visual Studio C++ Build Tools and the Windows SDK. [CPUI](https://github.com/DEEIX-AI/cpui) renders [main and companion search](src/ui/render/search_view.rs), [settings](src/ui/render/options.rs) and [result menu rows](src/ui/render/surface.rs) on the CPU. The interface uses CPUI layouts, virtual lists, buttons, switches, radio buttons, drop-downs, number inputs and time inputs with Windows system fonts. Win32 handles windows and focus, native text inputs, IME, menu navigation, the system tray and global shortcuts. Popik allocates drawing buffers on first paint and releases them when the window hides.
+Use stable Rust for Windows x64 MSVC, Visual Studio C++ Build Tools and the Windows SDK. [CPUI](https://github.com/DEEIX-AI/cpui) renders [main and companion search](src/ui/render/search_view.rs), [settings](src/ui/render/options.rs), [result menu rows](src/ui/render/surface.rs) and [confirmation dialogs](src/ui/prompt.rs) on the CPU. The interface uses CPUI layouts, virtual lists, buttons, switches, radio buttons, drop-downs, number and time inputs, [drag and drop](src/ui/render/menu_editor.rs) and Windows system fonts. Win32 handles windows and focus, native text inputs, IME, menu navigation, [Windows Shell extensions](src/ui/shell_menu.rs), the system tray and global shortcuts. Popik allocates drawing buffers on first paint and releases them when the window hides.
 
 ```powershell
 cargo test --release --locked
@@ -275,7 +286,7 @@ cargo rustc --release --locked --bin popik -- -C target-feature=+crt-static
 .\target\release\popik.exe
 ```
 
-Run `scripts/package.ps1` to produce a portable ZIP with the binary and license notices in `dist`.
+For distribution, run `.\scripts\package.ps1`. The script remaps local build paths and creates a portable folder and ZIP in `dist`. Use `-OutputDirectory` to select another output location.
 
 <details>
 <summary>Source layout</summary>

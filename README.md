@@ -26,11 +26,20 @@
 
 Popik 使用 Rust、[CPUI](https://github.com/DEEIX-AI/cpui) 和 Win32 开发，**单个 EXE 即可运行**。无需安装、管理员权限、系统服务或其他搜索引擎。搜索和索引都在本机完成，支持简体中文和英文，采用 [MITNC-1.0 许可](LICENSE)。
 
-Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [100 万条合成记录的测试](#性能实测)中，唤起主窗口的中位耗时为 **2.55 ms**。
+Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [100 万条合成记录的测试](#性能实测)中，唤起主窗口的中位耗时为 **2.40 ms**。
+
+**0.7.0 更新**　搜索、伴随窗口和设置已切换到 CPUI。现在可以[拖动命令定制右键菜单](#自定义右键菜单)，在索引管理页直接设置每个目录的更新频率，也可以按 `Ctrl + G` 在伴随搜索栏旁选择目录。
 
 ## 快速上手
 
-从 [Releases](https://github.com/htyxyt/popik/releases/latest) 下载名称以 `win-x64.zip` 结尾的附件，解压到可写目录，运行 `Popik.exe`。
+Windows x64 提供两种下载方式，任选其一。两者使用完全相同的程序。
+
+| 下载 | 使用方法 |
+| --- | --- |
+| [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | 保存到可写目录，双击即可运行 |
+| [完整 ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.0/Popik-v0.7.0-win-x64.zip) | 解压后运行 `Popik.exe`，另含 `LICENSE` 和 `THIRD_PARTY_NOTICES.txt` |
+
+两份许可文本也已嵌入 EXE。在程序目录打开 PowerShell，运行 `.\Popik.exe --licenses` 即可查看。这个命令不启动索引。
 
 | 你想做什么 | 试试这样操作 |
 | --- | --- |
@@ -110,6 +119,8 @@ Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [100 万条合成�
 
 ![文件列表按列显示名称、所在文件夹、修改时间和大小](assets/screenshots/list.png)
 
+### 自定义右键菜单
+
 右键单击结果时，菜单在鼠标指针处打开。在搜索词末尾按 `→` 时，菜单贴着选中项下方展开，空间不足时向上展开。菜单中可以收藏、复制路径、剪切、复制、粘贴、重命名、删除或查看属性。删除前会显示完整路径，默认选择“取消”。确认后由 Windows 处理回收站和系统提示。
 
 在 **设置 → 右键菜单** 里，拖动命令即可换区或排序，点“保存”生效。“常用置顶”最多放 4 项，再拖入一项会把原来的末项移到“普通外部”。“打开”固定在普通区首行。也可以用方向键选择命令，按 `Ctrl + ↑ / ↓` 排序，按空格换区。
@@ -145,7 +156,7 @@ Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [100 万条合成�
 | `Alt + F` | 显示或收起主搜索 |
 | `Enter` / `Ctrl + Enter` | 打开选中项 / 定位到它的父目录 |
 | `↑` / `↓` | 移动选择，也可在菜单中选择操作 |
-| `→` / `←` | 左右移动光标。光标在末尾且未选中文字时，按 `→` 打开结果菜单。按 `←` 或 `Esc` 关闭菜单并保留选择。`Enter` 确认操作 |
+| `→` / `←` | 左右移动光标。光标在末尾且未选中文字时，按 `→` 打开结果菜单。在置顶行用左右键切换操作。按 `Esc` 逐层退出菜单并保留选择。`Enter` 确认操作 |
 | `Page Up` / `Page Down` | 在结果中按页移动 |
 | `Home` / `End` | 跳到第一项 / 最后一项。无结果时移动输入光标 |
 | `F2` | 重命名选中项，按 Esc 取消 |
@@ -169,17 +180,17 @@ Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [100 万条合成�
 
 ## 性能实测
 
-在 Windows x64 上，Popik **0.6.0** 使用 [100 万条合成记录](src/search/index.rs)，启用索引缓存。在隔离桌面依次运行 3 个 Release 测试进程，每个进程预热 2 轮、测量 30 轮。从发送窗口消息到应用完成绘制计时，不含显示器刷新。表中两列分别取 3 组中位数的中位数和 3 组 P95 的中位数。P95 表示约 95% 的样本在该时间内完成。
+在 Windows x64 上，Popik **0.7.0** 使用 [100 万条合成记录](src/search/index.rs)，启用索引缓存。在隔离桌面依次运行 3 个 Release 测试进程，每个进程预热 2 轮、测量 30 轮。从发送窗口消息到应用完成绘制计时，不含显示器刷新。表中两列分别取 3 组中位数的中位数和 3 组 P95 的中位数。P95 表示约 95% 的样本在该时间内完成。
 
 | 操作 | 命中数 | 中位数 | P95 |
 | --- | ---: | ---: | ---: |
-| 唤起主窗口 | — | 2.55 ms | 2.94 ms |
-| 输入 `sysj` | 100,000 | 30.61 ms | 35.57 ms |
-| 输入 `report 010` | 2,691 | 6.88 ms | 8.75 ms |
+| 唤起主窗口 | — | 2.40 ms | 3.53 ms |
+| 输入 `sysj` | 100,000 | 31.18 ms | 35.36 ms |
+| 输入 `report 010` | 2,691 | 7.16 ms | 9.69 ms |
 
-每个进程在 2,691 条结果上连续滚动 120 次。从发送滚轮消息到绘制完成并刷新 GDI 命令队列，单次耗时中位数为 0.89 ms，P95 为 4.33 ms，不含显示器刷新。
+每个进程在 2,691 条结果上连续滚动 120 次。从发送滚轮消息到绘制完成并刷新 GDI 命令队列，单次耗时中位数为 0.94 ms，P95 为 4.21 ms，不含显示器刷新。
 
-窗口收起 1 秒后再空闲 10 秒，测试进程的私有工作集为 **54.12 MiB**，私有提交为 55.78 MiB，总工作集为 68.06 MiB。实际占用和耗时受目录数量、路径长度和后台更新等因素影响。
+窗口收起 1 秒后再空闲 10 秒，测试进程的私有工作集为 **54.66 MiB**，私有提交为 56.38 MiB，总工作集为 68.66 MiB。实际占用和耗时受目录数量、路径长度和后台更新等因素影响。
 
 <details>
 <summary>历史数据 · 0.4.4 版真实索引测试</summary>
@@ -262,13 +273,13 @@ cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --noc
 | `index.bin` | 下次启动时复用的本地索引 |
 | [`folders.txt`](config/folders.example.txt) | 可选的附加目录清单 |
 
-这些文件可能含有私人路径。分享 Popik 时请使用 [Releases](https://github.com/htyxyt/popik/releases/latest) 中的原始压缩包。
+这些文件可能含有私人路径。分享 Popik 时请使用 [Releases](https://github.com/htyxyt/popik/releases/latest) 中的原始 EXE 或 ZIP。
 
 收起窗口后，Popik 释放绘图资源并保留内存索引，下次唤醒无需重新加载。鼠标悬停在托盘图标上可查看 Popik 和当前唤醒快捷键。
 
 ## 构建与结构
 
-开发环境使用 Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools 和 Windows SDK。[CPUI](https://github.com/DEEIX-AI/cpui) 在 CPU 上渲染[搜索与伴随窗口](src/ui/render/search_view.rs)、[设置页](src/ui/render/options.rs)和[结果菜单内容](src/ui/render/surface.rs)。界面使用内置布局、虚拟列表、按钮、开关、单选、下拉框、数字和时间输入控件，字体从 Windows 加载。Win32 负责窗口与焦点、原生文本框和输入法、菜单交互、系统托盘及全局快捷键。绘图缓冲区在首次绘制时创建，窗口收起后释放。搜索、索引和目录跳转都在本机完成。
+开发环境使用 Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools 和 Windows SDK。[CPUI](https://github.com/DEEIX-AI/cpui) 在 CPU 上渲染[搜索与伴随窗口](src/ui/render/search_view.rs)、[设置页](src/ui/render/options.rs)、[结果菜单内容](src/ui/render/surface.rs)和[操作确认框](src/ui/prompt.rs)。界面使用内置布局、虚拟列表、按钮、开关、单选、下拉框、数字和时间输入控件，以及[拖放操作](src/ui/render/menu_editor.rs)，字体从 Windows 加载。Win32 负责窗口与焦点、原生文本框和输入法、菜单交互和 [Windows Shell 扩展](src/ui/shell_menu.rs)、系统托盘及全局快捷键。绘图缓冲区在首次绘制时创建，窗口收起后释放。搜索、索引和目录跳转都在本机完成。
 
 ```powershell
 cargo test --release --locked
@@ -276,7 +287,7 @@ cargo rustc --release --locked --bin popik -- -C target-feature=+crt-static
 .\target\release\popik.exe
 ```
 
-运行 `scripts/package.ps1` 可在 `dist` 生成包含程序和许可声明的便携包。
+正式打包请运行 `.\scripts\package.ps1`。脚本会替换编译时的本机源码路径，在 `dist` 生成便携目录和 ZIP。可用 `-OutputDirectory` 指定其他输出目录。
 
 <details>
 <summary>源码目录与职责</summary>
