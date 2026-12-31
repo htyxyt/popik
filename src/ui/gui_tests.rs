@@ -1487,6 +1487,10 @@ fn search_window() {
                 }
                 SendMessageW(h, INSPECT, 64, 1);
                 snap(43);
+                // Version and platform information share the footer with Save and Cancel.
+                click(305, 482);
+                assert_eq!(get(72), Page::About as isize);
+                assert_eq!(ABOUT_ACTION.lock().unwrap().take(), None);
                 SendMessageW(h, INSPECT, 64, 0);
                 tab(Page::Exceptions);
                 snap(39);

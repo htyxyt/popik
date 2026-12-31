@@ -2,10 +2,23 @@
 use super::*;
 use crate::ui::actions::PROJECT_URL;
 
+pub(super) fn version(ui: &mut View<'_>) {
+    ui.row().w_fill().gap(8).items_center().children(|ui| {
+        ui.icon(Icon::Monitor).size(16).text_color(color(SUB));
+        ui.text(format_args!(
+            "{}{}   ·   Windows x64",
+            Msg::Version.text(),
+            env!("CARGO_PKG_VERSION")
+        ))
+        .text_size(13.5)
+        .text_color(color(SUB));
+    });
+}
+
 pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
     let f = d.frame;
     ui.row()
-        .h(f.fit(144, 206))
+        .h(f.fit(160, 230))
         .w_fill()
         .px(f.fit(20, 28))
         .gap(10)

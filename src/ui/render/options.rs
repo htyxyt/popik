@@ -140,8 +140,9 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
 }
 
 fn header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
+    let about = d.page == Page::About && d.finder.is_none() && d.form.is_none();
     ui.row()
-        .h(HEADER)
+        .h(if about { 48 } else { HEADER })
         .w_fill()
         .gap(CLOSE_SPACE - 32)
         .items_center()
@@ -176,16 +177,7 @@ fn header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                                     .text_size(17)
                                     .font_semibold();
                             }
-                            Page::About => {
-                                ui.text(format_args!(
-                                    "{}{}",
-                                    Msg::Version.text(),
-                                    env!("CARGO_PKG_VERSION")
-                                ))
-                                .text_size(17)
-                                .font_semibold();
-                                ui.text("Windows x64").text_size(14).muted();
-                            }
+                            Page::About => {}
                             Page::Menu => caption(ui, Msg::MenuHint.text()),
                             _ => lists::heading(ui, u, d, ev),
                         });
@@ -426,6 +418,7 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 Page::Layout => caption(ui, Msg::WindowKeys.text()),
                 Page::Behavior => caption(ui, Msg::SelectKeys.text()),
                 Page::Menu => caption(ui, Msg::MenuKeys.text()),
+                Page::About => about::version(ui),
                 _ => {
                     ui.spacer();
                 }
