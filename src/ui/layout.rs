@@ -40,13 +40,33 @@ impl SettingsFrame {
         self.fit(60, 84)
     }
     pub fn nav_row(self) -> i32 {
-        self.fit(30, 48)
+        self.fit(28, 44)
     }
     pub fn brand(self) -> i32 {
-        self.fit(52, 68)
+        self.fit(46, 64)
+    }
+    pub fn search_row(self) -> i32 {
+        self.fit(36, 42)
+    }
+    // Keep the close button and first-row controls out of the drag region.
+    pub fn draggable(self, page: Page, editing: bool, x: i32, y: i32) -> bool {
+        if x < SIDEBAR {
+            return y < self.brand();
+        }
+        if y >= HEADER || x >= self.right() - CLOSE_SPACE {
+            return false;
+        }
+        if editing {
+            return true;
+        }
+        match page {
+            Page::Favorites => x < self.left() || y < 12,
+            Page::Results | Page::Folders => x < self.right() - CLOSE_SPACE - 168,
+            _ => true,
+        }
     }
     pub fn group(self) -> i32 {
-        self.fit(22, 32)
+        self.fit(21, 32)
     }
     pub fn language(self) -> i32 {
         self.fit(52, 76)
@@ -223,7 +243,10 @@ impl Page {
             .iter()
             .filter(|t| t.2.is_some())
             .count();
-        frame.brand() + self as i32 * frame.nav_row() + groups as i32 * frame.group()
+        frame.brand()
+            + frame.search_row()
+            + self as i32 * frame.nav_row()
+            + groups as i32 * frame.group()
     }
 }
 use crate::i18n::Msg;
@@ -239,12 +262,12 @@ pub const TABS: [(Page, Msg, Option<Msg>); 9] = [
     (Page::Commands, Msg::Commands, None),
 ];
 pub const FIND_Y: i32 = 88;
-pub const FIND_WIDTH: i32 = 176;
-pub const INDEX_TOP: i32 = 194;
+pub const CLOSE_SPACE: i32 = 48;
+pub const INDEX_TOP: i32 = HEADER + 56;
 pub const INDEX_ROW: i32 = 68;
-pub const MANAGER_TOP: i32 = 126;
+
 pub const MANAGER_ROW: i32 = 72;
-pub const LIST_TOP: i32 = 148;
+
 pub const LIST_ROW: i32 = 76;
 pub const SIDEBAR: i32 = 212;
 pub const PADDING: i32 = 36;
@@ -253,7 +276,7 @@ pub const LEFT: i32 = SIDEBAR + PADDING;
 #[cfg(test)]
 pub const RIGHT: i32 = OPTIONS_W - PADDING;
 pub const HEADER: i32 = 72;
-pub const EDIT_Y: i32 = 176;
+pub const EDIT_Y: i32 = HEADER + 48;
 pub const WINDOW_OPTIONS: [(Msg, Msg); 5] = [
     (Msg::Centered, Msg::CenteredHint),
     (Msg::Remember, Msg::RememberHint),

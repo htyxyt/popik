@@ -192,21 +192,9 @@ fn zone(ui: &mut View<'_>, d: &Draft, m: &ResultMenu, p: Placement, ev: &mut Int
 }
 pub(super) fn show(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     let m = d.menu();
-    ui.row().w_fill().h(38).items_center().children(|ui| {
-        ui.text(Msg::MenuHint.text())
-            .text_size(13.5)
-            .muted()
-            .w_fill()
-            .truncate();
-    });
     ui.row()
         .w_fill()
-        .h(d.frame.height
-            - HEADER
-            - 38
-            - d.frame.footer()
-            - 1
-            - if d.error.is_some() { 30 } else { 0 })
+        .h(d.frame.height - HEADER - d.frame.footer() - 1 - if d.error.is_some() { 30 } else { 0 })
         .gap(12)
         .pb(12)
         .children(|ui| {

@@ -134,11 +134,11 @@ impl Draft {
     }
     pub fn viewport(&self) -> (i32, i32, i32) {
         let (top, row, bottom) = match self.page {
-            Page::Menu => (126, 49, 12),
-            Page::Managers => (MANAGER_TOP, MANAGER_ROW, 10),
+            Page::Menu => (HEADER, 49, 12),
+            Page::Managers => (HEADER, MANAGER_ROW, 10),
             Page::Folders => (INDEX_TOP, INDEX_ROW, 40),
             Page::Results => (INDEX_TOP, INDEX_ROW, 10),
-            _ => (LIST_TOP, LIST_ROW, 10),
+            _ => (HEADER, LIST_ROW, 10),
         };
         let reserve = if self.error.is_some() { 40 } else { bottom };
         (
@@ -781,18 +781,29 @@ fn settings_sidebar_and_list_fit_all_heights() {
         let f = Layout::measure(Mode::Quick, true, 0, true, (900, h), (0, 0)).frame;
         let groups = TABS.iter().filter(|t| t.2.is_some()).count() as i32;
         let used = f.brand()
+            + f.search_row()
             + groups * f.group()
             + TABS.len() as i32 * f.nav_row()
             + LANG_ROW
             + f.language();
         assert!(used <= f.height);
-        assert!(f.brand() + f.group() >= HEADER);
+        assert!(!f.draggable(Page::Layout, false, 60, f.brand() + 16));
+        for page in [Page::Folders, Page::Results, Page::Favorites] {
+            assert!(!f.draggable(page, false, f.right() - 100, HEADER / 2));
+        }
+        assert!(!f.draggable(Page::Favorites, false, f.left() + 54, HEADER / 2));
+        assert!(f.draggable(Page::Layout, false, f.left() + 65, HEADER / 2));
         d.frame = f;
         for (p, _, _) in TABS {
             d.page = p;
             d.error = Some("test");
             let (top, row, visible) = d.viewport();
             assert!(visible >= row * 2);
+            if matches!(p, Page::Results | Page::Folders) {
+                assert_eq!(top, HEADER + 56);
+            } else if p.collection() || matches!(p, Page::Managers | Page::Keys) {
+                assert_eq!(top, HEADER);
+            }
             assert!(top + visible + 30 + 1 + f.footer() <= f.height);
         }
     }

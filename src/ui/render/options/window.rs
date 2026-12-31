@@ -1,42 +1,43 @@
 use super::*;
 
+pub(super) fn section(ui: &mut View<'_>, d: &Draft, attached: bool) {
+    ui.text(
+        if attached {
+            Msg::Companion
+        } else {
+            Msg::MainSearch
+        }
+        .text(),
+    )
+    .text_size(17)
+    .font_semibold()
+    .text_color(color(if d.companion == attached { BLUE } else { INK }));
+}
 pub(super) fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     for attached in [false, true] {
         if attached {
             gap(ui, d.frame.fit(6, 20));
+            ui.row()
+                .w_fill()
+                .h(d.frame.fit(40, 54))
+                .gap(12)
+                .items_center()
+                .children(|ui| {
+                    section(ui, d, true);
+                    caption(
+                        ui,
+                        if d.data.companion.enabled {
+                            Msg::AttachTip
+                        } else {
+                            Msg::CompanionOff
+                        }
+                        .text(),
+                    );
+                    switch(ui, ev, d.data.companion.enabled, Msg::Companion.text(), 0);
+                });
         }
-        let section = if attached {
-            Msg::Companion
-        } else {
-            Msg::MainSearch
-        };
-        ui.row()
-            .w_fill()
-            .h(d.frame.fit(40, 54))
-            .gap(16)
-            .items_center()
-            .children(|ui| {
-                ui.text(section.text())
-                    .text_size(17)
-                    .font_semibold()
-                    .text_color(color(if d.companion == attached { BLUE } else { INK }));
-                caption(
-                    ui,
-                    if attached && !d.data.companion.enabled {
-                        Msg::CompanionOff
-                    } else if attached {
-                        Msg::AttachTip
-                    } else {
-                        Msg::WakeTip
-                    }
-                    .text(),
-                );
-                if attached {
-                    switch(ui, ev, d.data.companion.enabled, section.text(), 0);
-                }
-            });
-        let height = d.frame.fit(128, 202);
-        let preview = d.frame.fit(56, 108);
+        let height = d.frame.fit(148, 228);
+        let preview = d.frame.fit(76, 134);
         ui.row().w_fill().h(height).gap(18).children(|ui| {
             for mode in [Mode::Quick, Mode::Files] {
                 let mut choice = if attached {
@@ -86,21 +87,14 @@ pub(super) fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
 
 pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     for (i, (name, hint)) in WINDOW_OPTIONS.into_iter().enumerate() {
-        if i == 0 || i == 2 {
+        if i == 2 {
             ui.row()
                 .h(d.frame.fit(38, 54))
                 .items_center()
                 .children(|ui| {
-                    ui.text(
-                        if i == 0 {
-                            Msg::StartPosition
-                        } else {
-                            Msg::FileBehavior
-                        }
-                        .text(),
-                    )
-                    .text_size(17)
-                    .font_semibold();
+                    ui.text(Msg::FileBehavior.text())
+                        .text_size(17)
+                        .font_semibold();
                 });
         }
         let mut active = if i < 2 {
@@ -111,7 +105,7 @@ pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
         let (_, r) = ui
             .row()
             .w_fill()
-            .h(d.frame.fit(50, 76))
+            .h(d.frame.fit(58, 86))
             .items_center()
             .px(14)
             .gap(10)
@@ -137,7 +131,7 @@ pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
 
 // The blue panel is Popik. Companion previews include the host file dialog.
 pub(in crate::ui::render) fn preview(frame: &mut Frame<'_>, rect: Rect, tag: u32) {
-    let scale = (rect.h / 100.).min(1.);
+    let scale = (rect.h / 106.).min(rect.w / 220.);
     let x = rect.x + (rect.w - 220. * scale) * 0.5;
     let y = rect.y + (rect.h - 100. * scale) * 0.5;
     let mut block = |left: f32, top: f32, w: f32, h: f32, r: f32, c| {

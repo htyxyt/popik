@@ -120,8 +120,8 @@ impl Ui {
             let width = self.layout.width.max(1);
             let (x, y) = (x * d.frame.width / width, y * d.frame.width / width);
             if self.widgets.select_open.is_none()
-                && y < HEADER
-                && x < d.frame.right() - 60 - FIND_WIDTH
+                && d.frame
+                    .draggable(d.page, d.form.is_some() || d.finder.is_some(), x, y)
             {
                 return Target::Move;
             }

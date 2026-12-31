@@ -6,18 +6,7 @@ pub(super) fn command(
     form: &crate::ui::preferences::Form,
     ev: &mut Interaction,
 ) {
-    gap(ui, 16);
-    ui.text(
-        if form.index.is_none() {
-            Msg::NewCommand
-        } else {
-            Msg::EditCommand
-        }
-        .text(),
-    )
-    .text_size(17)
-    .font_bold();
-    gap(ui, 18);
+    gap(ui, 12);
     ui.text(Msg::CommandName.text()).font_semibold();
     // Leave a slot for the same native IME editor used by rename.
     ui.overlay(cpui::Place::At(frame.left() as f32, EDIT_Y as f32))
@@ -71,62 +60,60 @@ pub(super) fn command(
     caption(ui, Msg::ConfirmTip.text());
 }
 
+pub(super) fn heading(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
+    match d.page {
+        Page::Folders => index_status(ui, u, ev),
+        Page::Results => minimum(ui, d, ev),
+        Page::Favorites => {
+            for (files, msg) in [(false, Msg::Folders), (true, Msg::Files)] {
+                let count = d
+                    .data
+                    .favorites
+                    .iter()
+                    .filter(|f| f.folder != files)
+                    .count();
+                tab(
+                    ui,
+                    ev,
+                    &format!("{}  {count}", msg.text()),
+                    100,
+                    d.favorite_files == files,
+                    Target::FavoriteFiles(files),
+                );
+            }
+            ui.spacer();
+            ui.text(Msg::ShowWindows.text()).text_size(13).muted();
+            switch(ui, ev, d.data.show_windows, Msg::ShowWindows.text(), 0);
+        }
+        Page::Keys => caption(ui, Msg::KeyTip.text()),
+        Page::Commands => caption(ui, Msg::CommandTip.text()),
+        Page::Managers => {
+            caption(
+                ui,
+                if u.paused {
+                    Msg::Paused
+                } else {
+                    Msg::ManagerTip
+                }
+                .text(),
+            );
+            let total = d.count();
+            let enabled = (0..total).filter(|&i| d.data.managers.enabled(i)).count();
+            ui.text(format!("{}  {enabled} / {total}", Msg::Enabled.text()))
+                .text_color(color(BLUE))
+                .text_size(13)
+                .font_semibold();
+        }
+        _ => unreachable!(),
+    }
+}
+
 pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
-    let (top, row, h) = d.viewport();
-    if d.page == Page::Folders {
-        index_header(ui, u, d, ev);
-    } else if d.page == Page::Results {
-        results_header(ui, d, ev);
-    } else {
-        ui.row()
-            .w_fill()
-            .h(top - HEADER)
-            .pb(if d.page == Page::Managers { 6 } else { 14 })
-            .gap(6)
-            .items_center()
-            .children(|ui| match d.page {
-                Page::Favorites => {
-                    for (files, msg) in [(false, Msg::Folders), (true, Msg::Files)] {
-                        let count = d
-                            .data
-                            .favorites
-                            .iter()
-                            .filter(|f| f.folder != files)
-                            .count();
-                        tab(
-                            ui,
-                            ev,
-                            &format!("{}  {count}", msg.text()),
-                            100,
-                            d.favorite_files == files,
-                            Target::FavoriteFiles(files),
-                        );
-                    }
-                    ui.spacer();
-                    ui.text(Msg::ShowWindows.text()).text_size(13).muted();
-                    switch(ui, ev, d.data.show_windows, Msg::ShowWindows.text(), 0);
-                }
-                Page::Keys => caption(ui, Msg::KeyTip.text()),
-                Page::Commands => caption(ui, Msg::CommandTip.text()),
-                Page::Managers => {
-                    caption(
-                        ui,
-                        if u.paused {
-                            Msg::Paused
-                        } else {
-                            Msg::ManagerTip
-                        }
-                        .text(),
-                    );
-                    let total = d.count();
-                    let enabled = (0..total).filter(|&i| d.data.managers.enabled(i)).count();
-                    ui.text(format!("{}  {enabled} / {total}", Msg::Enabled.text()))
-                        .text_color(color(BLUE))
-                        .text_size(13)
-                        .font_semibold();
-                }
-                _ => unreachable!(),
-            });
+    let (_, row, h) = d.viewport();
+    match d.page {
+        Page::Folders => scope_tabs(ui, d, ev),
+        Page::Results => priority_heading(ui),
+        _ => {}
     }
     let n = d.count();
     if n == 0 {
@@ -529,7 +516,7 @@ impl Interaction {
     }
 }
 
-fn index_header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
+fn index_status(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
     use crate::search::CacheState;
     let (c, label) = match u.index.state {
         CacheState::Checking => (BLUE, Msg::Checking),
@@ -541,38 +528,32 @@ fn index_header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
         CacheState::Restored => (0x15906c, Msg::Restored),
         CacheState::Saved => (0x15906c, Msg::Ready),
     };
+    ui.row().w(8).h(8).rounded(4).bg(color(c)).children(|_| {});
+    let count = u.count.to_string();
+    let mut grouped = String::new();
+    for (i, c) in count.chars().enumerate() {
+        if i > 0 && (count.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+    ui.text(msg_format!(Items, grouped)).font_semibold();
+    caption(ui, label.text());
+    ev.response(
+        ui.button(if u.busy { Msg::Working } else { Msg::Rebuild }.text())
+            .w(120)
+            .outline()
+            .disabled(u.busy)
+            .response(),
+        Target::Reindex,
+    );
+}
+
+fn scope_tabs(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     ui.row()
         .w_fill()
-        .h(56)
-        .items_center()
-        .px(12)
-        .gap(10)
-        .rounded(9)
-        .bg(color(TINT))
-        .children(|ui| {
-            ui.row().w(8).h(8).rounded(4).bg(color(c)).children(|_| {});
-            let count = u.count.to_string();
-            let mut grouped = String::new();
-            for (i, c) in count.chars().enumerate() {
-                if i > 0 && (count.len() - i).is_multiple_of(3) {
-                    grouped.push(',');
-                }
-                grouped.push(c);
-            }
-            ui.text(msg_format!(Items, grouped)).font_semibold();
-            caption(ui, label.text());
-            ev.response(
-                ui.button(if u.busy { Msg::Working } else { Msg::Rebuild }.text())
-                    .w(120)
-                    .outline()
-                    .disabled(u.busy)
-                    .response(),
-                Target::Reindex,
-            );
-        });
-    ui.row()
-        .w_fill()
-        .h(66)
+        .h(INDEX_TOP - HEADER)
+        .pb(10)
         .items_center()
         .gap(6)
         .children(|ui| {
@@ -592,36 +573,30 @@ fn index_header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
         });
 }
 
-fn results_header(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
+fn minimum(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
+    pair(ui, Msg::SearchMinimum.text(), Msg::MinimumHint.text());
+    let mut min = d.data.search_min_bytes;
+    let mut opts = [
+        0, 1, 512, 1024, 2048, 4096, 10240, 32768, 102400, 512000, 1048576,
+    ]
+    .map(|n| (n, crate::ui::preferences::minimum_label(n)))
+    .to_vec();
+    if !opts.iter().any(|(n, _)| *n == min) {
+        opts.push((min, d.minimum_label()));
+    }
+    let r = ui
+        .select(&mut min, &opts)
+        .aria_label(Msg::SearchMinimum.text())
+        .w(148)
+        .response();
+    ev.select(ui, r, Target::Minimum(min));
+}
+
+fn priority_heading(ui: &mut View<'_>) {
     ui.row()
         .w_fill()
-        .h(68)
-        .px(14)
-        .gap(12)
-        .rounded(9)
-        .items_center()
-        .bg(color(TINT))
-        .children(|ui| {
-            pair(ui, Msg::SearchMinimum.text(), Msg::MinimumHint.text());
-            let mut min = d.data.search_min_bytes;
-            let mut opts = [
-                0, 1, 512, 1024, 2048, 4096, 10240, 32768, 102400, 512000, 1048576,
-            ]
-            .map(|n| (n, crate::ui::preferences::minimum_label(n)))
-            .to_vec();
-            if !opts.iter().any(|(n, _)| *n == min) {
-                opts.push((min, d.minimum_label()));
-            }
-            let r = ui
-                .select(&mut min, &opts)
-                .aria_label(Msg::SearchMinimum.text())
-                .w(148)
-                .response();
-            ev.select(ui, r, Target::Minimum(min));
-        });
-    ui.row()
-        .w_fill()
-        .h(INDEX_TOP - HEADER - 68)
+        .h(INDEX_TOP - HEADER)
+        .pb(8)
         .gap(14)
         .items_center()
         .children(|ui| {

@@ -180,7 +180,7 @@ catalog! {
     ActionsGroup => "常用操作", "Quick access";
     Results => "搜索结果", "Search results";
     Unsaved => "未保存", "Unsaved";
-    WillRebuild => "范围已变，保存后重建索引", "Scope changed · Save to rebuild";
+    WillRebuild => "范围已变，保存后重建索引", "Save to rebuild index";
     LayoutTerms => "窗口样式 外观 模式", "Appearance window style mode";
     FolderTerms => "索引管理 搜索范围 建库 扫描", "Index scope scan folders";
     ResultTerms => "最小大小 结果优先级 筛选 过滤 排序", "Min. size priority filter ranking";
