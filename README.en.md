@@ -136,15 +136,17 @@ To compare files with the same name, select **File list** in **Settings → Layo
 
 ### Launch apps with commands
 
-Open **Settings → Actions → Commands** and select **Calculator** under **Quick add**. Keep the suggested name `calc` or choose your own. Click **Confirm**, then **Save**. Enter the full name in main search and press `Enter` to launch the app.
+New configurations include `pwsh` and `cmd`, plus commands for available Windows tools. Use `jsq` for Calculator, `bj` for Notepad, `rw` for Task Manager and `jt` for Snipping Tool. Type the full name in main search and press `Enter` to launch the app.
+
+Open **Settings → Actions → Commands** to rename, remove or add commands. After editing, click **Confirm**, then **Save**. Popik keeps your saved list as is, including any deletions.
 
 - **From a result** — Right-click an app in main search and choose **Add command**. Right-click an existing command to edit it.
-- **From a running app** — Drag the crosshair from Commands onto the app window. Review the name and path. You can also choose **Add command → Browse** to select a local EXE.
+- **From a running app** — Click **Add command**, then drag the crosshair onto the app window. Review the name and path. You can also click **Browse** to select a local EXE.
 - **From a shortcut** — Choose a shortcut to a local EXE without arguments. Popik saves the executable path. If the app moves or is removed, launching the command opens the editor so you can choose a new target.
 
 Adding text after the name continues ordinary file search. Companion search skips commands.
 
-![Commands and four system tools available under Quick add](assets/screenshots/commands-en.png)
+![Commands with built-in Windows tools](assets/screenshots/commands-en.png)
 
 ### Customize the context menu
 
