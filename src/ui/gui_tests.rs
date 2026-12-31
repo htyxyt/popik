@@ -542,14 +542,18 @@ fn attached_picker() {
             );
             assert_eq!(menu.bottom - menu.top, px(100) + 2);
             wait(|| rect(popup).bottom - rect(popup).top > menu.bottom - menu.top);
-            PostMessageW(owner, WM_CHAR, 49, 1);
+            // Digits must not activate the second row before the favorite click.
+            PostMessageW(owner, WM_KEYDOWN, VK_2 as usize, 1);
+            PostMessageW(owner, WM_CHAR, '2' as usize, 1);
+            let favorite = ((px(68) << 16) | px(80)) as isize;
+            PostMessageW(popup, WM_LBUTTONDOWN, 1, favorite);
+            PostMessageW(popup, WM_LBUTTONUP, 0, favorite);
             let arrived = check_picker(picker, &sub);
             if !arrived {
                 PostMessageW(owner, WM_CANCELMODE, 0, 0);
             }
             assert!(arrived, "Ctrl+G favorite navigation");
-            // A delayed manager row still has its numeric shortcut even though
-            // the popup no longer renders a trailing number.
+            // Select the delayed manager row after unrelated keypad input.
             wait(|| !in_menu(owner));
             assert_eq!(front(picker), 1);
             assert_eq!(get(25), 1);
@@ -562,7 +566,11 @@ fn attached_picker() {
                 let popup = FindWindowW(popup::CLASS, w!("Popik.Menu"));
                 !popup.is_null() && rect(popup).bottom - rect(popup).top > menu.bottom - menu.top
             });
-            PostMessageW(owner, WM_CHAR, 50, 1);
+            PostMessageW(owner, WM_KEYDOWN, VK_NUMPAD1 as usize, 1);
+            PostMessageW(owner, WM_CHAR, '1' as usize, 1);
+            for key in [VK_HOME, VK_DOWN, VK_RETURN] {
+                PostMessageW(owner, WM_KEYDOWN, key as usize, 1);
+            }
             assert!(
                 check_picker(picker, &std::env::current_dir().unwrap()),
                 "Ctrl+G manager navigation"

@@ -46,7 +46,7 @@ Both license texts are embedded in the EXE. Run `.\Popik.exe --licenses` in Powe
 | Open a spreadsheet | Press `Alt + F`, type part of the name, select a result with ↑ ↓ and press `Enter`. For Chinese names such as 实验数据, try `sysj` or `shiyanshuju` |
 | Go to the containing folder | Press `Ctrl + Enter` on a result. To copy its path, press `Ctrl + Shift + C` |
 | Save a document in the folder you were browsing | Open the folder in your file manager, switch back to your editor and choose Save As. Popik tries to take the Windows dialog there |
-| Choose among open folders | Press `Ctrl + G` in a standard file dialog to choose an open folder or a favorite. Number keys select the first nine entries |
+| Choose among open folders | Press `Ctrl + G` in a standard file dialog to choose an open folder or a favorite |
 
 On first launch Popik gives Desktop, Downloads, Documents and Start menu folders an early pass, then fills in eligible internal fixed drives in batches. **You can search while indexing continues.** A full scan may take several minutes on a mechanical disk with many folders.
 
@@ -74,7 +74,7 @@ You can also type directly below the dialog. Here, pinyin initials, a file exten
 
 When you switch quickly between file managers, Popik follows only the last window you used. It skips automatic navigation if the lookup times out, the active path is ambiguous or you are editing the dialog's address bar.
 
-`Ctrl + G` shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended at the end. The menu hides row numbers, but `1` through `9` still select the first nine entries. If a manager exposes only short tab names, visit the tab and wait for the address bar to update. Some custom tabs cannot be identified. See [file manager support](FILE_MANAGERS.md#标签页与活动路径). With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
+`Ctrl + G` shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended at the end. Click a folder or use the Up and Down arrow keys and press `Enter`. If a manager exposes only short tab names, visit the tab and wait for the address bar to update. Some custom tabs cannot be identified. See [file manager support](FILE_MANAGERS.md#标签页与活动路径). With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
 
 <details>
 <summary>13 supported file managers and tab support</summary>

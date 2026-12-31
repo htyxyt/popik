@@ -34,13 +34,13 @@ impl Row {
             place: None,
         }
     }
-    pub fn place(title: &str, path: Option<String>, number: usize) -> Self {
+    pub fn place(title: &str, path: Option<String>, id: usize) -> Self {
         let mut row = Self::command(MenuItem {
-            id: number as i32,
+            id: id as i32,
             label: String::new(),
             key: String::new(),
             glyph: cpui::IconName::FolderOpen,
-            disabled: number == 0,
+            disabled: id == 0,
         });
         row.gap = 0;
         row.place = Some(render::PlaceRow {
@@ -552,7 +552,6 @@ unsafe fn run(
     mut refresh: Option<Refresh<'_>>,
 ) -> i32 {
     let root = stack[0].h;
-    let places = stack[0].panel.borrow().model.rows[0].place.is_some();
     let mut hover = None;
     let mut pressed = None;
     let mut msg = MSG::default();
@@ -603,12 +602,6 @@ unsafe fn run(
                 hover = None;
                 delay = None;
                 let key = msg.wParam as u16;
-                if places
-                    && (49..=57).contains(&key)
-                    && ((key - 48) as usize) < current.panel.borrow().model.rows.len()
-                {
-                    return (key - 48) as i32;
-                }
                 if msg.message == WM_CHAR {
                     continue;
                 }

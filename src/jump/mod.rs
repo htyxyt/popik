@@ -712,7 +712,7 @@ fn collect_folders(
             }
         };
         // Keep Z-order inside each delivery. Appending later replies preserves
-        // both numeric shortcuts and the target under the pointer.
+        // the current selection and the target under the pointer.
         batches.sort_by_key(|(rank, _)| *rank);
         let old = output.len();
         output.extend(
