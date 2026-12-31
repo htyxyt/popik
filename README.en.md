@@ -26,9 +26,9 @@
 
 Built with Rust, [CPUI](https://github.com/DEEIX-AI/cpui) and Win32, Popik runs from a **single EXE** on a standard Windows account. No installer, elevation, system service or separate search engine is required. Search and indexing work offline. The interface supports English and Simplified Chinese. [MITNC-1.0 license](LICENSE).
 
-Popik supports [13 file managers](FILE_MANAGERS.md). In a [test with one million synthetic entries](#performance), main search opened in **2.40 ms** at the median.
+Popik supports [13 file managers](FILE_MANAGERS.md). In a [0.7.0 test with one million synthetic entries](#performance), main search opened in **2.40 ms** at the median.
 
-**New in 0.7.6**　When you return to a file dialog after switching tabs or file managers, Popik rechecks the last folder you used. `Ctrl + G` shows available folders and favorites first, then adds more tabs as they become available. See [support by file manager](FILE_MANAGERS.md#支持范围).
+**New in 0.7.7**　Search across settings pages and add launch commands from search results or app windows. This release also protects your selection when results refresh and prevents delayed automatic navigation from overriding a folder change you made in a file dialog. [Read the release notes](https://github.com/htyxyt/popik/releases/tag/v0.7.7)
 
 ## Quick start
 
@@ -37,7 +37,7 @@ Choose either download for Windows x64. Both contain the same executable.
 | Download | How to use it |
 | --- | --- |
 | [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | Save it in a writable folder and double-click to run |
-| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.6/Popik-v0.7.6-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
+| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.7/Popik-v0.7.7-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
 
 Both license texts are embedded in the EXE. To read them offline, select **Settings → About → View licenses**. You can also run `.\Popik.exe --licenses` in PowerShell from the program folder to read them without starting the indexer. Change the interface language in the Settings sidebar.
 
@@ -80,7 +80,7 @@ You can also type directly below the dialog. Here, pinyin initials, a file exten
 > [!IMPORTANT]
 > Pressing `Enter` on a file in the companion submits it to the application's Open dialog. **The app may immediately send or upload the file.** Press `Ctrl + Enter` to go to the folder without submitting. In Save As and unconfirmed dialogs, Popik only navigates.
 
-When you switch quickly between file managers, Popik follows only the last window you used. It skips automatic navigation if the lookup times out, the active path is ambiguous or you are editing the dialog's address bar.
+When you switch quickly between file managers, Popik follows only the last window you used. It skips automatic navigation if the lookup times out, the active path is ambiguous or you are editing the dialog's address bar. If you change folders while a lookup is pending, Popik discards the delayed result.
 
 Change the default `Ctrl + G` in **Settings → Actions → Shortcuts → Show folder menu**. Once saved, the new shortcut works in both the file dialog and its companion search box.
 
@@ -133,6 +133,8 @@ When you invoke main search from an enabled file manager, matches in its active 
 To compare files with the same name, select **File list** in **Settings → Layout**. Check the folder, modification time and size, click a column to sort, or pin the list to keep it on top.
 
 ![A file list with folders, dates and sizes](assets/screenshots/list.png)
+
+If the selected file disappears during a background refresh, select a result again before opening it. Mouse clicks and result menu actions also check their original target.
 
 ### Launch apps with commands
 

@@ -1871,7 +1871,7 @@ dependencies = [
 
 [[package]]
 name = "popik"
-version = "0.7.6"
+version = "0.7.7"
 dependencies = [
  "cpui",
  "crc32fast",
