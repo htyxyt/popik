@@ -702,6 +702,7 @@ unsafe fn feedback(h: HWND, msg: crate::i18n::Msg) {
 }
 unsafe fn dispatch(h: HWND, t: Target, double: bool) {
     match t {
+        Target::CopyProject => actions::copy_project(h),
         Target::Aim => {
             if GetCapture() == h {
                 ui(|u| u.aiming = true);
@@ -996,6 +997,9 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
             }
         } else {
             match k {
+                VK_C if mods == MOD_CONTROL && ui(|u| u.draft().page == Page::About) => {
+                    actions::copy_project(h)
+                }
                 VK_F if mods == MOD_CONTROL => preferences::finder::handle(h, Target::FindSettings),
                 VK_ESCAPE => close_prefs(h, false),
                 VK_RETURN if mods == MOD_CONTROL && ui(|u| u.draft().page == Page::Folders) => {

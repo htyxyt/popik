@@ -1,3 +1,4 @@
+mod about;
 mod lists;
 pub(super) mod window;
 use super::*;
@@ -114,6 +115,7 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
                         command(ui, d.frame, form, ev);
                     } else {
                         ui.key(d.page as u8, |ui| match d.page {
+                            Page::About => about::show(ui, u, d, ev),
                             Page::Menu => super::menu_editor::show(ui, d, ev),
                             Page::Layout => appearance(ui, d, ev),
                             Page::Behavior => behavior(ui, d, ev),
@@ -173,6 +175,16 @@ fn header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                                 ui.text(Msg::StartPosition.text())
                                     .text_size(17)
                                     .font_semibold();
+                            }
+                            Page::About => {
+                                ui.text(format_args!(
+                                    "{}{}",
+                                    Msg::Version.text(),
+                                    env!("CARGO_PKG_VERSION")
+                                ))
+                                .text_size(17)
+                                .font_semibold();
+                                ui.text("Windows x64").text_size(14).muted();
                             }
                             Page::Menu => caption(ui, Msg::MenuHint.text()),
                             _ => lists::heading(ui, u, d, ev),
@@ -247,6 +259,10 @@ fn sidebar(
                     Page::Menu => Icon::Mouse,
                     Page::Favorites => Icon::Star,
                     Page::Commands => Icon::Terminal,
+                    Page::About => {
+                        ui.spacer();
+                        Icon::Info
+                    }
                 };
                 if let Some(group) = group {
                     ui.row()
@@ -298,7 +314,6 @@ fn sidebar(
                 ev.response(r, Target::Tab(page));
                 gap(ui, 3);
             }
-            ui.spacer();
             ui.row()
                 .h(LANG_ROW)
                 .items_center()
@@ -338,7 +353,7 @@ fn sidebar(
                             .text_color(color(ink))
                             .text_size(13)
                             .font_semibold();
-                    } else {
+                    } else if d.page != Page::About || d.finder.is_some() {
                         ui.text(format_args!(
                             "{}{}",
                             Msg::Version.text(),

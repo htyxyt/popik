@@ -44,6 +44,7 @@ impl Finder {
         };
         for (p, name, _) in TABS {
             let aliases = match p {
+                Page::About => Msg::AboutTerms.text(),
                 Page::Layout => Msg::LayoutTerms.text(),
                 Page::Folders => Msg::FolderTerms.text(),
                 Page::Managers => Msg::ManagerTerms.text(),
@@ -55,6 +56,7 @@ impl Finder {
             let mut item =
                 |label: Msg, target, hint: Msg| add(p, label.text(), target, hint.text());
             match p {
+                Page::About => {}
                 Page::Layout => {
                     item(Msg::Quick, Location::Main, Msg::QuickTip);
                     item(Msg::List, Location::Main, Msg::ListTip);
@@ -244,6 +246,8 @@ fn lookup_only_navigates() {
         ("重建", Page::Folders),
         ("Arke", Page::Managers),
         ("不跳转", Page::Exceptions),
+        ("项目地址", Page::About),
+        ("版本", Page::About),
         ("最小", Page::Results),
         ("窗口样式", Page::Layout),
         ("索引管理", Page::Folders),

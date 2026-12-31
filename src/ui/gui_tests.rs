@@ -969,6 +969,9 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "compact-results",
         "jump-exceptions",
         "jump-exceptions-en",
+        "about",
+        "about-en",
+        "compact-about",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -1197,7 +1200,7 @@ fn search_window() {
                     assert_eq!(get(1), 1);
                     SendMessageW(h, PREFS, 0, 0);
                     click(LANG_X + 60, LANG_Y + LANG_ROW / 2);
-                    click(LANG_X + 60, LANG_Y + 58);
+                    click(LANG_X + 60, LANG_Y - 46);
                     click(65, Page::Behavior.y() + 15);
                     click(380, 205);
                     click(380, 455);
@@ -1451,7 +1454,8 @@ fn search_window() {
                 wait(|| get(73) == 0);
                 assert_eq!(get(4), 1);
                 let language_menu = || click(LANG_X + 60, LANG_Y + LANG_ROW / 2);
-                let choose = |slot: i32| click(LANG_X + 65, LANG_Y + 58 + slot * 28);
+                // The language popup opens upward above the bottom-aligned selector.
+                let choose = |slot: i32| click(LANG_X + 65, LANG_Y - 46 + slot * 28);
                 language_menu();
                 assert_eq!(get(41), 1);
                 snap(20);
@@ -1464,6 +1468,12 @@ fn search_window() {
                 wait(|| get(41) == 0);
                 assert_eq!(get(4), 1);
                 let tab = |p: Page| click(69, p.y() + 20);
+                tab(Page::About);
+                assert_eq!(get(72), Page::About as isize);
+                snap(41);
+                SendMessageW(h, INSPECT, 64, 1);
+                snap(43);
+                SendMessageW(h, INSPECT, 64, 0);
                 tab(Page::Exceptions);
                 snap(39);
                 let aim = ((px(OPTIONS_H - 42) << 16) | px(LEFT + 206)) as isize;
@@ -1667,6 +1677,8 @@ fn search_window() {
                 snap(17);
                 tab(Page::Exceptions);
                 snap(40);
+                tab(Page::About);
+                snap(42);
                 tab(Page::Folders);
                 tab(Page::Layout);
                 assert_eq!(get(23), 1);

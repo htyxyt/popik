@@ -59,6 +59,27 @@ unsafe fn allocate(words: &[u16]) -> HGLOBAL {
     GlobalUnlock(mem);
     mem
 }
+
+pub(super) const PROJECT_URL: &str = env!("CARGO_PKG_REPOSITORY");
+
+pub(super) unsafe fn copy_project(h: HWND) {
+    // PATH uses the text format only. No shell actions or URL activation.
+    if write_clip(h, Path::new(PROJECT_URL), PATH) {
+        feedback(h, crate::i18n::Msg::ProjectCopied);
+    } else {
+        prompt::error(h, crate::i18n::Msg::ActionError);
+    }
+}
+
+#[test]
+fn project_address_is_plain_text() {
+    let data = payload(Path::new(PROJECT_URL), false);
+    assert_eq!(
+        String::from_utf16(&data[..data.len() - 1]).unwrap(),
+        "https://github.com/htyxyt/popik"
+    );
+}
+
 unsafe fn write_clip(h: HWND, path: &Path, action: i32) -> bool {
     let files = action != PATH;
     let format = if files { CF_HDROP } else { CF_UNICODETEXT };

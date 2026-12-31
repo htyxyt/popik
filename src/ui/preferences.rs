@@ -34,6 +34,7 @@ impl Draft {
     pub fn changed(&self, page: Page, saved: &Settings) -> bool {
         let data = &self.data;
         match page {
+            Page::About => false,
             Page::Layout => data.mode != saved.mode || data.companion != saved.companion,
             Page::Behavior => {
                 data.file_window != saved.file_window
@@ -127,7 +128,7 @@ impl Draft {
             Page::Results => self.data.priorities.0.len(),
             Page::Folders if self.excluding => self.data.excluded.len(),
             Page::Folders => self.fixed() + self.data.folders.len(),
-            Page::Layout => 0,
+            Page::Layout | Page::About => 0,
             Page::Behavior => WINDOW_OPTIONS.len(),
             Page::Commands => self.data.commands.0.len(),
             Page::Keys => keys::LABELS.len(),

@@ -40,7 +40,7 @@ impl SettingsFrame {
         self.fit(60, 84)
     }
     pub fn nav_row(self) -> i32 {
-        self.fit(27, 40)
+        self.fit(26, 39)
     }
     pub fn brand(self) -> i32 {
         self.fit(46, 64)
@@ -69,7 +69,7 @@ impl SettingsFrame {
         self.fit(21, 32)
     }
     pub fn language(self) -> i32 {
-        self.fit(52, 76)
+        self.fit(32, 47)
     }
     pub fn scale(self, width: i32) -> f32 {
         width.max(1) as f32 / self.width as f32
@@ -226,6 +226,7 @@ pub enum Page {
     Menu,
     Favorites,
     Commands,
+    About,
 }
 impl Page {
     pub fn collection(self) -> bool {
@@ -240,6 +241,9 @@ impl Page {
     #[cfg(test)]
     pub fn y(self) -> i32 {
         let frame = SettingsFrame::default();
+        if self == Page::About {
+            return frame.height - frame.language() - LANG_ROW - frame.nav_row();
+        }
         let groups = TABS[..=self as usize]
             .iter()
             .filter(|t| t.2.is_some())
@@ -251,7 +255,7 @@ impl Page {
     }
 }
 use crate::i18n::Msg;
-pub const TABS: [(Page, Msg, Option<Msg>); 10] = [
+pub const TABS: [(Page, Msg, Option<Msg>); 11] = [
     (Page::Layout, Msg::Layout, Some(Msg::Windows)),
     (Page::Behavior, Msg::Behavior, None),
     (Page::Keys, Msg::Keys, None),
@@ -262,6 +266,7 @@ pub const TABS: [(Page, Msg, Option<Msg>); 10] = [
     (Page::Menu, Msg::ResultMenu, Some(Msg::ActionsGroup)),
     (Page::Favorites, Msg::Favorites, None),
     (Page::Commands, Msg::Commands, None),
+    (Page::About, Msg::About, None),
 ];
 pub const FIND_Y: i32 = 88;
 pub const CLOSE_SPACE: i32 = 48;
@@ -288,7 +293,7 @@ pub const WINDOW_OPTIONS: [(Msg, Msg); 5] = [
 ];
 pub const LANG_ROW: i32 = 40;
 #[cfg(test)]
-pub const LANG_Y: i32 = OPTIONS_H - LANG_ROW - 76;
+pub const LANG_Y: i32 = OPTIONS_H - LANG_ROW - 47;
 #[cfg(test)]
 pub const LANG_X: i32 = 20;
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
@@ -305,6 +310,7 @@ pub enum Target {
     Excluded(bool),
     FindSettings,
     Found(usize),
+    CopyProject,
     Aim,
     RuleFile,
     Reindex,

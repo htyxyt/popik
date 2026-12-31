@@ -48,6 +48,16 @@ macro_rules! catalog {
     }
 }
 catalog! {
+    About => "关于", "About";
+    AboutTerms => "版本 项目地址 主页 仓库 复制 链接 官网 github popik", "version project address repository link website copy github popik";
+    Slogan => "一唤即现，一选即达。", "Pop it up. Pick a file.";
+    NameStory => "Popik 取自 pop（弹出）和 pick（挑选）。", "Popik takes its name from “pop” and “pick”.";
+    Introduction => "随时搜文件，在打开或另存为时直达目标目录。", "Find files and jump to folders in Open and Save As.";
+    Repository => "项目地址", "Project repository";
+    CopyProject => "复制地址", "Copy URL";
+    ProjectCopied => "已复制", "Copied";
+    LocalSearch => "本地搜索", "Local search";
+    LocalSearchTip => "搜索在本机完成。设置和索引保存在程序所在目录。", "Search runs locally. Settings and the index stay next to Popik.exe.";
     Settings => "设置", "Settings";
     FullPath => "需要完整路径", "Use an absolute path";
     FavoriteExists => "已在 Popik 收藏夹中", "Already in Popik favorites";
