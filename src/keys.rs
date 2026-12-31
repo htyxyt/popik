@@ -124,6 +124,12 @@ impl Default for Keys {
     }
 }
 impl Chord {
+    pub fn from_hotkey(param: isize) -> Self {
+        Self(
+            (param as u32 & 0xffff) & !MOD_NOREPEAT,
+            (param as u32 >> 16) as u16,
+        )
+    }
     pub fn label(self) -> String {
         let mut parts = Vec::new();
         for (flag, s) in [
@@ -249,4 +255,30 @@ fn added_bindings_preserve_previous_choices_and_respect_scope() {
         serde_json::from_str::<Keys>(&serde_json::to_string(&keys).unwrap()).unwrap(),
         keys
     );
+}
+
+#[test]
+fn every_binding_round_trips_and_obeys_its_scope() {
+    let original = Keys::default();
+    let mut custom = original;
+    for i in 0..LABELS.len() {
+        custom
+            .assign(i, Chord(MOD_ALT | MOD_SHIFT, VK_F1 + i as u16))
+            .unwrap();
+    }
+    let loaded: Keys = serde_json::from_slice(&serde_json::to_vec(&custom).unwrap()).unwrap();
+    assert_eq!(loaded, custom);
+    assert!(loaded.valid());
+    for (i, chord) in loaded.bindings.into_iter().enumerate() {
+        assert_eq!(loaded.row(i).2, chord.label());
+        assert_eq!(loaded.search_action(original.bindings[i]), None);
+        assert_eq!(
+            loaded.search_action(chord),
+            (!matches!(i, WAKE | JUMP)).then_some(i)
+        );
+        for flags in [0, MOD_NOREPEAT] {
+            let param = ((chord.1 as u32) << 16 | chord.0 | flags) as isize;
+            assert_eq!(Chord::from_hotkey(param), chord);
+        }
+    }
 }

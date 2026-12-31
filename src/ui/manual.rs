@@ -8,8 +8,15 @@ pub const READY: u32 = WM_APP + 14;
 type Items = Vec<(String, PathBuf)>;
 #[derive(Default)]
 pub struct State {
-    bound: Option<Picker>,
+    bound: Option<(Picker, keys::Chord)>,
     loading: Option<Pending>,
+}
+
+#[cfg(test)]
+impl State {
+    pub(super) fn loading(&self) -> bool {
+        self.loading.is_some()
+    }
 }
 
 struct Pending {
@@ -18,33 +25,51 @@ struct Pending {
     rx: mpsc::Receiver<(Items, bool)>,
 }
 
+// Our foreground hook skips Popik's own windows. Returning to the companion
+// from Settings can therefore leave the same picker active without a notice.
+fn eligible(h: HWND, p: Picker) -> bool {
+    let active = picker::active();
+    p.hwnd() != h
+        && p.valid()
+        && ui(|u| {
+            u.preferences.is_none()
+                && (active == p.hwnd()
+                    || active == h && u.dock.as_ref().is_some_and(|d| d.picker == p && !d.pending))
+        })
+}
+
 pub unsafe fn bind(h: HWND, target: Option<Picker>) {
-    let p = target.filter(|p| {
-        ui(|u| u.preferences.is_none())
-            && p.hwnd() != h
-            && p.valid()
-            && p.hwnd() == picker::active()
-    });
-    if ui(|u| u.manual.bound) == p {
+    let next = target
+        .filter(|&p| eligible(h, p))
+        .map(|p| (p, binding(keys::JUMP)));
+    let old = ui(|u| u.manual.bound);
+    if old == next {
         return;
     }
-    UnregisterHotKey(h, HOTKEY as i32);
-    let bound = p.filter(|_| register(h, HOTKEY as i32, binding(keys::JUMP)));
+    if old.is_some() {
+        UnregisterHotKey(h, HOTKEY as i32);
+    }
+    let bound = next.filter(|&(_, chord)| register(h, HOTKEY as i32, chord));
     ui(|u| {
         u.manual.bound = bound;
         u.manual.loading = None;
     });
 }
 
+pub unsafe fn resume(h: HWND) {
+    if let Some(p) = ui(|u| u.dock.as_ref().map(|d| d.picker)) {
+        bind(h, Some(p));
+    }
+}
+
+pub unsafe fn detached(h: HWND, p: Picker) {
+    if ui(|u| u.manual.bound.is_some_and(|(bound, _)| bound == p)) && !eligible(h, p) {
+        bind(h, None);
+    }
+}
+
 fn current(h: HWND, p: Picker) -> bool {
-    let active = picker::active();
-    p.valid()
-        && ui(|u| {
-            u.preferences.is_none()
-                && u.manual.bound == Some(p)
-                && (active == p.hwnd()
-                    || active == h && u.dock.as_ref().is_some_and(|d| d.picker == p && !d.pending))
-        })
+    eligible(h, p) && ui(|u| u.manual.bound.is_some_and(|(bound, _)| bound == p))
 }
 
 fn choices(mut rows: Items, settings: &settings::Settings) -> Items {
@@ -60,10 +85,13 @@ fn choices(mut rows: Items, settings: &settings::Settings) -> Items {
     rows
 }
 
-pub unsafe fn request(h: HWND) {
-    let Some(p) = ui(|u| u.manual.bound) else {
+pub unsafe fn request(h: HWND, chord: keys::Chord) {
+    let Some((p, bound)) = ui(|u| u.manual.bound) else {
         return;
     };
+    if chord != bound {
+        return;
+    }
     if !current(h, p) {
         bind(h, None);
         return;

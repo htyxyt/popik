@@ -335,7 +335,14 @@ impl ShellMenu {
             InsertMenuW(m, 0, MF_BYPOSITION | MF_SEPARATOR, 0, null_mut());
         }
         for row in prefix.iter().rev() {
-            let label = wide(&row.label.replace('&', "&&"));
+            // Preserve the configured accelerator when a built-in action
+            // moves into More. rows() reads the native tab-separated suffix.
+            let mut text = row.label.replace('&', "&&");
+            if !row.key.is_empty() {
+                text.push('\t');
+                text.push_str(&row.key);
+            }
+            let label = wide(&text);
             InsertMenuW(
                 m,
                 0,
@@ -535,4 +542,36 @@ fn shell_labels_and_canonical_match() {
         disabled: false,
     };
     assert!(unique(&[e.clone(), e], "test").is_none());
+}
+
+#[test]
+fn more_options_retains_the_configured_shortcut() {
+    let id = crate::ui::actions::RENAME;
+    let mut model = ResultMenu::default();
+    let i = model
+        .0
+        .iter()
+        .position(|(cmd, _)| *cmd == MenuCommand::Builtin(id))
+        .unwrap();
+    model.relocate(i, Placement::More, usize::MAX);
+    let mut keys = crate::keys::Keys::default();
+    keys.assign(crate::keys::RENAME, crate::keys::Chord(MOD_CONTROL, VK_R))
+        .unwrap();
+    let (label, glyph) = results::description(id);
+    let item = results::MenuItem {
+        id,
+        label: label.text().into(),
+        glyph,
+        key: results::shortcut(&keys, id),
+        disabled: false,
+    };
+    unsafe {
+        let shell = ShellMenu::new(None, model, vec![item]).unwrap();
+        shell.init();
+        let entries = rows(shell.menu, 0);
+        DestroyMenu(shell.menu);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].item.id, id);
+        assert_eq!(entries[0].item.key, "Ctrl + R");
+    }
 }

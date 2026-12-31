@@ -282,7 +282,7 @@ pub(crate) mod tests {
                 == 1)
         );
         println!(
-            "Ctrl+G includes both test folders, {} distinct paths",
+            "folder menu includes both test folders, {} distinct paths",
             rows.len()
         );
         run_sources(target.clone(), vec![(id, m), (id, m)]);

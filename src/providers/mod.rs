@@ -340,7 +340,7 @@ impl Adapter {
         !matches!(self.name, "Windows Explorer" | "Arke" | "Pulse")
     }
     // Background tab history must not walk an entire file list just to
-    // learn a short caption. Ctrl+G still explicitly requests all tab data.
+    // learn a short caption. The folder menu still explicitly requests all tab data.
     pub(super) fn observe_tabs(&self, h: HWND) -> bool {
         self.inspect_tabs() && (self.name == "Files" || tabs::native_strips(h).next().is_some())
     }
@@ -357,7 +357,7 @@ impl Adapter {
     }
 }
 
-// One Ctrl+G invocation owns this cache. All Arke windows of a process
+// One folder menu invocation owns this cache. All Arke windows of a process
 // are in one state reply; the next invocation starts from a fresh snapshot.
 #[derive(Default)]
 pub(crate) struct OpenFolders {

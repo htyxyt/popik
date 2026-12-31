@@ -631,6 +631,7 @@ unsafe fn close_prefs(h: HWND, save: bool) {
     }
     if ui(|u| u.dock.is_some() && !u.shared.read().unwrap().companion.enabled) {
         companion::return_to_picker(h);
+        manual::resume(h);
         companion::detach(h);
         return;
     }
@@ -641,6 +642,7 @@ unsafe fn close_prefs(h: HWND, save: bool) {
     ShowWindow(h, SW_SHOW);
     SetForegroundWindow(h);
     SetFocus(edit);
+    manual::resume(h);
 }
 unsafe fn notify(h: HWND, action: u32) -> bool {
     let mut data = NOTIFYICONDATAW {
@@ -909,6 +911,8 @@ unsafe fn modifiers() -> u32 {
         (VK_CONTROL, MOD_CONTROL),
         (VK_SHIFT, MOD_SHIFT),
         (VK_MENU, MOD_ALT),
+        (VK_LWIN, MOD_WIN),
+        (VK_RWIN, MOD_WIN),
     ]
     .into_iter()
     .filter_map(|(key, flag)| (GetKeyState(key as i32) < 0).then_some(flag))
@@ -1217,7 +1221,15 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         }
         manual::READY => manual::show(h),
         preferences::COMMANDS_READY => preferences::commands_ready(h),
-        WM_HOTKEY if w == manual::HOTKEY => manual::request(h),
+        WM_HOTKEY if w == manual::HOTKEY => manual::request(h, keys::Chord::from_hotkey(l)),
+        // A queued notification can outlive the registration that generated it.
+        WM_HOTKEY
+            if w == 0
+                || w != ui(|u| u.hotkey_id) as usize
+                || keys::Chord::from_hotkey(l) != binding(keys::WAKE) =>
+        {
+            return 0;
+        }
         fullscreen::CHECK => fullscreen::sync(h),
         WM_HOTKEY if !cfg!(test) && fullscreen::active(GetForegroundWindow()) => return 0,
         companion::FINISHED => companion::finish(h, w, l != 0),
@@ -1278,6 +1290,17 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         }
         WM_EXITSIZEMOVE => remember_drag(h),
         WM_CLOSE if !cfg!(test) && ui(|u| u.preferences.is_some()) => close_prefs(h, false),
+        WM_HOTKEY
+            if ui(|u| {
+                u.preferences
+                    .as_ref()
+                    .is_some_and(|d| d.recording.is_some())
+            }) =>
+        {
+            // The live wake binding consumes its key before the recorder sees WM_KEYDOWN.
+            let chord = keys::Chord::from_hotkey(l);
+            key(h, chord.1, chord.0);
+        }
         WM_HOTKEY | OPEN if ui(|u| u.preferences.is_some()) => show(h, true),
         WM_CLOSE if !cfg!(test) && ui(|u| u.dock.is_some()) => companion::detach(h),
         WM_HOTKEY | OPEN => {

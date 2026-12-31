@@ -8,6 +8,10 @@ pub(super) static MENU_RESULT: std::sync::atomic::AtomicI32 = std::sync::atomic:
 pub(super) static ABOUT_ACTION: std::sync::Mutex<Option<Target>> = std::sync::Mutex::new(None);
 pub const INSPECT: u32 = WM_APP + 6;
 
+fn hotkey_param(mods: u32, vk: u16) -> isize {
+    ((vk as u32) << 16 | mods) as isize
+}
+
 pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
     match cmd {
         0 => ui(|u| u.layout.rows as isize),
@@ -241,20 +245,50 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         43 => ui(|u| u.draft().goal as isize),
         10 => {
             crate::jump::picker::TEST_FRONT.with(|f| f.set(Some(l as usize)));
-            companion::sync(h, crate::jump::picker::Picker::detect(l as HWND));
+            let latest = crate::jump::picker::Picker::detect(l as HWND);
+            // The production foreground hook skips our own windows.
+            if l as HWND != h {
+                manual::bind(h, latest);
+            }
+            companion::sync(h, latest);
             ui(|u| u.dock.is_some()) as isize
         }
         25 => {
-            manual::bind(
-                h,
-                crate::jump::picker::Picker::detect(crate::jump::picker::active()),
-            );
+            // Probe the actual OS registrations without repairing the state under test.
             let edit = ui(|u| u.edit);
-            let occupied = !register(edit, 43, keys::Chord(MOD_CONTROL, VK_J));
-            let previous_free = register(edit, 44, keys::Chord(MOD_CONTROL, VK_G));
-            UnregisterHotKey(edit, 43);
-            UnregisterHotKey(edit, 44);
-            (occupied && previous_free) as isize
+            let mut occupied = 0;
+            for (flag, vk) in [(1, VK_G), (2, VK_J)] {
+                if register(edit, 43, keys::Chord(MOD_CONTROL, vk)) {
+                    UnregisterHotKey(edit, 43);
+                } else {
+                    occupied |= flag;
+                }
+            }
+            occupied
+        }
+        89 => ui(|u| u.hotkey_id as isize),
+        90 => {
+            SendMessageW(
+                h,
+                WM_HOTKEY,
+                manual::HOTKEY,
+                hotkey_param(MOD_CONTROL, VK_G),
+            );
+            ui(|u| u.manual.loading()) as isize
+        }
+        91 => ui(|u| u.draft().recording.is_some()) as isize,
+        92 => {
+            ui(|u| u.draft().action(Target::Toggle(0)));
+            close_prefs(h, true);
+            ui(|u| u.shared.read().unwrap().companion.enabled) as isize
+        }
+        88 => {
+            ui(|u| {
+                let d = u.draft();
+                d.action(Target::Tab(Page::Keys));
+                d.action(Target::Record(keys::JUMP));
+            });
+            key(h, l as u16, MOD_CONTROL) as isize
         }
         11 => {
             activate(h, true);
@@ -545,10 +579,6 @@ fn attached_picker() {
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(&image, "Popik private dialog test").unwrap();
         let mut prefs = settings::Settings::default();
-        prefs
-            .keys
-            .assign(keys::JUMP, keys::Chord(MOD_CONTROL, VK_J))
-            .unwrap();
         prefs.folders.push(root.clone());
         prefs.add_favorite(folder.clone(), true).unwrap();
         prefs.add_favorite(image.clone(), false).unwrap();
@@ -666,8 +696,60 @@ fn attached_picker() {
             move_to(65);
             wait(|| rect(h).left != old.left);
             assert!((rect(h).left - rect(picker).left).abs() <= 2);
+            assert_eq!(get(25), 1, "default folder menu binding");
             assert_eq!(front(null_mut()), 0);
+            assert_eq!(get(25), 0, "released outside a picker");
             assert_eq!(IsWindowVisible(h), 0);
+            assert_eq!(front(picker), 1);
+            assert_eq!(front(h), 1);
+            // Return directly to the companion without a foreground event for the host.
+            for (vk, finish) in [(VK_J, VK_RETURN), (VK_G, VK_ESCAPE)] {
+                SendMessageW(h, PREFS, 0, 0);
+                assert_eq!(
+                    get(25),
+                    0,
+                    "settings must let the recorder see both combinations"
+                );
+                assert_eq!(SendMessageW(h, INSPECT, 88, vk as isize), 1);
+                PostMessageW(h, WM_KEYDOWN, finish as usize, 1);
+                wait(|| get(4) == 0);
+                assert_eq!(
+                    get(25),
+                    2,
+                    "Ctrl+J must work immediately after save or cancel"
+                );
+                assert_eq!(
+                    get(90),
+                    0,
+                    "a stale Ctrl+G notification must not open the menu"
+                );
+            }
+
+            // The folder menu must also work without a companion.
+            assert_eq!(front(picker), 1);
+            SendMessageW(h, PREFS, 0, 0);
+            assert_eq!(get(92), 0);
+            assert_eq!(get(13), 0);
+            assert_eq!(get(25), 2);
+            assert_eq!(front(null_mut()), 0);
+            assert_eq!(get(25), 0);
+            assert_eq!(front(picker), 0);
+            assert_eq!(get(25), 2);
+            PostMessageW(
+                h,
+                WM_HOTKEY,
+                manual::HOTKEY,
+                hotkey_param(MOD_CONTROL, VK_J),
+            );
+            wait(|| in_menu(h));
+            let menu_owner = FindWindowW(w!("STATIC"), w!("Popik.ManualMenu"));
+            assert!(!menu_owner.is_null());
+            PostMessageW(menu_owner, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+            wait(|| !in_menu(h));
+            assert!(IsWindowVisible(picker) != 0);
+            assert_eq!(front(null_mut()), 0);
+            SendMessageW(h, PREFS, 0, 0);
+            assert_eq!(get(92), 1);
             assert_eq!(front(picker), 1);
             let search = |text: &str| {
                 assert_eq!(front(h), 1);
@@ -692,9 +774,14 @@ fn attached_picker() {
             assert!(check_picker(picker, &parent), "folder parent failed");
             wait(|| get(0) == 0);
             assert_eq!(front(picker), 1);
-            assert_eq!(get(25), 1);
+            assert_eq!(get(25), 2);
             let started = std::time::Instant::now();
-            PostMessageW(h, WM_HOTKEY, manual::HOTKEY, 0);
+            PostMessageW(
+                h,
+                WM_HOTKEY,
+                manual::HOTKEY,
+                hotkey_param(MOD_CONTROL, VK_J),
+            );
             let mut owner = null_mut();
             wait(|| {
                 owner = FindWindowW(w!("STATIC"), w!("Popik.ManualMenu"));
@@ -708,7 +795,7 @@ fn attached_picker() {
             let menu = rect(popup);
             let bar = rect(h);
             println!(
-                "Folder menu menu {}..{} at {}, bar {}..{} at {}",
+                "Folder menu {}..{} at {}, bar {}..{} at {}",
                 menu.top,
                 menu.bottom,
                 menu.left,
@@ -738,8 +825,13 @@ fn attached_picker() {
             // Select the delayed manager row after unrelated keypad input.
             wait(|| !in_menu(owner));
             assert_eq!(front(picker), 1);
-            assert_eq!(get(25), 1);
-            PostMessageW(h, WM_HOTKEY, manual::HOTKEY, 0);
+            assert_eq!(get(25), 2);
+            PostMessageW(
+                h,
+                WM_HOTKEY,
+                manual::HOTKEY,
+                hotkey_param(MOD_CONTROL, VK_J),
+            );
             wait(|| {
                 owner = FindWindowW(w!("STATIC"), w!("Popik.ManualMenu"));
                 crate::providers::owner(owner) == Some(std::process::id()) && in_menu(owner)
@@ -799,6 +891,7 @@ fn attached_picker() {
             close_dialog.0 = null_mut();
             wait(|| get(13) == 0 && IsWindowVisible(h) == 0);
             assert_eq!(get(50), 0, "detaching releases the companion surface");
+            assert_eq!(get(25), 0, "closed picker must release its shortcut");
             // Cancel from a focused companion without clicking the host dialog.
             let mut helper = command.env("POPIK_CANCEL_PICKER", "1").spawn().unwrap();
             HOST_PID.store(helper.id(), Ordering::SeqCst);
@@ -809,10 +902,15 @@ fn attached_picker() {
             });
             close_dialog.0 = picker;
             assert_eq!(front(picker), 1);
-            assert_eq!(get(25), 1);
+            assert_eq!(get(25), 2);
             assert_eq!(front(h), 1);
             SetWindowTextW(edit, w!("test"));
-            PostMessageW(h, WM_HOTKEY, manual::HOTKEY, 0);
+            PostMessageW(
+                h,
+                WM_HOTKEY,
+                manual::HOTKEY,
+                hotkey_param(MOD_CONTROL, VK_J),
+            );
             wait(|| in_menu(h));
             let escape = |message, flags| {
                 assert_ne!(PostMessageW(edit, message, VK_ESCAPE as _, flags), 0);
@@ -845,6 +943,10 @@ fn attached_picker() {
         run(config.clone());
         tester.join().unwrap();
         let saved = settings::Settings::load(&config);
+        assert_eq!(
+            saved.keys.bindings[keys::JUMP],
+            keys::Chord(MOD_CONTROL, VK_J)
+        );
         assert_eq!(saved.mode, Mode::Quick);
         assert_eq!(saved.companion.mode, Mode::Files);
         std::fs::remove_file(config).unwrap();
@@ -1576,6 +1678,10 @@ fn search_window() {
                 tab(Page::Keys);
                 snap(12);
                 click(770, HEADER + 35);
+                assert_eq!(get(91), 1);
+                SendMessageW(h, WM_HOTKEY, get(89) as usize, hotkey_param(MOD_ALT, VK_F));
+                assert_eq!(get(91), 0, "active wake shortcut reaches the recorder");
+                click(770, HEADER + 35);
                 assert_eq!(get(15), 1);
                 assert_eq!(get(17), 1);
                 click(770, HEADER + 35);
@@ -1911,11 +2017,23 @@ fn search_window() {
                 PostMessageW(edit, WM_KEYDOWN, VK_ESCAPE as usize, 1);
                 wait(|| MENU_RESULT.load(Ordering::SeqCst) == 0);
                 assert_ne!(IsWindowVisible(h), 0);
-                for (msg, l) in [(OPEN, 0), (TRAY, WM_LBUTTONUP as isize), (WM_HOTKEY, 0)] {
+                for (msg, w, l) in [
+                    (OPEN, 0, 0),
+                    (TRAY, 0, WM_LBUTTONUP as isize),
+                    (
+                        WM_HOTKEY,
+                        get(89) as usize,
+                        hotkey_param(MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F9),
+                    ),
+                ] {
                     PostMessageW(edit, WM_KEYDOWN, VK_ESCAPE as usize, 0);
                     wait(|| IsWindowVisible(h) == 0);
                     wait(|| GetWindowTextLengthW(edit) == 0 && get(2) == 6);
-                    SendMessageW(h, msg, 0, l);
+                    if msg == WM_HOTKEY {
+                        SendMessageW(h, msg, w, hotkey_param(MOD_ALT, VK_F));
+                        assert_eq!(IsWindowVisible(h), 0, "ignore old wake chord");
+                    }
+                    SendMessageW(h, msg, w, l);
                     wait(|| IsWindowVisible(h) != 0 && get(2) == 6 && get(1) == 1);
                 }
             });
@@ -2038,7 +2156,7 @@ fn desktop_latency() {
             counters("ready");
             let edit = GetDlgItem(h, 1);
             let toggle = || {
-                SendMessageW(h, WM_HOTKEY, 1, 0);
+                SendMessageW(h, WM_HOTKEY, 1, hotkey_param(MOD_ALT, VK_F));
             };
             let mut samples = [vec![], vec![], vec![]];
             for pass in 0..32 {

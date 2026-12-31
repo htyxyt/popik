@@ -122,6 +122,7 @@ pub(super) unsafe fn place_attached(h: HWND, p: Picker) {
 
 pub(super) unsafe fn detach(h: HWND) {
     if let Some(d) = ui(|u| u.dock.take()) {
+        manual::detached(h, d.picker);
         KillTimer(h, TIMER);
         hide(h);
         let edit = ui(|u| {

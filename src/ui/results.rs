@@ -45,6 +45,23 @@ pub(super) fn description(id: i32) -> (crate::i18n::Msg, cpui::IconName) {
     }
 }
 
+pub(super) fn shortcut(keys: &keys::Keys, id: i32) -> String {
+    let index = match id {
+        2 => keys::LOCATE,
+        3 => keys::STAR,
+        actions::PATH => keys::COPY_PATH,
+        actions::RENAME => keys::RENAME,
+        actions::PROPERTIES => keys::PROPERTIES,
+        _ => return String::new(),
+    };
+    let key = keys.bindings[index];
+    if key.1 == 0 {
+        String::new()
+    } else {
+        key.label()
+    }
+}
+
 pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) {
     let Some(path) = ui(|u| {
         let path = u.hits.get(index)?;
@@ -58,15 +75,7 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) 
     use crate::i18n::Msg;
     use cpui::IconName as Icon;
     let starred = ui(|u| u.starred(&path));
-    let shortcut = |id| {
-        let key = binding(id);
-        if key.1 == 0 {
-            String::new()
-        } else {
-            key.label()
-        }
-    };
-
+    let keys = ui(|u| u.shared.read().unwrap().keys);
     let file = path.kind() != Kind::Command;
     let root = path.path().file_name().is_none();
     let model = ui(|u| u.shared.read().unwrap().result_menu.clone());
@@ -117,14 +126,7 @@ pub(super) unsafe fn result_menu(h: HWND, index: usize, pointer: Option<POINT>) 
             }
             _ => {}
         }
-        let key = match id {
-            2 => shortcut(keys::LOCATE),
-            3 => shortcut(keys::STAR),
-            actions::PATH => shortcut(keys::COPY_PATH),
-            actions::RENAME => shortcut(keys::RENAME),
-            actions::PROPERTIES => shortcut(keys::PROPERTIES),
-            _ => String::new(),
-        };
+        let key = shortcut(&keys, id);
         let disabled = root && matches!(id, actions::CUT | actions::RENAME | actions::DELETE);
         let item = MenuItem {
             id,

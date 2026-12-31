@@ -40,7 +40,7 @@ fn paths(h: HWND) -> Option<Vec<PathBuf>> {
     let pid = super::owner(h)?;
     let id = h as usize;
     // Some out-of-process UIA providers can stall even with COM timeouts.
-    // Cap outstanding workers, including calls from simultaneous Ctrl+G requests.
+    // Cap outstanding workers, including calls from simultaneous folder menu requests.
     let slot = if super::class(h).starts_with("HwndWrapper[") {
         &ONE
     } else {
