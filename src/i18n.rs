@@ -56,8 +56,6 @@ catalog! {
     Repository => "项目地址", "Project repository";
     CopyProject => "复制地址", "Copy URL";
     ProjectCopied => "已复制", "Copied";
-    LocalSearch => "本地搜索", "Local search";
-    LocalSearchTip => "搜索在本机完成。设置和索引保存在程序所在目录。", "Search runs locally. Settings and the index stay next to Popik.exe.";
     Settings => "设置", "Settings";
     FullPath => "需要完整路径", "Use an absolute path";
     FavoriteExists => "已在 Popik 收藏夹中", "Already in Popik favorites";

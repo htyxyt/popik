@@ -59,15 +59,4 @@ pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                 Target::CopyProject,
             );
         });
-    gap(ui, f.fit(14, 24));
-    ui.row()
-        .w_fill()
-        .h(f.fit(60, 76))
-        .px(20)
-        .gap(14)
-        .items_center()
-        .children(|ui| {
-            ui.icon(Icon::HardDrive).size(22).text_color(color(BLUE));
-            pair(ui, Msg::LocalSearch.text(), Msg::LocalSearchTip.text());
-        });
 }
