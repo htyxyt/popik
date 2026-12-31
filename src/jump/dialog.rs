@@ -109,8 +109,18 @@ fn restore_focus(dialog: HWND, band: HWND, edit: HWND, previous: HWND, current: 
 
 // Never send system-wide keystrokes or change the file-name text.
 pub(super) fn navigate(dialog: HWND, band: HWND, path: &Path, current: impl Fn() -> bool) -> bool {
+    path.is_absolute() && current() && path.is_dir() && navigate_folder(dialog, band, path, current)
+}
+
+// The automatic reader checks directory existence on its bounded worker.
+pub(super) fn navigate_folder(
+    dialog: HWND,
+    band: HWND,
+    path: &Path,
+    current: impl Fn() -> bool,
+) -> bool {
     use std::os::windows::ffi::OsStrExt;
-    if !path.is_absolute() || !path.is_dir() || !current() {
+    if !path.is_absolute() || !current() {
         return false;
     }
     let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
@@ -119,7 +129,11 @@ pub(super) fn navigate(dialog: HWND, band: HWND, path: &Path, current: impl Fn()
             return false;
         }
         let previous = focus(dialog);
-        if PostMessageW(dialog, WM_SYSCHAR, b'd' as usize, 0x20000001) == 0 {
+        if IsChild(band, previous) != 0 && class(previous) == "Edit" {
+            // The user is already editing an address. Do not replace their input.
+            return false;
+        }
+        if !current() || PostMessageW(dialog, WM_SYSCHAR, b'd' as usize, 0x20000001) == 0 {
             return false;
         }
         for attempt in 0..17 {
@@ -129,6 +143,16 @@ pub(super) fn navigate(dialog: HWND, band: HWND, path: &Path, current: impl Fn()
             }
             let edit = focus(dialog);
             if edit.is_null() || IsChild(band, edit) == 0 || class(edit) != "Edit" {
+                // During activation the shell may ignore the first address
+                // shortcut. Retry only before writing any text, with unchanged focus.
+                if attempt == 7
+                    && !edit.is_null()
+                    && edit == previous
+                    && IsChild(dialog, band) != 0
+                    && current()
+                {
+                    PostMessageW(dialog, WM_SYSCHAR, b'd' as usize, 0x20000001);
+                }
                 continue;
             }
             if send(edit, WM_SETTEXT, 0, wide.as_ptr() as isize) != Some(1) {

@@ -34,15 +34,15 @@ unsafe extern "system" fn visit(child: HWND, data: isize) -> i32 {
     }
     let mut name = [0u16; 32];
     let n = GetClassNameW(child, name.as_mut_ptr(), 32);
-    if (probe.class == "Edit"
-        && (GetDlgCtrlID(child) != 100 || super::class(GetParent(child)) != "ComboBox"))
-        || n <= 0
+    if n <= 0
         || !name[..n as usize]
             .iter()
             .copied()
             .eq(probe.class.encode_utf16())
         || IsWindowVisible(child) == 0
         || super::owner(child) != Some(probe.pid)
+        || (probe.class == "Edit"
+            && (GetDlgCtrlID(child) != 100 || super::class(GetParent(child)) != "ComboBox"))
     {
         return 1;
     }
@@ -116,6 +116,19 @@ pub(crate) fn remember(window: HWND, focus: HWND) {
     panes.push((window as usize, pid, container as usize));
 }
 
+pub(crate) fn capture_focus(window: HWND) {
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as _,
+        ..Default::default()
+    };
+    unsafe {
+        let tid = GetWindowThreadProcessId(window, std::ptr::null_mut());
+        if tid != 0 && GetGUIThreadInfo(tid, &mut info) != 0 {
+            remember(window, info.hwndFocus);
+        }
+    }
+}
+
 fn containers(window: HWND, opus: bool) -> Vec<HWND> {
     let pid = super::owner(window);
     crate::jump::dialog::children(window)
@@ -137,19 +150,7 @@ fn active_container(window: HWND, opus: bool) -> Option<HWND> {
     if let [single] = choices.as_slice() {
         return Some(*single);
     }
-    let mut info = GUITHREADINFO {
-        cbSize: size_of::<GUITHREADINFO>() as _,
-        ..Default::default()
-    };
-    unsafe {
-        let tid = GetWindowThreadProcessId(window, std::ptr::null_mut());
-        if tid != 0
-            && GetGUIThreadInfo(tid, &mut info) != 0
-            && let Some(current) = pane(window, info.hwndFocus).filter(|c| choices.contains(c))
-        {
-            return Some(current);
-        }
-    }
+    capture_focus(window);
     PANES
         .lock()
         .unwrap()
@@ -159,11 +160,63 @@ fn active_container(window: HWND, opus: bool) -> Option<HWND> {
         .filter(|c| choices.contains(c))
 }
 
+// Opus can show the localized Shell name for the Users directory even
+// in an otherwise absolute path. Resolve just that exact path component.
+fn profile_names() -> Option<(PathBuf, PathBuf)> {
+    use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
+    // The worker has initialized COM. Both display strings belong to the
+    // caller, and must be freed even if a conversion fails.
+    unsafe {
+        let item: IShellItem =
+            SHGetKnownFolderItem(&FOLDERID_UserProfiles, KF_FLAG_DONT_VERIFY, None).ok()?;
+        let name = |kind| {
+            let p = item.GetDisplayName(kind).ok()?;
+            let s = p.to_string().ok();
+            CoTaskMemFree(Some(p.0.cast()));
+            s
+        };
+        let actual = super::local_path(&name(SIGDN_FILESYSPATH)?)?;
+        let label = name(SIGDN_NORMALDISPLAY)?;
+        if label.is_empty() || label.contains(['\\', '/', ':']) {
+            return None;
+        }
+        Some((actual.with_file_name(label), actual))
+    }
+}
+
+fn opus_path(text: &str) -> Option<PathBuf> {
+    let path = super::local_path(text)?;
+    let Some((display, actual)) = profile_names() else {
+        return Some(path);
+    };
+    resolve_profile(path, display, actual, |p| p.try_exists().ok())
+}
+
+fn resolve_profile(
+    path: PathBuf,
+    display: PathBuf,
+    actual: PathBuf,
+    exists: impl FnOnce(&std::path::Path) -> Option<bool>,
+) -> Option<PathBuf> {
+    if display != actual
+        && let Ok(rest) = path.strip_prefix(&display)
+    {
+        // A real folder with the display name would make this ambiguous.
+        if exists(&display)? {
+            return None;
+        }
+        return Some(actual.join(rest));
+    }
+    Some(path)
+}
+
 fn pane_path(container: HWND, opus: bool) -> Option<PathBuf> {
     if opus {
-        super::local_path(&super::window_text(container)?)
+        opus_path(&super::window_text(container)?)
     } else {
-        read_control(container, "ComboBoxEx32").or_else(|| read_control(container, "Edit"))
+        // Q-Dir rebuilds its file view when a tab changes. The visible
+        // address edit changes before the outer combo's display text.
+        read_control(container, "Edit").or_else(|| read_control(container, "ComboBoxEx32"))
     }
 }
 pub(super) fn choices(window: HWND, opus: bool) -> Vec<PathBuf> {
@@ -173,7 +226,21 @@ pub(super) fn choices(window: HWND, opus: bool) -> Vec<PathBuf> {
         .collect()
 }
 pub(super) fn opus(window: HWND) -> Option<PathBuf> {
-    pane_path(active_container(window, true)?, true)
+    if let Some(panel) = active_container(window, true) {
+        return pane_path(panel, true);
+    }
+    // On first activation focus can still belong to the tree or tab strip.
+    // Match the default title against complete, visible panel paths only.
+    let title = super::window_text(window)?;
+    let paths: Option<Vec<_>> = containers(window, true)
+        .into_iter()
+        .map(|h| pane_path(h, true))
+        .collect();
+    let mut matches = paths?
+        .into_iter()
+        .filter(|p| p.file_name().and_then(|s| s.to_str()) == Some(title.as_str()));
+    let path = matches.next()?;
+    matches.next().is_none().then_some(path)
 }
 pub(super) fn qdir(window: HWND) -> Option<PathBuf> {
     pane_path(active_container(window, false)?, false)
@@ -192,6 +259,27 @@ fn read_control(window: HWND, class: &'static str) -> Option<PathBuf> {
         EnumChildWindows(window, Some(visit), (&raw mut probe) as isize);
     }
     if probe.incomplete { None } else { probe.found }
+}
+
+#[test]
+fn localized_profile_is_a_whole_component_only() {
+    let map = |path: &str, exists| {
+        resolve_profile(
+            path.into(),
+            r"D:\Profiles".into(),
+            r"D:\Users".into(),
+            |_| exists,
+        )
+    };
+    assert_eq!(
+        map(r"D:\Profiles\sample", Some(false)),
+        Some(r"D:\Users\sample".into())
+    );
+    for other in [r"D:\Profiles2", r"C:\Profiles", r"D:\data\Profiles"] {
+        assert_eq!(map(other, None), Some(other.into()));
+    }
+    assert!(map(r"D:\Profiles\sample", Some(true)).is_none());
+    assert!(map(r"D:\Profiles\sample", None).is_none());
 }
 
 #[test]
@@ -265,6 +353,11 @@ fn opus_initial_and_recreated_file_views() {
         let first = opus(root);
         let right = child(root, kind, w!("D:\\two"));
         let ambiguous = opus(root);
+        SetWindowTextW(root, w!("two"));
+        assert_eq!(opus(root), Some(r"D:\two".into()));
+        SetWindowTextW(left, w!(r"C:\two"));
+        assert!(opus(root).is_none());
+        SetWindowTextW(left, w!(r"C:\one"));
         let both = choices(root, true);
         let view = child(right, w!("Static"), null_mut());
         remember(root, view);

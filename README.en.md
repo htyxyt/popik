@@ -72,7 +72,9 @@ You can also type directly below the dialog. Here, pinyin initials, a file exten
 > [!IMPORTANT]
 > Pressing `Enter` on a file in the companion submits it to the application's Open dialog. **The app may immediately send or upload the file.** Press `Ctrl + Enter` to go to the folder without submitting. In Save As and unconfirmed dialogs, Popik only navigates.
 
-`Ctrl + G` shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended without renumbering existing entries. With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
+When you switch quickly between file managers, Popik follows only the last window you used. It skips automatic navigation if the lookup times out, the active path is ambiguous or you are editing the dialog's address bar.
+
+`Ctrl + G` shows source names and paths, merging duplicate folders. Available folders and favorites appear first. Slower tabs are appended without renumbering existing entries. Background tabs that expose only a short name may be missing. With the companion visible, the menu opens beside its search bar and adjusts to the available space. With the companion off, the same border-only menu opens near the dialog. Choosing a folder never submits a file. You can pause automatic navigation from the tray.
 
 <details>
 <summary>13 supported file managers and tab support</summary>

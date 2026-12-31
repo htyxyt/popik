@@ -20,7 +20,7 @@
 | Windows 文件资源管理器 | 通过 Shell COM 匹配窗口句柄，优先使用[当前文件夹视图](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishellbrowser-queryactiveshellview)。无法判断活动标签且候选不唯一时跳过。 |
 | Arke | 按[官方集成协议](https://github.com/Koimsurai/Arke/blob/main/docs/integration.md)读取 state，关闭选中文件列表。自动跳转取对应窗口的活动标签和活动分栏。Ctrl + G 展开各窗口里的全部标签与分栏。消息不可用时，仅对已确认路径的本机标准安装尝试 Arke 自带的命令行接口。 |
 | Total Commander 64 位 | 使用[窗口消息](https://www.ghisler.ch/wiki/index.php?title=List_of_changes_%28version_7.56a_-_8.0%29)的 GW 请求读取当前源面板路径（SP）。Ctrl + G 还会请求目标面板路径（TP）。 |
-| Directory Opus | 只有一个可见文件面板时可以直接读取，有多个面板时根据焦点确定活动面板。Ctrl + G 可列出各个可读面板。自定义布局可在[标题选项](https://docs.dopus.com/doku.php?id=preferences:preferences_categories:file_displays:title_bar)中将 Custom title 设为 `%P` 作为备用来源。 |
+| Directory Opus | 单面板直接读取，多面板优先根据焦点确定活动面板。焦点不明确时，如果窗口标题只匹配一个可见面板的目录名，就使用该面板的完整路径。如果面板以本地化名称显示系统用户目录，Popik 会向 Windows 查询实际路径，遇到同名目录则跳过。Ctrl + G 可列出各个可读面板。自定义布局可在[标题选项](https://docs.dopus.com/doku.php?id=preferences:preferences_categories:file_displays:title_bar)中将 Custom title 设为 `%P` 作为备用来源。 |
 | Explorer++ | 优先读取可见地址栏。可在 [Options → Window](https://explorerplusplus.readthedocs.io/en/latest/menus/tools/options/window.html) 打开 Show full path in title bar，关闭标题中的用户名和权限标记，作为备用来源。 |
 | xplorer² 64 位 | 保持[地址栏](https://www.zabkat.com/newhelp.htm)可见。只读取可见地址控件里的唯一可识别本地路径。正在编辑但尚未提交的地址可能无法正确反映当前目录。 |
 | Files | 通过 Windows UI Automation 读取[导航工具栏](https://github.com/files-community/Files/blob/main/src/Files.App/UserControls/NavigationToolbar.xaml)中的 `CurrentPathGet`。有多个路径控件时，自动跳转要求能确定唯一可见的路径控件。 |
@@ -38,7 +38,7 @@
 **手动选择**　在对话框中按 `Ctrl + G`，每行显示来源和路径，按 1 至 9 可选择前九项。不同管理器并行读取，每批按窗口前后顺序排列，重复目录合并。先显示可用目录和收藏，稍后返回的标签页追加到末尾，不改已有编号。响应超时的来源可能缺项。按 Esc 先关闭菜单，再按一次可取消文件对话框。
 
 - Arke 展开文件夹标签和分栏。资源管理器按 Windows Shell 提供的文件夹视图列出。Pulse 按共享数据列出已打开的目录。
-- 其他管理器先列出能读取的窗口或面板目录，再尝试通过 Windows UI Automation 读取标签提供的完整路径。对于只提供短名称的标签，可先让标签成为活动标签，稍等地址栏更新。Popik 能同时读到活动路径和唯一标签标识时，会在内存中短暂记住对应关系。再次列出时核对进程、窗口、标签标识、名称和选中状态。这些记录仅用于手动列表，不写入文件，最多保存 128 条，30 分钟后失效。
+- 其他管理器先列出能读取的窗口或面板目录，再尝试通过 Windows UI Automation 读取标签提供的完整路径。对于只提供短名称的标签，Popik 只在检测到可见的标准 Windows 标签栏时主动记录对应关系，以免在切换时遍历整个文件列表。可先让标签成为活动标签，稍等地址栏更新。Popik 能同时读到活动路径和唯一标签标识时，会在内存中短暂记住对应关系。再次列出时核对进程、窗口、标签标识、名称和选中状态。这些记录仅用于手动列表，不写入文件，最多保存 128 条，30 分钟后失效。
 - 重名、自定义标签名、虚拟页面、刚关闭或重排的标签可能无法核对。未公开路径且从未激活的标签可能不显示。Popik 不会替你轮流切换标签来获取路径。
 - Arke 0.15.2 和 Explorer++ 1.4 已验证同一窗口切换标签后返回标准“打开”和“另存为”对话框。Explorer++ 还验证了依次访问两个文件夹标签后可找回非活动标签。其他管理器的后台标签覆盖程度取决于应用版本和布局。
 

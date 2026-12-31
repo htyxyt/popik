@@ -87,7 +87,11 @@ fn decode(data: &[u8; 2088], source: &[u8; 48], pid: u32, id: u64, now: u64) -> 
             return None;
         }
     }
-    if source[40..48] != id.to_le_bytes() || time(data).abs_diff(time(source)) > 200 {
+    if source[40..48] != id.to_le_bytes()
+        || time(data).abs_diff(time(source)) > 200
+        || u32::from_le_bytes(data[20..24].try_into().ok()?) > 96
+        || u32::from_le_bytes(source[24..28].try_into().ok()?) > 1
+    {
         return None;
     }
     let len = u32::from_le_bytes(data[24..28].try_into().ok()?) as usize;
@@ -212,6 +216,9 @@ fn live_and_same_window_only() {
     assert_eq!(decode(&d, &s, 2, 7, 11), Some(path.into()));
     assert!(decode(&d, &s, 2, 8, 11).is_none());
     assert!(decode(&d, &s, 2, 7, 11000).is_none());
+    s[32..40].copy_from_slice(&250_u64.to_le_bytes());
+    assert!(decode(&d, &s, 2, 7, 260).is_none());
+    s[32..40].copy_from_slice(&10_u64.to_le_bytes());
     d[26] = 1;
     assert!(decode(&d, &s, 2, 7, 11).is_none());
 }

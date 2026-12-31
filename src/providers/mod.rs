@@ -5,7 +5,7 @@ pub(crate) use arke::switch_test_tab;
 mod automation;
 mod captions;
 mod combo;
-pub(crate) use combo::remember;
+pub(crate) use combo::{capture_focus, remember};
 mod explorer;
 mod pulse;
 mod tabs;
@@ -295,11 +295,50 @@ pub(crate) const ADAPTERS: &[Adapter] = &[
 ];
 
 impl Adapter {
+    // OneCommander's title names the active tab. Only corroborate a changed
+    // full path from CurrentPathGet, never manufacture one from the title.
+    pub(super) fn confirms(&self, h: HWND, path: &std::path::Path) -> bool {
+        self.name == "OneCommander"
+            && window_text(h)
+                .is_some_and(|title| path.file_name().is_some_and(|leaf| leaf == title.as_str()))
+    }
+    pub(super) fn sampler(&self, h: HWND, pid: u32) -> impl FnMut() -> Option<PathBuf> {
+        let mut automation =
+            matches!(self.name, "OneCommander" | "Files").then(|| automation::sampler(h, pid));
+        move || {
+            if owner(h) != Some(pid) || !self.accepts_class(&class(h)) {
+                return None;
+            }
+            let path = match automation.as_mut() {
+                Some(read) => read(),
+                None => (self.read)(h),
+            }?;
+            normalize_folder(path)
+        }
+    }
+    // Some managers publish a new path after their foreground/title event.
+    pub(super) fn settle_delay(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(match self.name {
+            "Pulse" => 160,
+            "Q-Dir"
+            | "Directory Opus"
+            | "FreeCommander XE"
+            | "XYplorer"
+            | "Total Commander (64-bit)"
+            | "OneCommander" => 80,
+            _ => 32,
+        })
+    }
     pub(super) fn label(&self) -> &'static str {
         self.name.strip_suffix(" (64-bit)").unwrap_or(self.name)
     }
     pub(super) fn inspect_tabs(&self) -> bool {
         !matches!(self.name, "Windows Explorer" | "Arke" | "Pulse")
+    }
+    // Background tab history must not walk an entire file list just to
+    // learn a short caption. Ctrl+G still explicitly requests all tab data.
+    pub(super) fn observe_tabs(&self, h: HWND) -> bool {
+        self.inspect_tabs() && tabs::native_strips(h).next().is_some()
     }
     fn accepts_class(&self, class: &str) -> bool {
         self.classes.iter().any(|c| match c.strip_suffix('*') {

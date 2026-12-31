@@ -14,10 +14,7 @@ fn decode(bytes: &[u8]) -> Option<PathBuf> {
         .collect();
     let s = String::from_utf16(&words).ok()?;
     let s = s.trim_end_matches('\0');
-    if s.chars().any(char::is_control) || !s.as_bytes().get(1..3).is_some_and(|b| b == b":\\") {
-        return None;
-    }
-    Some(s.into())
+    super::local_path(s)
 }
 pub(super) fn active_folder(window: HWND) -> Option<PathBuf> {
     let bytes = transport::query(window, 0x5747, 0x5752, b"SP\0", 65536)?;
@@ -43,6 +40,8 @@ fn source_path_only() {
         "",
         "ftp://example",
         "D:\\A\0D:\\B",
+        "D:\\left | E:\\right",
+        "C:\\folder\\..",
         "\\\\server\\share",
         "::{guid}",
     ] {

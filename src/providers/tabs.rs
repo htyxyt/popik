@@ -120,6 +120,20 @@ fn folder(value: windows::core::Result<windows::core::BSTR>) -> Option<PathBuf> 
     super::local_path(&String::from_utf16(&value.ok()?).ok()?)
 }
 
+pub(super) fn native_strips(h: HWND) -> impl Iterator<Item = HWND> {
+    let pid = super::owner(h);
+    crate::jump::dialog::children(h)
+        .into_iter()
+        .filter(move |&child| {
+            super::class(child) == "SysTabControl32"
+                && pid.is_some()
+                && super::owner(child) == pid
+                && unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(child) != 0
+                }
+        })
+}
+
 unsafe fn inspect(h: HWND, pid: u32) -> Option<Vec<Tab>> {
     let client: IUIAutomation2 =
         CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -139,14 +153,7 @@ unsafe fn inspect(h: HWND, pid: u32) -> Option<Vec<Tab>> {
         .ok()?;
     // A native tab strip is much cheaper to enumerate than a whole tree and
     // file list, particularly with thousands of visible rows.
-    let controls = crate::jump::dialog::children(h)
-        .into_iter()
-        .filter(|&child| {
-            super::class(child) == "SysTabControl32"
-                && super::owner(child) == Some(pid)
-                && windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(child) != 0
-        })
-        .collect::<Vec<_>>();
+    let controls = native_strips(h).collect::<Vec<_>>();
     let roots = if controls.is_empty()
         || matches!(super::class(h).as_str(), "WinUIDesktopWin32WindowClass")
         || super::class(h).starts_with("HwndWrapper[")

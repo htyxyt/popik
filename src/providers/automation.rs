@@ -73,11 +73,41 @@ fn bounded<T: Send + 'static>(
     rx.recv_timeout(timeout).ok().flatten()
 }
 
-unsafe fn lookup(h: HWND, pid: u32, id: &str, manual: bool) -> Option<Vec<PathBuf>> {
+unsafe fn connect() -> Option<IUIAutomation2> {
     let client: IUIAutomation2 =
         CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).ok()?;
     client.SetConnectionTimeout(140).ok()?;
     client.SetTransactionTimeout(160).ok()?;
+    Some(client)
+}
+
+unsafe fn lookup(h: HWND, pid: u32, id: &str, manual: bool) -> Option<Vec<PathBuf>> {
+    lookup_with(&connect()?, h, pid, id, manual)
+}
+
+// All samples of one automatic visit run on the same bounded MTA worker.
+// Keep the client alive there, never reuse controls or values across samples.
+pub(super) fn sampler(h: HWND, pid: u32) -> impl FnMut() -> Option<PathBuf> {
+    let mut connection = None;
+    move || unsafe {
+        if connection.is_none() {
+            connection = connect();
+        }
+        let paths = lookup_with(connection.as_ref()?, h, pid, "CurrentPathGet", false);
+        if paths.is_none() {
+            connection = None;
+        }
+        paths?.pop()
+    }
+}
+
+unsafe fn lookup_with(
+    client: &IUIAutomation2,
+    h: HWND,
+    pid: u32,
+    id: &str,
+    manual: bool,
+) -> Option<Vec<PathBuf>> {
     let root = client
         .ElementFromHandle(windows::Win32::Foundation::HWND(h))
         .ok()?;
@@ -93,7 +123,18 @@ unsafe fn lookup(h: HWND, pid: u32, id: &str, manual: bool) -> Option<Vec<PathBu
     } else {
         TreeScope_Descendants
     };
-    let edits = root.FindAll(scope, &condition).ok()?;
+    // Fetch the value and visibility with the matching elements. Separate
+    // cross-process calls can straddle a tab switch (and cost several RPCs).
+    let cache = client.CreateCacheRequest().ok()?;
+    for property in [
+        UIA_ProcessIdPropertyId,
+        UIA_IsOffscreenPropertyId,
+        UIA_ValueValuePropertyId,
+    ] {
+        cache.AddProperty(property).ok()?;
+    }
+    cache.AddPattern(UIA_ValuePatternId).ok()?;
+    let edits = root.FindAllBuildCache(scope, &condition, &cache).ok()?;
     // A dedicated single path field may itself be hidden. For several
     // toolbars follow only a uniquely visible one, never an arbitrary tab.
     let count = edits.Length().ok()?;
@@ -101,11 +142,11 @@ unsafe fn lookup(h: HWND, pid: u32, id: &str, manual: bool) -> Option<Vec<PathBu
     let mut visible = 0;
     for i in 0..count {
         let edit = edits.GetElement(i).ok()?;
-        if edit.CurrentProcessId().ok()? as u32 != pid {
+        if edit.CachedProcessId().ok()? as u32 != pid {
             return None;
         }
         if !manual && count > 1 {
-            if edit.CurrentIsOffscreen().ok()?.as_bool() {
+            if edit.CachedIsOffscreen().ok()?.as_bool() {
                 continue;
             }
             visible += 1;
@@ -113,11 +154,14 @@ unsafe fn lookup(h: HWND, pid: u32, id: &str, manual: bool) -> Option<Vec<PathBu
                 return None;
             }
         }
-        let Ok(value) = edit.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
-        else {
-            continue;
-        };
-        if let Ok(s) = value.CurrentValue()
+        let value = edit
+            .GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            .and_then(|v| v.CachedValue())
+            .or_else(|_| {
+                edit.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                    .and_then(|v| v.CurrentValue())
+            });
+        if let Ok(s) = value
             && let Ok(text) = String::from_utf16(&s)
             && let Some(path) = super::local_path(&text)
         {

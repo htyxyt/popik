@@ -114,7 +114,8 @@ unsafe fn queue_tab() {
     if prev != 0 {
         KillTimer(null_mut(), prev);
     }
-    TAB_TIMER.set(SetTimer(null_mut(), 0, 100, Some(sample_tab)));
+    // Let short foreground visits finish without starting a parallel UIA walk.
+    TAB_TIMER.set(SetTimer(null_mut(), 0, 350, Some(sample_tab)));
 }
 unsafe extern "system" fn sample_tab(_: HWND, _: u32, timer: usize, _: u32) {
     if timer != TAB_TIMER.get() {
@@ -140,6 +141,9 @@ unsafe extern "system" fn sample_tab(_: HWND, _: u32, timer: usize, _: u32) {
     let Some(pid) = owner(h) else {
         return;
     };
+    if !ADAPTERS[i].observe_tabs(h) {
+        return;
+    }
     let sequence = SEQUENCE.load(Ordering::Acquire);
     worker(&OBSERVING[i], false, move || {
         let h = id as HWND;
@@ -208,13 +212,7 @@ unsafe fn watch_pane(window: HWND, managers: &Managers) {
     if !panes {
         return;
     }
-    let mut info = GUITHREADINFO {
-        cbSize: size_of::<GUITHREADINFO>() as _,
-        ..Default::default()
-    };
-    if GetGUIThreadInfo(tid, &mut info) != 0 {
-        crate::providers::remember(window, info.hwndFocus);
-    }
+    crate::providers::capture_focus(window);
 }
 
 unsafe extern "system" fn on_focus(
@@ -266,20 +264,43 @@ impl Visits {
                 return false;
             }
         }
-        let expected_pid = self.manager_pid;
-        self.dispatch_using(h, managers, current, |id| {
-            if id == 0 || crate::providers::owner(id as HWND) != expected_pid {
-                return None;
-            }
-            source(id, managers).and_then(|(window, name)| managers.resolve(&name, window))
+        let pid = self.manager_pid;
+        #[cfg(test)]
+        if pid == Some(std::process::id()) {
+            // Synthetic manager windows are owned by the dispatching test thread.
+            return self.dispatch_using(h, managers, current, |id| {
+                managers.resolve(&class(id as HWND), id as HWND)
+            });
+        }
+        self.dispatch_resolved(h, managers, &current, |id, previous| {
+            read_folder(id, pid?, managers, previous, &current)
         })
     }
+    #[cfg(test)]
     fn dispatch_using(
         &mut self,
         h: HWND,
         managers: &Managers,
         current: impl Fn() -> bool,
         mut read: impl FnMut(usize) -> Option<std::path::PathBuf>,
+    ) -> bool {
+        self.dispatch_resolved(h, managers, &current, |id, previous| {
+            settled_folder(
+                previous,
+                || read(id),
+                &current,
+                sleep,
+                Duration::ZERO,
+                |_| false,
+            )
+        })
+    }
+    fn dispatch_resolved(
+        &mut self,
+        h: HWND,
+        managers: &Managers,
+        current: impl Fn() -> bool,
+        resolve: impl FnOnce(usize, Option<&std::path::Path>) -> Option<std::path::PathBuf>,
     ) -> bool {
         // Only retain visible pickers. HWNDs can be reused after their windows close.
         self.seen
@@ -298,15 +319,22 @@ impl Visits {
                 return false;
             }
             if let Some(band) = dialog::address(h) {
+                let Some(pid) = owner(h) else {
+                    return false;
+                };
+                let ready = || {
+                    current()
+                        && owner(h) == Some(pid)
+                        && unsafe { IsChild(h, band) != 0 && IsWindowVisible(band) != 0 }
+                };
                 let id = h as usize;
                 let previous = self.seen.get(&id).map(|(_, p)| p.as_path());
-                let Some(path) = settled_folder(previous, || read(self.manager), &current, sleep)
-                else {
+                let Some(path) = resolve(self.manager, previous) else {
                     return false;
                 };
                 if !self.should_jump(id, &path)
-                    || !current()
-                    || !dialog::navigate(h, band, &path, &current)
+                    || !ready()
+                    || !dialog::navigate_folder(h, band, &path, ready)
                 {
                     return false;
                 }
@@ -328,19 +356,88 @@ impl Visits {
     }
 }
 
+fn read_folder(
+    id: usize,
+    pid: u32,
+    managers: &Managers,
+    previous: Option<&std::path::Path>,
+    current: impl Fn() -> bool,
+) -> Option<std::path::PathBuf> {
+    let source = id as HWND;
+    let name = class(source);
+    let index = managers.identify(&name, source)?;
+    if !managers.enabled(index) {
+        return None;
+    }
+    // COM, UI Automation, a slow drive or a hung manager can outlive a
+    // foreground visit. Never make the next manager wait for that call.
+    let sequence = SEQUENCE.load(Ordering::Acquire);
+    let (tx, rx) = mpsc::sync_channel(1);
+    let previous = previous.map(std::path::Path::to_owned);
+    let start = std::time::Instant::now();
+    let budget = Duration::from_millis(1100);
+    let active = move || {
+        SEQUENCE.load(Ordering::Acquire) == sequence
+            && start.elapsed() < budget
+            && owner(id as HWND) == Some(pid)
+    };
+    if !current() || !active() {
+        return None;
+    }
+    // An obsolete read of the same provider may still be unwinding.
+    while FOLLOWING[index].load(Ordering::Acquire) {
+        if !current() || !active() {
+            return None;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    worker(&FOLLOWING[index], index == 0, move || {
+        let path = settled_folder(
+            previous.as_deref(),
+            ADAPTERS[index].sampler(id as HWND, pid),
+            active,
+            |delay| {
+                let until = std::time::Instant::now() + delay;
+                while active() {
+                    let left = until.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    sleep(left.min(Duration::from_millis(15)));
+                }
+            },
+            ADAPTERS[index].settle_delay(),
+            |path| ADAPTERS[index].confirms(id as HWND, path),
+        );
+        let _ = tx.send(path.filter(|p| active() && p.is_dir()));
+    });
+    while current() && active() {
+        match rx.recv_timeout(Duration::from_millis(15)) {
+            Ok(result) => return result.filter(|_| current() && active()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    None
+}
+
 // Foreground changes can precede the address/selection update. Require a
-// stable pair, allowing more time for an unchanged or not-yet-published path.
-// The final sample wins. No retry ever re-sends a navigation command.
+// stable pair or a corroborating title, allowing more time for an unchanged or not-yet-published path.
+// An unconfirmed last sample is ignored. No retry ever re-sends a navigation command.
 fn settled_folder(
     previous: Option<&std::path::Path>,
     mut read: impl FnMut() -> Option<std::path::PathBuf>,
     current: impl Fn() -> bool,
     wait: impl Fn(Duration),
+    settle: Duration,
+    confirms: impl Fn(&std::path::Path) -> bool,
 ) -> Option<std::path::PathBuf> {
     let mut last = None;
     let start = std::time::Instant::now();
-    for (i, ms) in [0, 32, 55, 85, 120].into_iter().enumerate() {
+    let mut elapsed = Duration::ZERO;
+    for ms in [0, 32, 48, 80, 120, 160, 180] {
         if ms > 0 {
+            elapsed += Duration::from_millis(ms);
             wait(Duration::from_millis(ms));
         }
         if !current() {
@@ -350,15 +447,21 @@ fn settled_folder(
         if !current() {
             return None;
         }
-        if next.is_some() && next == last && (previous != next.as_deref() || i >= 3) {
-            return next;
-        }
-        if start.elapsed() > Duration::from_millis(380) {
+        let same = previous == next.as_deref();
+        let minimum = if same {
+            settle.max(Duration::from_millis(280))
+        } else {
+            settle
+        };
+        if start.elapsed().max(elapsed) >= minimum
+            && let Some(path) = &next
+            && (next == last || (!same && confirms(path)))
+        {
             return next;
         }
         last = next;
     }
-    last
+    None
 }
 
 pub fn listen(
@@ -455,6 +558,7 @@ pub fn listen(
 
 // Out-of-process providers may block even after a transaction timeout.
 const COUNT: usize = ADAPTERS.len();
+static FOLLOWING: [AtomicBool; COUNT] = [const { AtomicBool::new(false) }; COUNT];
 static READING: [AtomicBool; COUNT] = [const { AtomicBool::new(false) }; COUNT];
 static TAB_READS: [AtomicBool; COUNT] = [const { AtomicBool::new(false) }; COUNT];
 static OBSERVING: [AtomicBool; COUNT] = [const { AtomicBool::new(false) }; COUNT];
@@ -493,7 +597,7 @@ fn observe_tab(managers: &Managers, id: usize, path: std::path::PathBuf, sequenc
     let Some(pid) = owner(h) else {
         return;
     };
-    if managers.enabled(i) && ADAPTERS[i].inspect_tabs() {
+    if managers.enabled(i) && ADAPTERS[i].observe_tabs(h) {
         worker(&OBSERVING[i], false, move || {
             if sequence == SEQUENCE.load(Ordering::Acquire) {
                 crate::providers::tab_paths(id as HWND, pid, Some(&path));
@@ -668,12 +772,26 @@ mod tests {
         ]
         .into_iter();
         assert_eq!(
-            settled_folder(Some(old), || samples.next().flatten(), || true, |_| {}),
+            settled_folder(
+                Some(old),
+                || samples.next().flatten(),
+                || true,
+                |_| {},
+                Duration::ZERO,
+                |_| false
+            ),
             Some(new.clone())
         );
         let mut samples = [None, Some(old.to_owned()), Some(old.to_owned())].into_iter();
         assert_eq!(
-            settled_folder(Some(&new), || samples.next().flatten(), || true, |_| {}),
+            settled_folder(
+                Some(&new),
+                || samples.next().flatten(),
+                || true,
+                |_| {},
+                Duration::ZERO,
+                |_| false
+            ),
             Some(old.to_owned())
         );
         let active = std::cell::Cell::new(true);
@@ -685,12 +803,65 @@ mod tests {
                     Some(new.clone())
                 },
                 || active.get(),
-                |_| {}
+                |_| {},
+                Duration::ZERO,
+                |_| false
             ),
             None
         );
-        assert!(settled_folder(None, || None, || true, |_| {}).is_none());
+        assert!(
+            settled_folder(None, || None, || true, |_| {}, Duration::ZERO, |_| false).is_none()
+        );
     }
+    #[test]
+    fn slow_publication_requires_two_matching_final_samples() {
+        let stale = std::path::PathBuf::from("stale");
+        let fresh = std::path::PathBuf::from("fresh");
+        let read = |samples: &[Option<std::path::PathBuf>]| {
+            let mut samples = samples.iter().cloned();
+            settled_folder(
+                None,
+                || samples.next().flatten(),
+                || true,
+                |_| {},
+                Duration::from_millis(160),
+                |_| false,
+            )
+        };
+        assert_eq!(
+            read(&[
+                Some(stale.clone()),
+                Some(stale),
+                None,
+                Some(fresh.clone()),
+                Some(fresh.clone())
+            ]),
+            Some(fresh.clone())
+        );
+        assert_eq!(
+            read(&[None, None, None, None, None, None, Some(fresh)]),
+            None
+        );
+    }
+
+    #[test]
+    fn title_can_confirm_a_changed_control_value_but_not_an_old_one() {
+        let path = std::path::PathBuf::from("folder");
+        let read = |previous: Option<&std::path::Path>| {
+            let mut sample = Some(path.clone());
+            settled_folder(
+                previous,
+                || sample.take(),
+                || true,
+                |_| {},
+                Duration::ZERO,
+                |p| p == path,
+            )
+        };
+        assert_eq!(read(None), Some(path.clone()));
+        assert_eq!(read(Some(&path)), None);
+    }
+
     #[test]
     fn first_open_and_return() {
         let mut v = Visits::default();
