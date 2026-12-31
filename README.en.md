@@ -54,12 +54,14 @@ If `Alt + F` conflicts with an app's File menu, open **Settings → Shortcuts** 
 
 ## Window layouts
 
-Open **Settings → Appearance** from the sliders icon in search or from the tray. Choose a layout in each row, then click **Save**. The two choices are independent.
+Open **Settings → Search layout** from the sliders icon in search or from the tray. Choose a layout in each row, then click **Save**. The two choices are independent.
+
+Press `Ctrl + F` in Settings to find an option such as “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Use `Tab` or `Shift + Tab` to switch pages. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
 
 - **Main search** opens with `Alt + F`. Pick **Search bar** for a single line that expands as you type, or **File list** to compare paths, dates and sizes.
 - **Companion** follows standard file dialogs. Choose **Bottom bar** or **Side panel**, or turn off the companion without changing main search.
 
-![Appearance settings with File list selected for main search and Bottom bar for the companion](assets/screenshots/settings-en.png)
+![Search layout settings with File list selected for main search and Bottom bar for the companion](assets/screenshots/settings-en.png)
 
 ## Picking files in a dialog
 
@@ -108,7 +110,7 @@ Search includes the full filename and extension. Spaces mean AND. Filter keyword
 | `type:image 实验` | Images with 实验 in the name |
 | `dir:lab`, `file:report`, `app:code` | Folders, files or applications |
 
-Use **Settings → Indexing → Min. size** to hide small files in main and companion searches. The default is **Any size**. Saving applies the filter immediately. Small files remain indexed and updated. Folders, apps, shortcuts and the favorites shown for an empty query stay visible.
+Use **Settings → Search results → Minimum file size** to hide small files in main and companion searches. The default is **Any size**. Saving applies the filter immediately. Small files remain indexed and updated. Folders, apps, shortcuts and the favorites shown for an empty query stay visible.
 
 Explicit `size:` conditions override the default minimum for the current query. Use `>`, `>=`, `<`, `<=`, `≥`, `≤`, an exact size or an inclusive range. Bare numbers count bytes. KB, MB, GB and TB use powers of 1024. Include a unit on each endpoint and separate them with `~`, `～` or `..`. Use `size:0` to find empty files or `size:any` to include all sizes.
 
@@ -116,7 +118,7 @@ Popik highlights matches, prioritizes apps for ordinary main-window queries and 
 
 ## Working with results
 
-To compare files with the same name, select **File list** in **Settings → Appearance**. Check the folder, modification time and size, click a column to sort, or pin the list to keep it on top.
+To compare files with the same name, select **File list** in **Settings → Search layout**. Check the folder, modification time and size, click a column to sort, or pin the list to keep it on top.
 
 ![A file list with folders, dates and sizes](assets/screenshots/list.png)
 
@@ -230,13 +232,13 @@ cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --noc
 
 ## Search scope and ranking
 
-Open **Settings → Indexing** to adjust three independent options.
+Choose folders to include or exclude in **Settings → Indexing**. Adjust the file size filter and path priorities in **Settings → Search results**.
 
 | Option | Effect |
 | --- | --- |
 | Included | Toggle drives and common folders separately. Turning off a drive still allows separately enabled folders and custom roots on that drive. |
 | Excluded | Skip a folder and all descendants. Saving a scope change rebuilds the index. |
-| Priority | Set files or folders to High, Normal, Low or Hide. Toggle or remove individual rules, or restore defaults. Changes apply on save and hidden items remain indexed. |
+| Path priorities | Set files or folders to High, Normal, Low or Hide. Toggle or remove individual rules, or restore defaults. Changes apply on save and hidden items remain indexed. |
 
 In **Included**, choose an update mode for each folder. For **Interval**, enter a whole number and choose minutes, hours or days. Intervals range from 1 minute to 7 days. For **Daily**, enter a 24-hour time or use the plus and minus buttons to adjust it in 15-minute steps. Saving schedule changes alone does not rebuild the index.
 
