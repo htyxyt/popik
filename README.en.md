@@ -60,7 +60,7 @@ Open **Settings → Layout** from the sliders icon in search or from the tray. C
 
 Settings has four sections, **Appearance**, **Index & search**, **Auto jump** and **Actions**. **About** appears separately at the bottom of the sidebar.
 
-Click **Find settings** in the sidebar or press `Ctrl + F` to search names, descriptions and current shortcuts across all pages. Try “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Use `Tab` or `Shift + Tab` to switch pages. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
+Click **Find settings** in the sidebar or press `Ctrl + F` to search names, descriptions and current shortcuts across all pages. Try “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Use `Tab` or `Shift + Tab` to switch pages. Use `F6` or `Shift + F6` to move between settings controls and press Space to activate the focused control. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
 
 [Settings → About](assets/screenshots/about-en.png) shows the version, the story behind the name and the project URL. Click the URL to open the project in your default browser, or use **Copy URL** or `Ctrl + C` to copy the address. Popik does not check for updates.
 

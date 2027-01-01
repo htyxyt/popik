@@ -18,6 +18,8 @@ pub(in crate::ui) struct Interaction {
     pub canceled: bool,
     pub double: bool,
     pub key: Option<cpui::Key>,
+    pub navigating: bool,
+    pub backward: bool,
     pub digit: Option<char>,
     pub schedule_edit: Option<usize>,
     pub focus_language: bool,
@@ -36,11 +38,23 @@ pub(in crate::ui) struct Interaction {
     pub offset: Option<usize>,
 }
 
+impl Interaction {
+    pub(in crate::ui) fn end_navigation(&mut self) {
+        if std::mem::take(&mut self.navigating) {
+            self.clear_focus = true;
+        }
+    }
+}
+
 impl App for Ui {
     fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
         let mut input = std::mem::take(&mut self.widgets);
         input.hand = false;
         input.scan_hover = None;
+        if input.navigating {
+            // Tab may settle in a second pass, after focus left a time field.
+            input.schedule_edit = None;
+        }
         if std::mem::take(&mut input.clear_focus) {
             ui.clear_focus();
         }
@@ -209,6 +223,7 @@ impl Present for Ui {
     fn render_frame(&mut self, ctx: &mut Context, buffer: &mut Offscreen) {
         let state = &mut self.widgets;
         let input = &mut ctx.input;
+        input.shift = std::mem::take(&mut state.backward);
         input.pointer = state.pointer;
         input.down = state.down;
         input.pressed = std::mem::take(&mut state.pressed);
@@ -247,6 +262,16 @@ impl Surface {
         let hit = self.context.pointer_grabbed();
         self.context.input.pointer = previous;
         hit
+    }
+
+    #[cfg(test)]
+    pub(in crate::ui) fn accessible_focus(&self) -> Option<String> {
+        let tree = self.context.accessibility();
+        tree.nodes
+            .iter()
+            .find(|(id, _)| *id == tree.focus)
+            .and_then(|(_, n)| n.label())
+            .map(str::to_owned)
     }
 
     #[cfg(test)]

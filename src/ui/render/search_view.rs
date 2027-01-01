@@ -15,8 +15,8 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
                 .drag_window()
                 .w_fill()
                 .pl(19)
-                .pr(16)
-                .gap(8)
+                .pr(TOOL_PADDING)
+                .gap(TOOL_GAP)
                 .items_center()
                 .children(|ui| {
                     ui.icon(Icon::Search).size(24).text_color(color(BLUE));
@@ -28,7 +28,7 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
                             .icon(Icon::Pin)
                             .icon_only()
                             .tooltip(Msg::Pin.text())
-                            .w(34);
+                            .w(TOOL_WIDTH);
                         ev.response(
                             if pinned { b.primary() } else { b.ghost() }.response(),
                             Target::Pin,
@@ -45,13 +45,13 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
                             .icon(Icon::Star)
                             .icon_only()
                             .tooltip(Msg::Favorites.text())
-                            .w(34);
+                            .w(TOOL_WIDTH);
                         ev.response(
                             if on { b.primary() } else { b.ghost() }.response(),
                             Target::Star,
                         );
                     } else if u.file_list() {
-                        ui.row().w(34).children(|_| {});
+                        ui.row().w(TOOL_WIDTH).children(|_| {});
                     }
                     ui.row().w(1).h(22).bg(color(LINE)).children(|_| {});
                     ev.response(
@@ -60,7 +60,7 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
                             .icon_only()
                             .tooltip(Msg::Settings.text())
                             .ghost()
-                            .w(36)
+                            .w(SETTINGS_WIDTH)
                             .response(),
                         Target::Settings,
                     );

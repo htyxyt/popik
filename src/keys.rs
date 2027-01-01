@@ -31,6 +31,8 @@ const FIXED: &[(Msg, Msg, &str)] = &[
     (Msg::FixedMenu, Msg::InSearch, "Menu / →"),
     (Msg::FindSettings, Msg::InSettings, "Ctrl + F"),
     (Msg::SwitchPages, Msg::InSettings, "Tab / Shift + Tab"),
+    (Msg::FocusControl, Msg::InSettings, "F6 / Shift + F6"),
+    (Msg::ActivateControl, Msg::InSettings, "Space"),
     (Msg::LanguageKey, Msg::InSettings, "F4"),
     (Msg::ScanShortcut, Msg::Index, "Ctrl + Enter"),
     (Msg::CopyProject, Msg::About, "Ctrl + C"),

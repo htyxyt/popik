@@ -130,12 +130,15 @@ pub(super) unsafe fn controls() {
         }
     }
     if !prefs {
-        let right = if l.files && ui(|u| u.dock.is_none()) {
-            216
-        } else {
-            176
-        };
-        MoveWindow(edit, px(57), px(19), px(l.width - right), px(32), 1);
+        let right = search_right_inset(l.files && ui(|u| u.dock.is_none()));
+        MoveWindow(
+            edit,
+            px(SEARCH_LEFT),
+            px(19),
+            px(l.width - SEARCH_LEFT - right),
+            px(32),
+            1,
+        );
         InvalidateRect(edit, null_mut(), 1);
     }
     if form || finding {

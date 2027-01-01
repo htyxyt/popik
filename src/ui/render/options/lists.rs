@@ -17,7 +17,7 @@ pub(super) fn command(
     // The shared native EDIT handles the name, selection and IME.
     ui.row()
         .w_fill()
-        .h(48)
+        .h(style::FIELD_HEIGHT)
         .rounded(style::RADIUS)
         .border(1, color(BLUE))
         .children(|_| {});
@@ -169,7 +169,7 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
                         entry(ui, u, d, ev, i);
                     });
                 });
-            if ev.scroll_drag {
+            if ev.scroll_drag || ev.navigating {
                 ev.offset = Some(ui.scroll_offset(&list).round() as usize);
             } else {
                 ui.set_scroll_offset(&list, d.scroll_y);
@@ -308,7 +308,7 @@ fn schedule(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize
                 .w(72)
                 .aria_label(Msg::Interval.text())
                 .response();
-            if field.hovered() && ui.input().pressed {
+            if (field.hovered() && ui.input().pressed) || (ev.navigating && field.focused()) {
                 ev.schedule_edit = Some(i);
             }
             if field.changed() {
@@ -337,7 +337,7 @@ fn schedule(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize
                 ui.focus(&r);
                 ev.schedule_edit = Some(i);
             }
-            if r.hovered() && ui.input().pressed {
+            if (r.hovered() && ui.input().pressed) || (ev.navigating && r.focused()) {
                 ev.schedule_edit = Some(i);
             }
             if r.changed()
@@ -542,6 +542,11 @@ impl Interaction {
             self.select_open = Some(r.id());
         }
         self.hand |= r.hovered();
+        if self.navigating && ui.key_pressed_on(&r, cpui::Key::Space) && self.select_open.is_none()
+        {
+            self.select_open = Some(r.id());
+            self.navigating = false;
+        }
         if r.pressed() && ui.input().pressed {
             self.select_open = (self.previous_select != Some(r.id())).then_some(r.id());
         }
@@ -580,6 +585,7 @@ fn index_status(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
             .w(120)
             .outline()
             .disabled(u.busy)
+            .tab_stop(false) // Rebuilding requires a deliberate pointer click.
             .response(),
         Target::Reindex,
     );

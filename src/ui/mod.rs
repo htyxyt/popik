@@ -872,6 +872,12 @@ unsafe fn deliver(h: HWND) {
         (action, u.widgets.double)
     });
     if let Some(t) = action {
+        if !matches!(
+            t,
+            Target::Plan(..) | Target::Toggle(_) | Target::Behavior(_) | Target::Choice(..)
+        ) {
+            ui(|u| u.widgets.end_navigation());
+        }
         dispatch(h, t, double);
     }
 }
@@ -945,6 +951,29 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
             deliver(h);
             return true;
         }
+        // Keep Tab for pages and Enter for saving. F6 walks the CPUI tab
+        // order without intercepting native text or shortcut recording.
+        if k == VK_F6
+            && matches!(mods, 0 | MOD_SHIFT)
+            && ui(|u| {
+                let d = u.preferences.as_ref().unwrap();
+                d.recording.is_none()
+                    && d.form.is_none()
+                    && d.finder.is_none()
+                    && u.widgets.select_open.is_none()
+                    && (u.widgets.navigating || u.widgets.schedule_edit.is_none())
+            })
+        {
+            ui(|u| {
+                let w = &mut u.widgets;
+                w.navigating = true;
+                w.backward = mods == MOD_SHIFT;
+                w.schedule_edit = None;
+                w.key = Some(cpui::Key::Tab);
+            });
+            deliver(h);
+            return true;
+        }
         if ui(|u| u.widgets.schedule_edit.is_some()) {
             ui(|u| {
                 let numeric = u.widgets.schedule_edit.is_some_and(|i| {
@@ -962,6 +991,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                     VK_END if numeric => w.key = Some(cpui::Key::End),
                     VK_TAB if numeric => {
                         w.schedule_edit = None;
+                        w.navigating = false;
                         w.clear_focus = true;
                     }
                     VK_0..=VK_9 => w.digit = char::from_digit((k - VK_0) as u32, 10),
@@ -974,6 +1004,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                     VK_DOWN => w.key = Some(cpui::Key::Down),
                     VK_ESCAPE | VK_RETURN => {
                         w.schedule_edit = None;
+                        w.navigating = false;
                         w.clear_focus = true;
                     }
                     _ => {}
@@ -1001,6 +1032,16 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
             });
             deliver(h);
             return true;
+        }
+        if ui(|u| u.widgets.navigating) {
+            if k == VK_SPACE && mods == 0 {
+                ui(|u| u.widgets.key = Some(cpui::Key::Space));
+                deliver(h);
+                return true;
+            }
+            if !matches!(k, VK_SHIFT | VK_CONTROL | VK_MENU) {
+                ui(|u| u.widgets.end_navigation());
+            }
         }
         if ui(|u| u.draft().form.is_some()) {
             match k {
@@ -1328,7 +1369,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             actions::end(h, false);
             if ui(|u| u.preferences.is_some()) {
                 ui(|u| {
-                    u.widgets.clear_focus = u.widgets.schedule_edit.take().is_some();
+                    u.widgets.end_navigation();
+                    u.widgets.clear_focus |= u.widgets.schedule_edit.take().is_some();
                     if u.widgets.select_open.is_some() {
                         u.widgets.select_open = None;
                         u.widgets.key = Some(cpui::Key::Escape);
@@ -1402,7 +1444,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             }
             ui(|u| {
                 if let Some(d) = &mut u.preferences {
-                    u.widgets.clear_focus = u.widgets.schedule_edit.take().is_some();
+                    u.widgets.end_navigation();
+                    u.widgets.clear_focus |= u.widgets.schedule_edit.take().is_some();
                     if d.wheel(delta) {
                         SetTimer(h, SCROLL_SETTINGS, 15, None);
                     }
@@ -1430,10 +1473,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 InvalidateRect(h, &results, 0);
                 if selected != u.selected {
                     let star = RECT {
-                        left: px(l.width - 116),
-                        right: px(l.width - 76),
-                        top: px(12),
-                        bottom: px(55),
+                        left: px(l.width - STAR_INSET - TOOL_GAP),
+                        right: px(l.width - STAR_INSET + TOOL_WIDTH + TOOL_GAP),
+                        top: 0,
+                        bottom: px(HEAD),
                     };
                     InvalidateRect(h, &star, 0);
                 }
@@ -1511,7 +1554,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             let (x, y) = coords(l);
             // Establish widget bounds even on a click immediately after opening.
             UpdateWindow(h);
-            let t = ui(|u| u.hit(x, y));
+            let t = ui(|u| {
+                u.widgets.end_navigation();
+                u.hit(x, y)
+            });
             if matches!(t, Target::Move | Target::Resize | Target::Input) {
                 dispatch(h, t, false);
                 return 0;
@@ -1835,6 +1881,7 @@ unsafe fn run(config: std::path::PathBuf) {
             if !composing
                 && msg.lParam & (1 << 30) != 0
                 && (matches!(k, VK_RETURN | VK_ESCAPE)
+                    || (k == VK_SPACE && ui(|u| u.widgets.navigating))
                     || (ui(|u| u.preferences.is_none())
                         && ui(|u| {
                             u.shared

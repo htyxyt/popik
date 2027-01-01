@@ -25,7 +25,8 @@ pub const PANEL_RADIUS: i32 = 10;
 pub const GUTTER: i32 = 12;
 pub const ACTION_WIDTH: i32 = 96;
 pub const EDIT_INSET: i32 = 11;
-pub const EDIT_HEIGHT: i32 = 48 - 2 * EDIT_INSET;
+pub const FIELD_HEIGHT: i32 = 48;
+pub const EDIT_HEIGHT: i32 = FIELD_HEIGHT - 2 * EDIT_INSET;
 
 pub fn theme(base: Theme) -> Theme {
     Theme {

@@ -242,6 +242,8 @@ catalog! {
     EditEdges => "移到搜索词开头或末尾", "Start or end of query";
     OpenSelected => "打开所选项", "Open selected item";
     HideSearch => "收起主搜索", "Hide main search";
+    FocusControl => "切换控件焦点", "Move between controls";
+    ActivateControl => "操作聚焦的控件", "Activate focused control";
     SwitchPages => "切换设置页面", "Switch settings page";
     FixedMenu => "打开结果菜单（→ 需光标在末尾且无选区）", "Result menu (→ at end, no selection)";
     InSettings => "设置窗口内", "In settings";

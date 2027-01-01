@@ -1,5 +1,17 @@
 use crate::{search::Column, settings::Mode};
 pub const HEAD: i32 = 68;
+
+// Both the CPUI toolbar and the native edit reserve the same space,
+// including the star slot when the current result disappears.
+pub const TOOL_GAP: i32 = 8;
+pub const TOOL_WIDTH: i32 = 34;
+pub const SETTINGS_WIDTH: i32 = 36;
+pub const TOOL_PADDING: i32 = 16;
+pub const SEARCH_LEFT: i32 = 57;
+pub const STAR_INSET: i32 = TOOL_PADDING + SETTINGS_WIDTH + TOOL_GAP * 2 + 1 + TOOL_WIDTH;
+pub fn search_right_inset(pin: bool) -> i32 {
+    STAR_INSET + if pin { TOOL_GAP + TOOL_WIDTH + 14 } else { 16 }
+}
 pub const BAR: i32 = 34;
 pub const FOOT: i32 = 36;
 pub const ROW: i32 = 34;

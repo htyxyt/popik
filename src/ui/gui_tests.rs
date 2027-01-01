@@ -14,6 +14,10 @@ const PRESS: usize = 103;
 const EMPTY_DOWN: usize = 104;
 const BOUND_PICKER: usize = 105;
 const HEADER_HIT: usize = 106;
+const FOCUS_NAME: usize = 107;
+const BACKWARD: usize = 108;
+static IME_CHECKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const IME_BARRIER: usize = 109;
 const ORIGINAL: &str = r"D:\alpha\report.txt";
 thread_local! {
     static ACTIVATION: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
@@ -96,6 +100,23 @@ fn hotkey_param(mods: u32, vk: u16) -> isize {
 
 pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
     match cmd {
+        FOCUS_NAME => ui(|u| {
+            use crate::i18n::Msg;
+            let name = u.surface.as_ref().and_then(|s| s.accessible_focus());
+            match name.as_deref() {
+                Some(text) if text.contains(Msg::FindSettings.text()) => 1,
+                Some(text) if text == Msg::Language.text() => 2,
+                Some(text) if text == Msg::Save.text() => 3,
+                Some(text) if !text.is_empty() => 4,
+                _ => 0,
+            }
+        }),
+        BACKWARD => key(h, l as u16, MOD_SHIFT) as isize,
+        IME_BARRIER => {
+            // Queued after keydown, on the same thread as the native edit.
+            IME_CHECKED.store(COMPOSING.with(|c| c.get()), Ordering::Release);
+            1
+        }
         HEADER_HIT => ui(|u| {
             let (x, y) = coords(l);
             let (lx, ly) = u.logical_point(x, y);
@@ -1239,7 +1260,7 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         })
     };
     if !prefs && menu.is_none() {
-        SetViewportOrgEx(mem, px(57), px(19), null_mut());
+        SetViewportOrgEx(mem, px(SEARCH_LEFT), px(19), null_mut());
         SendMessageW(
             edit,
             WM_PRINTCLIENT,
@@ -1367,6 +1388,18 @@ unsafe fn scaled_window(h: HWND) {
             let mut e = RECT::default();
             assert_ne!(GetWindowRect(GetDlgItem(h, 1), &mut e), 0);
             assert_eq!(e.bottom - e.top, (32 * d as i32 + 48) / 96);
+            let w = get(6) as i32;
+            let pinned_layout = get(1) != 0;
+            let inset = if pinned_layout { 216 } else { 176 };
+            assert_eq!(
+                e.right - e.left,
+                ((w - inset) * d as i32 + 48) / 96,
+                "native edit width"
+            );
+            if pinned_layout {
+                assert_eq!(hit(w - 130, HEAD / 2), 1, "pin at {d}");
+                assert_eq!(hit(w - 72, HEAD / 2), 1, "right edge of star at {d}");
+            }
             assert_eq!(get(45), (21 * d as isize + 48) / 96);
         } else {
             assert_eq!(hit(43, 16), 2, "brand drag at {d}");
@@ -1424,6 +1457,16 @@ unsafe fn check_menu_position(h: HWND, edit: HWND, top: i32, height: i32) {
         menu.bottom,
         menu.left - origin.x
     );
+}
+
+// Exercise the message gate without injecting input into the user's desktop.
+unsafe fn composing_enter(h: HWND, field: HWND) {
+    IME_CHECKED.store(false, Ordering::Release);
+    SendMessageW(field, WM_IME_STARTCOMPOSITION, 0, 0);
+    PostMessageW(field, WM_KEYDOWN, VK_RETURN as usize, 1);
+    PostMessageW(h, INSPECT, IME_BARRIER, 0);
+    wait(|| IME_CHECKED.load(Ordering::Acquire));
+    SendMessageW(field, WM_IME_ENDCOMPOSITION, 0, 0);
 }
 
 unsafe fn arrows(h: HWND, edit: HWND) {
@@ -1651,6 +1694,9 @@ fn search_window() {
                 assert_eq!(get(49), 1);
                 snap(0);
                 scaled_window(h);
+                composing_enter(h, edit);
+                assert_ne!(IsWindowVisible(h), 0);
+                assert!(!in_menu(h));
                 // Exercise the contextual shortcut action with a local test result.
                 SetWindowTextW(edit, w!("实验"));
                 wait(|| get(8) == 0 && get(2) == 6);
@@ -1850,6 +1896,27 @@ fn search_window() {
                 wait(|| get(0) == 0);
                 click(get(6) as i32 - 36, 34);
                 assert_eq!(get(4), 1);
+                // Directional page shortcuts and control traversal are independent.
+                let press = |k: u16| {
+                    PostMessageW(h, WM_KEYDOWN, k as usize, 1);
+                };
+                press(VK_TAB);
+                wait(|| get(72) == Page::Behavior as isize);
+                SendMessageW(h, INSPECT, BACKWARD, VK_TAB as isize);
+                assert_eq!(get(72), Page::Layout as isize);
+                press(VK_F6);
+                wait(|| get(FOCUS_NAME) == 1);
+                SendMessageW(h, INSPECT, BACKWARD, VK_F6 as isize);
+                assert_eq!(get(FOCUS_NAME), 3, "reverse traversal reaches Save");
+                press(VK_F6);
+                wait(|| get(FOCUS_NAME) == 1);
+                press(VK_F6);
+                wait(|| get(FOCUS_NAME) == 2);
+                press(VK_SPACE);
+                wait(|| get(41) == 1);
+                press(VK_ESCAPE);
+                wait(|| get(41) == 0);
+                assert_eq!(get(72), Page::Layout as isize);
                 click(742, 180);
                 assert_eq!(get(76), 1, "click on the preview selects its card");
                 SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
@@ -1862,6 +1929,9 @@ fn search_window() {
                 assert_eq!(get(73), 1);
                 let find = GetDlgItem(h, 2);
                 SetWindowTextW(find, w!("排除"));
+                composing_enter(h, find);
+                assert_eq!(get(73), 1, "IME confirmation must not navigate");
+                assert_eq!(GetWindowTextLengthW(find), 2);
                 snap(36);
                 assert_eq!(get(45), px(render::settings_style::HEADING) as isize);
                 PostMessageW(find, WM_KEYDOWN, VK_RETURN as usize, 1);

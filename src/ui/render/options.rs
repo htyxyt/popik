@@ -364,6 +364,7 @@ fn sidebar(
 fn aim(ui: &mut View<'_>, ev: &mut Interaction) {
     let r = ui
         .button(Msg::Aim.text())
+        .tab_stop(false)
         .icon(Icon::Locate)
         .outline()
         .w(175)
@@ -488,7 +489,7 @@ fn find(
     gap(ui, FIND_Y - HEADER);
     ui.row()
         .w_fill()
-        .h(48)
+        .h(style::FIELD_HEIGHT)
         .rounded(style::RADIUS)
         .border(1, color(BLUE))
         .children(|_| {});
@@ -503,7 +504,7 @@ fn find(
         let list = ui
             .list(f.hits.len())
             .w(cpui::Sizing::FILL)
-            .h(frame.height - FIND_Y - 99 - frame.footer())
+            .h(frame.height - FIND_Y - style::FIELD_HEIGHT - 51 - frame.footer())
             .row_height(48)
             .show(|ui, i| {
                 let dest = f.hits[i];
