@@ -325,6 +325,8 @@ cargo rustc --release --locked --bin popik -- -C target-feature=+crt-static
 
 For distribution, run `.\scripts\package.ps1`. The script remaps local build paths and creates a portable folder and ZIP in `dist`. Use `-OutputDirectory` to select another output location.
 
+For a local preview, run `.\scripts\package.ps1 -PreviewTask DEMO-01` in a Git working tree. Replace `DEMO-01` with your task ID. The script keeps a separate counter for each task in `dist/.preview/` in that working tree. The ZIP name and Settings → About include the task ID, build number and short commit hash. The `-dirty` suffix indicates uncommitted changes. Previews keep the current three-part version.
+
 <details>
 <summary>Source layout</summary>
 

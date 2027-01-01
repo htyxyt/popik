@@ -5,6 +5,23 @@ use std::path::PathBuf;
 mod command;
 pub(super) use command::{form, from_result, program};
 
+const PREVIEW: &str = env!("POPIK_PREVIEW_LABEL");
+
+pub(super) fn version_title() -> &'static str {
+    use crate::i18n::Msg;
+    if PREVIEW.is_empty() {
+        Msg::Version.text()
+    } else {
+        Msg::PreviewVersion.text()
+    }
+}
+
+pub(super) const VERSION_DETAILS: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    env!("POPIK_PREVIEW_LABEL"),
+    "   ·   Windows x64"
+);
+
 pub(super) struct Form {
     pub index: Option<usize>,
     pub path: PathBuf,

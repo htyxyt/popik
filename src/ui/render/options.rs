@@ -350,7 +350,7 @@ fn sidebar(
                     } else if d.page != Page::About || d.finder.is_some() {
                         ui.text(format_args!(
                             "{}{}",
-                            Msg::Version.text(),
+                            crate::ui::preferences::version_title(),
                             env!("CARGO_PKG_VERSION")
                         ))
                         .text_size(style::META)

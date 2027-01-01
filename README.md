@@ -326,6 +326,8 @@ cargo rustc --release --locked --bin popik -- -C target-feature=+crt-static
 
 正式打包请运行 `.\scripts\package.ps1`。脚本会替换编译时的本机源码路径，在 `dist` 生成便携目录和 ZIP。可用 `-OutputDirectory` 指定其他输出目录。
 
+本地试用时，在 Git 工作树中运行 `.\scripts\package.ps1 -PreviewTask DEMO-01`，将 `DEMO-01` 换成任务编号。脚本按任务自动编号，保存在当前工作树的 `dist/.preview/` 下。压缩包名和“设置 → 关于”会标出任务、序号和提交号。有未提交的更改时会附加 `-dirty`。试用包沿用当前的三段版本号。
+
 <details>
 <summary>源码目录与职责</summary>
 

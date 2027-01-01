@@ -1,19 +1,16 @@
 //! Only a click on the fixed project URL hands off to the default browser.
 use super::*;
 use crate::ui::actions::PROJECT_URL;
+use crate::ui::preferences::{VERSION_DETAILS, version_title};
 
 pub(super) fn version(ui: &mut View<'_>) {
     ui.row().w_fill().gap(8).items_center().children(|ui| {
         ui.icon(Icon::Monitor)
             .size(16)
             .text_color(color(style::MUTED));
-        ui.text(format_args!(
-            "{}{}   ·   Windows x64",
-            Msg::Version.text(),
-            env!("CARGO_PKG_VERSION")
-        ))
-        .text_size(style::META)
-        .text_color(color(style::MUTED));
+        ui.text(format_args!("{}{VERSION_DETAILS}", version_title()))
+            .text_size(style::META)
+            .text_color(color(style::MUTED));
     });
 }
 

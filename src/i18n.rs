@@ -217,6 +217,7 @@ catalog! {
     RestoreRules => "重置规则", "Reset rules";
     CompanionOff => "已关闭，仍可预选下次启用时的布局", "Off. Choose a layout for next time.";
     Version => "版本  ", "Version  ";
+    PreviewVersion => "试用版  ", "Preview  ";
     NewCommand => "添加快捷指令", "Add command";
     EditCommand => "编辑快捷指令", "Edit command";
     CommandName => "指令名称", "Command name";
