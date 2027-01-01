@@ -26,9 +26,9 @@
 
 Popik 使用 Rust、[CPUI](https://github.com/DEEIX-AI/cpui) 和 Win32 开发，**单个 EXE 即可运行**。无需安装、管理员权限、系统服务或其他搜索引擎。搜索和索引都在本机完成，支持简体中文和英文，采用 [MITNC-1.0 许可](LICENSE)。
 
-Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [0.7.0 的 100 万条合成记录测试](#性能实测)中，唤起主窗口的中位耗时为 **2.40 ms**。
+Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [0.7.9 的 100 万条合成记录测试](#性能实测)中，唤起主窗口的中位耗时为 **2.58 ms**。
 
-**0.7.8 更新**　多核电脑可并行预读小目录，缩短小目录较多时的首次建库等待。修复重建后新文件偶尔不能及时搜到的问题，并在发布搜索结果和保存索引前合并已收到的目录移动和删除通知。[查看发布说明](https://github.com/htyxyt/popik/releases/tag/v0.7.8)
+**0.7.9 更新**　设置支持 F6 和 Shift+F6 在控件间移动。设置列表和分栏滚动更平滑，标题栏点击定位和键盘操作更准确，并减少鼠标在同一行内移动时的重复重绘。[查看发布说明](https://github.com/htyxyt/popik/releases/tag/v0.7.9)
 
 ## 快速上手
 
@@ -37,7 +37,7 @@ Windows x64 提供两种下载方式，任选其一。两者使用完全相同�
 | 下载 | 使用方法 |
 | --- | --- |
 | [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | 保存到可写目录，双击即可运行 |
-| [完整 ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.8/Popik-v0.7.8-win-x64.zip) | 解压后运行 `Popik.exe`，另含 `LICENSE` 和 `THIRD_PARTY_NOTICES.txt` |
+| [完整 ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.9/Popik-v0.7.9-win-x64.zip) | 解压后运行 `Popik.exe`，另含 `LICENSE` 和 `THIRD_PARTY_NOTICES.txt` |
 
 两份许可文本均已嵌入 EXE。点击 **设置 → 关于 → 查看许可** 即可离线阅读。也可以在程序目录打开 PowerShell，运行 `.\Popik.exe --licenses` 即可查看。这个命令不启动索引。
 
@@ -217,17 +217,18 @@ Windows x64 提供两种下载方式，任选其一。两者使用完全相同�
 
 ## 性能实测
 
-在 Windows x64 上，Popik **0.7.0** 使用 [100 万条合成记录](src/search/index.rs)，启用索引缓存。在隔离桌面依次运行 3 个 Release 测试进程，每个进程预热 2 轮、测量 30 轮。从发送窗口消息到应用完成绘制计时，不含显示器刷新。表中两列分别取 3 组中位数的中位数和 3 组 P95 的中位数。P95 表示约 95% 的样本在该时间内完成。
+在 Windows x64 上，用 [100 万条合成记录](src/search/index.rs)对 Popik **0.7.9** 进行实测，启用索引缓存。隔离桌面依次运行 3 个 Release 测试进程，每个进程预热 2 轮、测量 30 轮。表中分别取 3 个进程中位数和 P95 的中位数。P95 表示约 95% 的样本在该时间内完成。
 
 | 操作 | 命中数 | 中位数 | P95 |
 | --- | ---: | ---: | ---: |
-| 唤起主窗口 | — | 2.40 ms | 3.53 ms |
-| 输入 `sysj` | 100,000 | 31.18 ms | 35.36 ms |
-| 输入 `report 010` | 2,691 | 7.16 ms | 9.69 ms |
+| 唤起主窗口 | — | 2.58 ms | 4.18 ms |
+| 输入 `sysj` | 100,000 | 32.17 ms | 37.20 ms |
+| 输入 `report 010` | 2,691 | 6.86 ms | 8.12 ms |
+| 滚动搜索结果（单次滚轮消息） | 2,691 | 0.87 ms | 4.25 ms |
 
-每个进程在 2,691 条结果上连续滚动 120 次。从发送滚轮消息到绘制完成并刷新 GDI 命令队列，单次耗时中位数为 0.94 ms，P95 为 4.21 ms，不含显示器刷新。
+从发送窗口消息计时到应用完成绘制。每个进程另测 120 次滚轮消息，上下各 60 次，滚动计时包含刷新 GDI 命令队列。各项耗时均不含显示器刷新。
 
-窗口收起 1 秒后再空闲 10 秒，测试进程的私有工作集为 **54.66 MiB**，私有提交为 56.38 MiB，总工作集为 68.66 MiB。实际占用和耗时受目录数量、路径长度和后台更新等因素影响。
+窗口收起 1 秒后再空闲 10 秒，3 个进程的私有工作集中位数为 **54.05 MiB**，私有提交为 55.67 MiB，总工作集为 68.23 MiB。实际占用和耗时受目录数量、路径长度和后台更新影响。
 
 <details>
 <summary>历史数据 · 0.4.4 版真实索引测试</summary>
@@ -254,8 +255,11 @@ Windows x64 提供两种下载方式，任选其一。两者使用完全相同�
 ```powershell
 $env:POPIK_BENCH_INDEX = "1m"
 $env:POPIK_BENCH_CACHE = "1"
-$env:POPIK_BENCH_IDLE_SECS = "60"
-cargo test --release --locked --bin popik desktop_latency -- --ignored --nocapture
+$env:POPIK_BENCH_IDLE_SECS = "10"
+foreach ($run in 1..3) {
+    cargo test --release --locked --bin popik desktop_latency -- --ignored --nocapture --test-threads=1
+    if ($LASTEXITCODE) { throw "Benchmark run $run failed" }
+}
 cargo test --release --locked --bin popik refresh_latency -- --ignored --nocapture
 cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --nocapture
 ```

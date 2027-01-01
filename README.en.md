@@ -26,9 +26,9 @@
 
 Built with Rust, [CPUI](https://github.com/DEEIX-AI/cpui) and Win32, Popik runs from a **single EXE** on a standard Windows account. No installer, elevation, system service or separate search engine is required. Search and indexing work offline. The interface supports English and Simplified Chinese. [MITNC-1.0 license](LICENSE).
 
-Popik supports [13 file managers](FILE_MANAGERS.md). In a [0.7.0 test with one million synthetic entries](#performance), main search opened in **2.40 ms** at the median.
+Popik supports [13 file managers](FILE_MANAGERS.md). In a [0.7.9 test with one million synthetic records](#performance), main search opened in **2.58 ms** at the median.
 
-**New in 0.7.8**　Popik prefetches small directories in parallel on multicore PCs to speed up indexing when there are many small folders. This release fixes delayed discovery of new files after a rebuild and applies pending directory moves and deletions before publishing rebuilt results and saving the index. [Read the release notes](https://github.com/htyxyt/popik/releases/tag/v0.7.8)
+**New in 0.7.9**　Use F6 and Shift+F6 to move between Settings controls. Lists and columns in Settings scroll more smoothly, with more accurate title-bar hit testing and keyboard actions. Moving the pointer within the same row also triggers fewer repaints. [Read the release notes](https://github.com/htyxyt/popik/releases/tag/v0.7.9)
 
 ## Quick start
 
@@ -37,7 +37,7 @@ Choose either download for Windows x64. Both contain the same executable.
 | Download | How to use it |
 | --- | --- |
 | [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | Save it in a writable folder and double-click to run |
-| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.8/Popik-v0.7.8-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
+| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.9/Popik-v0.7.9-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
 
 Both license texts are embedded in the EXE. To read them offline, select **Settings → About → View licenses**. You can also run `.\Popik.exe --licenses` in PowerShell from the program folder to read them without starting the indexer. Change the interface language in the Settings sidebar.
 
@@ -216,17 +216,18 @@ Press `Esc` in the companion search box or the Open or Save As dialog to cancel 
 
 ## Performance
 
-On Windows x64, Popik **0.7.0** used [one million synthetic records](src/search/index.rs) with caching enabled. Each of three Release test processes ran twice to warm up, then measured 30 iterations on an isolated desktop. The table shows the median of the three per-process medians and the median of the three P95 values. Timing runs from sending the window message until Popik finishes painting, excluding display refresh. P95 is the 95th percentile.
+Popik **0.7.9** was measured on Windows x64 with [one million synthetic records](src/search/index.rs) and index caching enabled. Each of three Release test processes ran 2 warm-up iterations and 30 measured iterations on an isolated desktop. The table reports the medians of the three per-process medians and P95 values. P95 is the 95th percentile.
 
 | Operation | Results | Median | P95 |
 | --- | ---: | ---: | ---: |
-| Show main search | — | 2.40 ms | 3.53 ms |
-| Type `sysj` | 100,000 | 31.18 ms | 35.36 ms |
-| Type `report 010` | 2,691 | 7.16 ms | 9.69 ms |
+| Show main search | — | 2.58 ms | 4.18 ms |
+| Type `sysj` | 100,000 | 32.17 ms | 37.20 ms |
+| Type `report 010` | 2,691 | 6.86 ms | 8.12 ms |
+| Scroll search results (one wheel event) | 2,691 | 0.87 ms | 4.25 ms |
 
-Each process sent 120 wheel events through the list of 2,691 results. The median time per event was 0.94 ms and P95 was 4.21 ms, including painting and flushing GDI commands. These timings exclude display refresh.
+Timings run from the window message until Popik finishes painting. Each process also measured 120 wheel events, 60 in each direction, including the GDI flush. Display refresh is outside the measurement.
 
-After the window was hidden for one second and then idle for 10 seconds, the test process had a **54.66 MiB** private working set, 56.38 MiB of private committed memory and a 68.66 MiB total working set. Real paths, directory counts and background updates can change these results.
+After hiding the window for 1 second and then idling for 10 seconds, the median private working set was **54.05 MiB**, private committed memory was 55.67 MiB, and total working set was 68.23 MiB. Directory counts, path lengths and background updates can affect memory and latency.
 
 <details>
 <summary>Earlier measurement with a real index (0.4.4)</summary>
@@ -253,8 +254,11 @@ See [window tests](src/ui/gui_tests.rs), [cache and typing tests](src/search/ben
 ```powershell
 $env:POPIK_BENCH_INDEX = "1m"
 $env:POPIK_BENCH_CACHE = "1"
-$env:POPIK_BENCH_IDLE_SECS = "60"
-cargo test --release --locked --bin popik desktop_latency -- --ignored --nocapture
+$env:POPIK_BENCH_IDLE_SECS = "10"
+foreach ($run in 1..3) {
+    cargo test --release --locked --bin popik desktop_latency -- --ignored --nocapture --test-threads=1
+    if ($LASTEXITCODE) { throw "Benchmark run $run failed" }
+}
 cargo test --release --locked --bin popik refresh_latency -- --ignored --nocapture
 cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --nocapture
 ```
