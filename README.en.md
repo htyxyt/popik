@@ -28,7 +28,7 @@ Built with Rust, [CPUI](https://github.com/DEEIX-AI/cpui) and Win32, Popik runs 
 
 Popik supports [13 file managers](FILE_MANAGERS.md). In a [0.7.9 test with one million synthetic records](#performance), main search opened in **2.58 ms** at the median.
 
-**New in 0.7.9**　Use F6 and Shift+F6 to move between Settings controls. Lists and columns in Settings scroll more smoothly, with more accurate title-bar hit testing and keyboard actions. Moving the pointer within the same row also triggers fewer repaints. [Read the release notes](https://github.com/htyxyt/popik/releases/tag/v0.7.9)
+**New in 0.8.0**　Main and companion search now have clickable category filters. Type a query, then click a category such as Images or Code to narrow the results. Click All to clear the category filter or hide the bar under Settings → Window options. [Read the release notes](https://github.com/htyxyt/popik/releases/tag/v0.8.0)
 
 ## Quick start
 
@@ -37,7 +37,7 @@ Choose either download for Windows x64. Both contain the same executable.
 | Download | How to use it |
 | --- | --- |
 | [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | Save it in a writable folder and double-click to run |
-| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.9/Popik-v0.7.9-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
+| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.8.0/Popik-v0.8.0-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
 
 Both license texts are embedded in the EXE. To read them offline, select **Settings → About → View licenses**. You can also run `.\Popik.exe --licenses` in PowerShell from the program folder to read them without starting the indexer. Change the interface language in the Settings sidebar.
 
