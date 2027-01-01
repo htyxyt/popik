@@ -28,7 +28,7 @@ Popik 使用 Rust、[CPUI](https://github.com/DEEIX-AI/cpui) 和 Win32 开发，
 
 Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [0.7.0 的 100 万条合成记录测试](#性能实测)中，唤起主窗口的中位耗时为 **2.40 ms**。
 
-**0.7.7 更新**　设置支持跨页查找，可从搜索结果或应用窗口添加快捷指令。改进了结果刷新时的选择保护，并修复手动切换目录后被迟到的自动跳转覆盖的问题。[查看发布说明](https://github.com/htyxyt/popik/releases/tag/v0.7.7)
+**0.7.8 更新**　多核电脑可并行预读小目录，缩短小目录较多时的首次建库等待。修复重建后新文件偶尔不能及时搜到的问题，并在发布搜索结果和保存索引前合并已收到的目录移动和删除通知。[查看发布说明](https://github.com/htyxyt/popik/releases/tag/v0.7.8)
 
 ## 快速上手
 
@@ -37,7 +37,7 @@ Windows x64 提供两种下载方式，任选其一。两者使用完全相同�
 | 下载 | 使用方法 |
 | --- | --- |
 | [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | 保存到可写目录，双击即可运行 |
-| [完整 ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.7/Popik-v0.7.7-win-x64.zip) | 解压后运行 `Popik.exe`，另含 `LICENSE` 和 `THIRD_PARTY_NOTICES.txt` |
+| [完整 ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.8/Popik-v0.7.8-win-x64.zip) | 解压后运行 `Popik.exe`，另含 `LICENSE` 和 `THIRD_PARTY_NOTICES.txt` |
 
 两份许可文本均已嵌入 EXE。点击 **设置 → 关于 → 查看许可** 即可离线阅读。也可以在程序目录打开 PowerShell，运行 `.\Popik.exe --licenses` 即可查看。这个命令不启动索引。
 
