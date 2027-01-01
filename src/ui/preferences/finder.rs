@@ -61,7 +61,7 @@ impl Finder {
                         p,
                         Msg::Version.text().trim(),
                         Location::Page,
-                        concat!(env!("CARGO_PKG_VERSION"), " Windows x64"),
+                        &format!("{}{VERSION_DETAILS}", version_title()),
                     );
                     add(
                         p,
@@ -315,6 +315,8 @@ fn lookup_only_navigates() {
         ("MITNC", Page::About),
         ("第三方声明", Page::About),
         ("版本", Page::About),
+        (env!("CARGO_PKG_VERSION"), Page::About),
+        ("Windows x64", Page::About),
         ("最小", Page::Results),
         ("路径优先级", Page::Results),
     ] {
@@ -324,6 +326,14 @@ fn lookup_only_navigates() {
             assert!(d.excluding)
         }
         assert_eq!(d.data, before);
+    }
+    if !PREVIEW.is_empty() {
+        for query in ["试用版", PREVIEW] {
+            assert_eq!(
+                Finder::search(query, &before.keys).hits[0].page,
+                Page::About
+            );
+        }
     }
     let mut custom = before.keys;
     custom
@@ -361,6 +371,12 @@ fn lookup_only_navigates() {
     }
     assert_eq!(Finder::search("", &before.keys).hits.len(), TABS.len());
     crate::i18n::set(crate::i18n::Language::En);
+    if !PREVIEW.is_empty() {
+        assert_eq!(
+            Finder::search("Preview", &before.keys).hits[0].page,
+            Page::About
+        );
+    }
     assert!(
         Finder::search("Jump exceptions", &before.keys)
             .hits
