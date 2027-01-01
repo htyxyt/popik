@@ -2,8 +2,13 @@
 //! a single selection model, shared with asynchronous search and the picker.
 use super::*;
 
+mod cache;
+pub(in crate::ui) use cache::VisibleRows;
+
 pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
     let l = u.layout;
+    let mut rows = std::mem::take(&mut ev.rows);
+    rows.prepare(&u.query.term, l.rows);
     ui.column()
         .w_fill()
         .h_fill()
@@ -38,7 +43,7 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
                         let on = if u.home() {
                             !u.shelf.groups.windows(u.selected)
                         } else {
-                            u.starred(&hit)
+                            rows.starred(u, &hit)
                         };
                         let b = ui
                             .button(Msg::Favorites.text())
@@ -159,7 +164,8 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
                     .w(cpui::Sizing::FILL)
                     .h(l.rows as i32 * l.row)
                     .scrollbar(cpui::Scrollbar::Auto)
-                    .show(|ui, row| result(ui, u, ev, row));
+                    .show(|ui, row| result(ui, u, ev, &mut rows, row));
+                ev.list_track(ui, &list);
                 if ev.scroll_drag {
                     ev.offset = Some(ui.top_row(&list).0);
                 } else {
@@ -169,9 +175,10 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
             }
             footer(ui, u);
         });
+    ev.rows = rows;
 }
 
-fn result(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction, row: usize) {
+fn result(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction, rows: &mut VisibleRows, row: usize) {
     let l = u.layout;
     let Some(i) = u.item(row) else {
         let g = u.shelf.groups;
@@ -195,9 +202,13 @@ fn result(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction, row: usize) {
     };
     let Some(hit) = u.hits.get(i) else { return };
     let selected = !u.selection_lost && i == u.selected;
-    let title = hit.title();
-    let directory = hit.parent();
-    let path = directory.to_string_lossy();
+    let data = rows.get(
+        i,
+        hit,
+        l.files && l.cols()[2].1 < l.cols()[2].2 && !u.home(),
+    );
+    let title = &data.title;
+    let path = &data.path;
     let fg = if selected { 0x224d74 } else { INK };
     ui.row()
         .h(l.row)
@@ -217,24 +228,20 @@ fn result(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction, row: usize) {
                 .bg(color(if selected { SOFT } else { WHITE }))
                 .hover(|s| s.bg(color(if selected { SOFT } else { TINT })))
                 .children_with_response(|ui| {
-                    let (icon, c) = file_icon(&hit);
+                    let (icon, c) = data.icon;
                     ui.row().w(34).items_center().children(|ui| {
                         ui.icon(icon).size(21).text_color(color(c));
                     });
-                    if hit.kind() == Kind::Command {
+                    if data.hit.kind() == Kind::Command {
                         ui.column().gap(1).w_fill().children(|ui| {
-                            ui.text(&title).font_semibold().w_fill().truncate();
+                            ui.text(title).font_semibold().w_fill().truncate();
                             if !l.files {
-                                ui.text(hit.path().to_string_lossy())
-                                    .text_size(12.5)
-                                    .muted()
-                                    .w_fill()
-                                    .truncate();
+                                ui.text(path).text_size(12.5).muted().w_fill().truncate();
                             }
                         });
                         ui.badge(Msg::Commands.text());
                     } else if u.home() {
-                        ui.text(&title)
+                        ui.text(title)
                             .text_color(color(fg))
                             .w(if l.width >= 520 {
                                 l.width * 42 / 100 - 55
@@ -243,7 +250,7 @@ fn result(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction, row: usize) {
                             })
                             .truncate();
                         if l.width >= 520 {
-                            ui.text(&path).muted().text_size(12.5).truncate().w_fill();
+                            ui.text(path).muted().text_size(12.5).truncate().w_fill();
                         }
                         ui.badge(if u.shelf.groups.windows(i) {
                             "Windows"
@@ -255,18 +262,14 @@ fn result(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction, row: usize) {
                         ui.row()
                             .w(cols[0].2 - 50)
                             .pr(12)
-                            .children(|ui| matched(ui, &u.query.term, &title, false, 14., fg));
+                            .children(|ui| matched(ui, title, &data.name_spans, 14., fg));
                         ui.row()
                             .w_fill()
                             .pr(12)
-                            .children(|ui| matched(ui, &u.query.term, &path, true, 12.5, SUB));
-                        if cols[2].1 < cols[2].2 {
-                            ui.text(date(hit.modified()))
-                                .w(154)
-                                .text_size(12.5)
-                                .muted()
-                                .truncate();
-                            ui.text(size(hit.size()))
+                            .children(|ui| matched(ui, path, &data.path_spans, 12.5, SUB));
+                        if let Some((date, size)) = &data.details {
+                            ui.text(date).w(154).text_size(12.5).muted().truncate();
+                            ui.text(size)
                                 .w(82)
                                 .text_size(12.5)
                                 .muted()
@@ -275,8 +278,8 @@ fn result(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction, row: usize) {
                         }
                     } else {
                         ui.column().gap(2).w_fill().pr(8).children(|ui| {
-                            matched(ui, &u.query.term, &title, false, 16., fg);
-                            matched(ui, &u.query.term, &path, true, 12.5, SUB);
+                            matched(ui, title, &data.name_spans, 16., fg);
+                            matched(ui, path, &data.path_spans, 12.5, SUB);
                         });
                         if selected || u.hover == Target::Row(i) {
                             let msg = if u.dock.is_some() {
@@ -295,11 +298,10 @@ fn result(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction, row: usize) {
         });
 }
 
-fn matched(ui: &mut View<'_>, query: &str, s: &str, path: bool, size: f32, fg: u32) {
-    let ranges = crate::search::highlights(query, s, path);
+fn matched(ui: &mut View<'_>, s: &str, ranges: &[(usize, usize)], size: f32, fg: u32) {
     ui.rich_text::<()>(|runs| {
         let mut pos = 0;
-        for (start, end) in ranges {
+        for &(start, end) in ranges {
             if start > pos {
                 runs.text(&s[pos..start]);
                 pos = start;
@@ -328,8 +330,8 @@ fn file_icon(hit: &Hit) -> (Icon, u32) {
     if hit.kind() == Kind::Application {
         return (Icon::FileBinary, 0x6b63d9);
     }
-    match hit
-        .path()
+    let name = hit.name();
+    match std::path::Path::new(name.as_ref())
         .extension()
         .unwrap_or_default()
         .to_string_lossy()

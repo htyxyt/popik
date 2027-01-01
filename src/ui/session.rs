@@ -92,11 +92,13 @@ impl Ui {
         }
     }
 
-    pub(super) fn receive(&mut self) {
+    pub(super) fn receive(&mut self) -> bool {
+        let mut changed = false;
         while let Ok(r) = self.search.rx.try_recv() {
             if !self.search.current(&r) {
                 continue;
             }
+            changed = true;
             self.count = r.count;
             self.index = r.index;
             if let Some(d) = self.preferences.as_mut()
@@ -116,6 +118,7 @@ impl Ui {
                 self.replace_hits(hits);
             }
         }
+        changed
     }
 
     pub(super) fn replace_hits(&mut self, hits: search::Hits) {

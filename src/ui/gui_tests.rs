@@ -19,6 +19,8 @@ const BACKWARD: usize = 108;
 static IME_CHECKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const IME_BARRIER: usize = 109;
 const NEXT_CONTROL: usize = 110;
+const EDIT_LAYOUT: usize = 111;
+const HOVER_PAINT: usize = 112;
 const ORIGINAL: &str = r"D:\alpha\report.txt";
 thread_local! {
     static ACTIVATION: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
@@ -372,6 +374,25 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
                 ui(|u| u.draft().data.keys.bindings[keys::JUMP] = previous);
             }
             rejected as isize
+        }
+        EDIT_LAYOUT => {
+            let edit = ui(|u| u.edit);
+            UpdateWindow(edit);
+            scale::controls();
+            (GetUpdateRect(edit, null_mut(), 0) == 0) as isize
+        }
+        HOVER_PAINT => {
+            let move_to = |x, y| SendMessageW(h, WM_MOUSEMOVE, 0, ((px(y) << 16) | px(x)) as isize);
+            let y = HEAD + ITEM / 2;
+            move_to(180, y);
+            UpdateWindow(h);
+            move_to(181, y);
+            let quiet = GetUpdateRect(h, null_mut(), 0) == 0;
+            move_to(181, y + ITEM);
+            let changed = GetUpdateRect(h, null_mut(), 0) != 0;
+            SendMessageW(h, WM_MOUSELEAVE, 0, 0);
+            UpdateWindow(h);
+            (quiet && changed) as isize
         }
         51 => check_scroll_frames(h) as isize,
         99 => check_menu_scroll(h) as isize,
@@ -1955,6 +1976,8 @@ fn search_window() {
                 PostMessageW(edit, WM_KEYDOWN, VK_HOME as usize, 1);
                 wait(|| get(14) == 0 && get(3) == 0);
                 check_menu_position(h, edit, HEAD, ITEM);
+                assert_eq!(get(EDIT_LAYOUT), 1, "unchanged native edit stays valid");
+                assert_eq!(get(HOVER_PAINT), 1, "only changing hover needs paint");
                 assert_eq!(get(51), 1, "results scroll repaint");
                 SendMessageW(h, WM_MOUSEWHEEL, (-120i32 << 16) as usize, 0);
                 assert!(get(3) > 0);

@@ -393,77 +393,105 @@ impl<'a> Expr<'a> {
     }
 }
 
-// Map folded, full-pinyin and initial matches to the source UTF-8 byte ranges.
-// Only visible rows call this function. Exclusions never paint a match.
-pub(crate) fn highlights(query: &str, text: &str, path: bool) -> Vec<(usize, usize)> {
-    use pinyin::ToPinyin;
-    let normalized = normalize(query);
-    let expr = Expr::parse(&normalized);
-    let mut terms = Vec::new();
-    fn collect<'a>(e: &'a Expr, negative: bool, path: bool, out: &mut Vec<(&'a str, bool)>) {
-        match e {
-            Expr::Not(x) => collect(x, !negative, path, out),
-            Expr::All(v) | Expr::Any(v) => {
-                for x in v {
-                    collect(x, negative, path, out)
+// The parser borrows its normalized input. Own just the display terms so
+// the same query can highlight any number of rows, including later frames.
+#[derive(Default)]
+pub(crate) struct Highlights {
+    terms: [Vec<(String, bool)>; 2],
+}
+
+impl Highlights {
+    pub(crate) fn new(query: &str) -> Self {
+        let normalized = normalize(query);
+        let expr = Expr::parse(&normalized);
+        fn collect<'a>(e: &'a Expr, negative: bool, path: bool, out: &mut Vec<(&'a str, bool)>) {
+            match e {
+                Expr::Not(x) => collect(x, !negative, path, out),
+                Expr::All(v) | Expr::Any(v) => {
+                    for x in v {
+                        collect(x, negative, path, out)
+                    }
                 }
-            }
-            _ if negative => (),
-            Expr::Full(s) => {
-                if let Some((base, tail)) = s.rsplit_once('\\') {
-                    out.push((if path { base } else { tail }, false))
+                _ if negative => (),
+                Expr::Full(s) => {
+                    if let Some((base, tail)) = s.rsplit_once('\\') {
+                        out.push((if path { base } else { tail }, false))
+                    }
                 }
+                Expr::Parent(p) if path => out.push((p, false)),
+                _ if path => (),
+                Expr::Plain(v) => out.extend(v.iter().map(|s| (*s, true))),
+                Expr::Word(w) => out.push((w, true)),
+                Expr::Literal(w) => out.push((w, false)),
+                Expr::Extension(w) => out.extend(w.split([',', ';']).map(|s| (s, false))),
+                _ => (),
             }
-            Expr::Parent(p) if path => out.push((p, false)),
-            _ if path => (),
-            Expr::Plain(v) => out.extend(v.iter().map(|s| (*s, true))),
-            Expr::Word(w) => out.push((w, true)),
-            Expr::Literal(w) => out.push((w, false)),
-            Expr::Extension(w) => out.extend(w.split([',', ';']).map(|s| (s, false))),
-            _ => (),
         }
-    }
-    collect(&expr, false, path, &mut terms);
-    if terms.is_empty() {
-        return vec![];
-    }
-    let mut spans = Vec::new();
-    for mode in 0..=2 {
-        if mode > 0 && (path || text.is_ascii() || terms.is_empty()) {
-            break;
-        }
-        let mut plain = String::new();
-        let mut map = Vec::new();
-        for (pos, orig) in text.char_indices() {
-            let start = plain.len();
-            for c in narrow(orig).to_lowercase() {
-                if mode > 0
-                    && let Some(p) = c.to_pinyin()
-                {
-                    let syllable = p.plain();
-                    plain.push_str(if mode == 1 { syllable } else { &syllable[..1] });
-                } else {
-                    plain.push(c)
-                }
-            }
-            let end = pos + orig.len_utf8();
-            map.extend(std::iter::repeat_n((pos, end), plain.len() - start));
-        }
-        terms.retain(|&(term, phonetic)| {
-            if term.is_empty() || mode > 0 && !phonetic {
-                return false;
-            }
-            let mut missing = true;
-            for (offset, s) in plain.match_indices(term) {
-                spans.push((map[offset].0, map[offset + s.len() - 1].1));
-                missing = false;
-            }
-            missing
+        let terms = [false, true].map(|path| {
+            let mut terms = Vec::new();
+            collect(&expr, false, path, &mut terms);
+            terms
+                .into_iter()
+                .map(|(word, phonetic)| (word.to_owned(), phonetic))
+                .collect()
         });
+        Self { terms }
     }
-    spans.sort_unstable();
-    spans.dedup();
-    spans
+
+    // Match ranges are byte offsets into this exact spelling. Remove terms
+    // matched literally before trying full pinyin and initials for this row.
+    pub(crate) fn spans(&self, text: &str, path: bool) -> Vec<(usize, usize)> {
+        use pinyin::ToPinyin;
+        let mut terms: Vec<_> = self.terms[path as usize]
+            .iter()
+            .map(|(word, phonetic)| (word.as_str(), *phonetic))
+            .collect();
+        if terms.is_empty() {
+            return vec![];
+        }
+        let mut spans = Vec::new();
+        for mode in 0..=2 {
+            if mode > 0 && (path || text.is_ascii() || terms.is_empty()) {
+                break;
+            }
+            let mut plain = String::new();
+            let mut map = Vec::new();
+            for (pos, orig) in text.char_indices() {
+                let start = plain.len();
+                for c in narrow(orig).to_lowercase() {
+                    if mode > 0
+                        && let Some(p) = c.to_pinyin()
+                    {
+                        let syllable = p.plain();
+                        plain.push_str(if mode == 1 { syllable } else { &syllable[..1] });
+                    } else {
+                        plain.push(c)
+                    }
+                }
+                let end = pos + orig.len_utf8();
+                map.extend(std::iter::repeat_n((pos, end), plain.len() - start));
+            }
+            terms.retain(|&(term, phonetic)| {
+                if term.is_empty() || mode > 0 && !phonetic {
+                    return false;
+                }
+                let mut missing = true;
+                for (offset, s) in plain.match_indices(term) {
+                    spans.push((map[offset].0, map[offset + s.len() - 1].1));
+                    missing = false;
+                }
+                missing
+            });
+        }
+        spans.sort_unstable();
+        spans.dedup();
+        spans
+    }
+}
+
+#[cfg(test)]
+pub(super) fn highlights(query: &str, text: &str, path: bool) -> Vec<(usize, usize)> {
+    Highlights::new(query).spans(text, path)
 }
 
 #[test]

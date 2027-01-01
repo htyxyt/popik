@@ -192,7 +192,7 @@ fn zone(ui: &mut View<'_>, d: &Draft, m: &ResultMenu, p: Placement, ev: &mut Int
     target(ui, &r, p, end, ev, true);
 }
 pub(super) fn show(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
-    let m = d.menu();
+    let m = d.display.menu.get_or_init(|| d.menu());
     ui.row()
         .w_fill()
         .h(d.frame.height - HEADER - d.frame.footer() - 1 - if d.error.is_some() { 30 } else { 0 })
@@ -204,15 +204,15 @@ pub(super) fn show(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 .h_fill()
                 .gap(style::GUTTER)
                 .children(|ui| {
-                    zone(ui, d, &m, Placement::Top, ev);
-                    zone(ui, d, &m, Placement::List, ev);
+                    zone(ui, d, m, Placement::Top, ev);
+                    zone(ui, d, m, Placement::List, ev);
                 });
             ui.column()
                 .w_fill()
                 .h_fill()
                 .gap(style::GUTTER)
                 .children(|ui| {
-                    zone(ui, d, &m, Placement::More, ev);
+                    zone(ui, d, m, Placement::More, ev);
                     ui.row().w_fill().gap(8).h(32).children(|ui| {
                         for (dir, label, icon) in [
                             (false, Msg::SampleFile, Icon::FileText),

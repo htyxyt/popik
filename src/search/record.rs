@@ -569,8 +569,7 @@ impl Hit {
         Arc::get_mut(&mut hit.block).unwrap().custom = Some((title, kind, path.to_owned()));
         hit
     }
-    #[cfg(test)]
-    pub(super) fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         self.slot == other.slot && Arc::ptr_eq(&self.block, &other.block)
     }
 }

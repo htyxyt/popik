@@ -189,9 +189,6 @@ impl Layout {
             return Target::Input;
         }
         if y >= self.top && y < self.top + self.row * self.rows as i32 && self.rows > 0 {
-            if x > self.width - 14 && count > self.rows {
-                return Target::Scroll;
-            }
             let i = offset + ((y - self.top) / self.row) as usize;
             if i < count {
                 return Target::Row(i);

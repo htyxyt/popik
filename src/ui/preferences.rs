@@ -1,7 +1,7 @@
 use super::*;
 use crate::search::priority::Level;
 use crate::settings::Settings;
-use std::path::PathBuf;
+use std::{cell::OnceCell, path::PathBuf};
 mod command;
 pub(super) use command::{form, from_result, program};
 
@@ -37,8 +37,24 @@ pub(super) struct Glide {
     end: Instant,
 }
 
+// Derived view data is valid across hover, drag and scroll frames. Editing
+// the draft or receiving new Shell samples drops it. Never use it to authorize
+// actions such as scanning a folder or saving settings.
+#[derive(Default)]
+pub(super) struct DisplayData {
+    status: OnceCell<Status>,
+    pub menu: OnceCell<settings::ResultMenu>,
+    pub favorites: OnceCell<Vec<usize>>,
+}
+pub(super) struct Status {
+    pub changed: [bool; TABS.len()],
+    pub same_index: bool,
+    pub language_changed: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Draft {
+    pub display: DisplayData,
     pub data: Settings,
     // Presentation order only. Keep the stored rules untouched when navigating.
     pub priority_order: Vec<usize>,
@@ -64,6 +80,21 @@ pub(super) struct Draft {
 pub(super) mod finder;
 
 impl Draft {
+    pub fn status(&self, shared: &settings::Shared) -> &Status {
+        self.display.status.get_or_init(|| {
+            let saved = shared.read().unwrap();
+            Status {
+                changed: TABS.map(|(page, _, _)| self.changed(page, &saved)),
+                same_index: self.data.same_index(&saved),
+                language_changed: self.data.language != saved.language,
+            }
+        })
+    }
+    pub fn favorite_rows(&self) -> &[usize] {
+        self.display
+            .favorites
+            .get_or_init(|| self.favorites().map(|(i, _)| i).collect())
+    }
     pub fn changed(&self, page: Page, saved: &Settings) -> bool {
         let data = &self.data;
         match page {
@@ -101,6 +132,7 @@ impl Draft {
     }
 
     fn add_commands(&mut self, entries: Vec<settings::MenuCommand>) {
+        self.display = Default::default();
         for entry in entries {
             if let settings::MenuCommand::Windows { verb, .. } = &entry
                 && !self
@@ -147,9 +179,12 @@ impl Draft {
         self.page == Page::Folders && !self.excluding && i < self.count()
     }
     pub fn can_scan(&self, i: usize, busy: bool, saved: &Settings) -> bool {
+        self.scan_enabled(i, busy, self.data.same_index(saved))
+    }
+    pub fn scan_enabled(&self, i: usize, busy: bool, same_index: bool) -> bool {
         !busy
             && self.included(i)
-            && self.data.same_index(saved)
+            && same_index
             && !self
                 .data
                 .disabled_roots
@@ -296,6 +331,7 @@ impl Draft {
         self.step(0);
     }
     pub fn action(&mut self, t: Target) {
+        self.display = Default::default();
         self.glide = None;
         if matches!(t, Target::Excluded(_) | Target::FavoriteFiles(_)) {
             self.scroll_y = 0;
@@ -432,6 +468,7 @@ impl Draft {
         }
     }
     pub fn add(&mut self, path: PathBuf) -> Result<(), &'static str> {
+        self.display = Default::default();
         if self.page == Page::Exceptions {
             if !Settings::executable(&path) {
                 return Err(crate::i18n::Msg::AimError.text());
@@ -480,7 +517,11 @@ impl Draft {
 
 impl Ui {
     pub fn draft(&mut self) -> &mut Draft {
-        self.preferences.as_mut().expect("preferences open")
+        let d = self.preferences.as_mut().expect("preferences open");
+        // Direct edits (recorded shortcuts, command forms, search cutoff)
+        // also enter here, outside Draft::action.
+        d.display = Default::default();
+        d
     }
 }
 
@@ -874,6 +915,24 @@ pub(super) unsafe fn commands_ready(h: HWND) {
             InvalidateRect(h, null_mut(), 0);
         }
     });
+}
+
+#[test]
+fn rendered_settings_refresh_after_edits() {
+    let mut d = Draft::default();
+    let shared = settings::Shared::default();
+    d.action(Target::Tab(Page::Favorites));
+    assert!(d.favorite_rows().is_empty());
+    assert!(!d.status(&shared).changed[Page::Favorites as usize]);
+    d.add(r"C:\Sample".into()).unwrap();
+    assert_eq!(d.favorite_rows(), [0]);
+    assert!(d.status(&shared).changed[Page::Favorites as usize]);
+    d.action(Target::FavoriteFiles(true));
+    assert!(d.favorite_rows().is_empty());
+    d.action(Target::FavoriteFiles(false));
+    d.action(Target::Remove(0));
+    assert!(d.favorite_rows().is_empty());
+    assert!(!d.status(&shared).changed[Page::Favorites as usize]);
 }
 
 #[test]

@@ -9,6 +9,7 @@ use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
 // the UI borrow: a native file picker or menu can run a nested message loop.
 #[derive(Default)]
 pub(in crate::ui) struct Interaction {
+    pub(in crate::ui) rows: super::search_view::VisibleRows,
     pub pressed_hit: Option<crate::search::Hit>,
     pub right_hit: Option<crate::search::Hit>,
     pub pointer: Option<(f32, f32)>,
@@ -31,17 +32,66 @@ pub(in crate::ui) struct Interaction {
     pub previous_select: Option<cpui::Id>,
     pub reveal_match: bool,
     pub scan_hover: Option<usize>,
-    pub wheel: f32,
+    wheel: f32,
     wheel_at: Option<std::time::Instant>,
     precise: bool,
     pub action: Option<super::Target>,
-    pub hand: bool,
+    pub cursor: cpui::CursorIcon,
     pub repaint_after: Option<u32>,
+    track: Option<(Rect, cpui::ScrollMetrics)>,
     pub scroll_drag: bool,
     pub offset: Option<usize>,
 }
 
 impl Interaction {
+    pub(super) fn list_track(&mut self, ui: &mut cpui::Ui<'_>, list: &cpui::Response) {
+        self.track = ui
+            .scroll_viewport(list)
+            .zip(ui.scroll_metrics(list))
+            .filter(|(_, metrics)| metrics.max_offset() > 0.);
+    }
+
+    // CPUI exposes the viewport and metrics, but not its widest bar's
+    // 10px width and the 2px insets. Only keep that one hit allowance here.
+    pub(in crate::ui) fn track_at(&self, x: f32, y: f32) -> Option<bool> {
+        let (area, metrics) = self.track?;
+        if self.select_open.is_some() || !area.contains(x, y) || x < area.right() - 14. {
+            return None;
+        }
+        let center = (metrics.offset + metrics.viewport / 2.) / metrics.extent;
+        Some(y < area.y + area.h * center)
+    }
+
+    pub(in crate::ui) fn feed_pointer(&mut self, input: &mut cpui::Input) {
+        input.pointer = self.pointer;
+        input.down = self.down;
+        input.pressed = std::mem::take(&mut self.pressed);
+        input.released = std::mem::take(&mut self.released);
+        input.cancel = std::mem::take(&mut self.canceled);
+        input.scroll = std::mem::take(&mut self.wheel);
+        input.scroll_at = self.wheel_at.take();
+        input.scroll_notches = !std::mem::take(&mut self.precise)
+            && input.scroll != 0.
+            && self.select_open.is_none()
+            && !self.dragging
+            && !self.down;
+    }
+
+    pub(in crate::ui) fn after_frame(&mut self, output: cpui::FrameOutput) {
+        if output.cursor != cpui::CursorIcon::Default {
+            self.cursor = output.cursor;
+        }
+        self.repaint_after = if output.repaint {
+            Some(16)
+        } else {
+            output.wake.map(|t| {
+                t.saturating_duration_since(std::time::Instant::now())
+                    .as_millis()
+                    .clamp(16, u32::MAX as u128) as u32
+            })
+        };
+    }
+
     pub(in crate::ui) fn queue_wheel(&mut self, delta: i32) {
         self.wheel_at.get_or_insert_with(std::time::Instant::now);
         self.wheel -= delta as f32;
@@ -59,8 +109,9 @@ impl Interaction {
 impl App for Ui {
     fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
         let mut input = std::mem::take(&mut self.widgets);
-        input.hand = false;
+        input.cursor = cpui::CursorIcon::Default;
         input.scan_hover = None;
+        input.track = None;
         input.focused_row = None;
         if input.navigating {
             // Tab may settle in a second pass, after focus left a time field.
@@ -245,18 +296,7 @@ impl Present for Ui {
         let state = &mut self.widgets;
         let input = &mut ctx.input;
         input.shift = std::mem::take(&mut state.backward);
-        input.pointer = state.pointer;
-        input.down = state.down;
-        input.pressed = std::mem::take(&mut state.pressed);
-        input.released = std::mem::take(&mut state.released);
-        input.cancel = std::mem::take(&mut state.canceled);
-        input.scroll = std::mem::take(&mut state.wheel);
-        input.scroll_at = state.wheel_at.take();
-        input.scroll_notches = !std::mem::take(&mut state.precise)
-            && input.scroll != 0.
-            && state.select_open.is_none()
-            && !state.dragging
-            && !state.down;
+        state.feed_pointer(input);
         if let Some(c) = state.digit.take() {
             input.text.push(c);
         }
@@ -264,19 +304,20 @@ impl Present for Ui {
             input.push_key(k);
         }
         let output = ctx.frame(buffer, self);
-        self.widgets.repaint_after = if output.repaint {
-            Some(16)
-        } else {
-            output.wake.map(|t| {
-                t.saturating_duration_since(std::time::Instant::now())
-                    .as_millis()
-                    .clamp(16, u32::MAX as u128) as u32
-            })
-        };
+        self.widgets.after_frame(output);
     }
 }
 
 impl Surface {
+    // Ask the last completed layout. Keep the actual input for the next frame
+    // even when movement within the same widget needs no paint.
+    pub(in crate::ui) fn pointer_moved(&mut self, pointer: Option<(f32, f32)>) -> bool {
+        let old = std::mem::replace(&mut self.context.input.pointer, pointer);
+        let moved = self.context.pointer_moved();
+        self.context.input.pointer = old;
+        moved
+    }
+
     // The completed layout includes nested controls and their clipping.
     pub(in crate::ui) fn header_control(&self, x: f32, y: f32) -> bool {
         self.context.title_bar_widget_at(x, y)

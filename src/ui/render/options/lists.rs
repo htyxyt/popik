@@ -135,7 +135,11 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
     if d.page == Page::Folders {
         scope_tabs(ui, d, ev);
     }
-    let n = d.count();
+    let n = if d.page == Page::Favorites {
+        d.favorite_rows().len()
+    } else {
+        d.count()
+    };
     if n == 0 {
         let (title, hint) = match d.page {
             Page::Folders if d.excluding => (Msg::EmptyExclude, Some(Msg::ExclusionTip)),
@@ -169,6 +173,7 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
                         entry(ui, u, d, ev, i);
                     });
                 });
+            ev.list_track(ui, &list);
             if ev.scroll_drag || ev.navigating {
                 ev.offset = Some(ui.scroll_offset(&list).round() as usize);
             } else {
@@ -177,10 +182,10 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
         });
     }
     if d.page == Page::Folders && d.error.is_none() {
-        let saved = u.shared.read().unwrap();
+        let same_index = d.status(&u.shared).same_index;
         if let Some(i) = ev.scan_hover.filter(|&i| d.included(i)) {
             let path = d.index_path(i);
-            let mut tip = if !d.data.same_index(&saved) {
+            let mut tip = if !same_index {
                 Msg::SaveScopeFirst
             } else if d.data.disabled_roots.iter().any(|p| p == path) {
                 Msg::EnableFirst
@@ -199,7 +204,7 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
             caption(ui, &tip);
             return;
         }
-        let hint = if !d.data.same_index(&saved) {
+        let hint = if !same_index {
             Msg::ScopeSave
         } else if ev.schedule_edit.is_some_and(|i| {
             d.included(i)
@@ -349,7 +354,7 @@ fn schedule(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize
         }
         _ => {}
     }
-    let enabled = d.can_scan(i, u.busy, &u.shared.read().unwrap());
+    let enabled = d.scan_enabled(i, u.busy, d.status(&u.shared).same_index);
     let r = ui
         .button(Msg::ScanOne.text())
         .icon(Icon::Refresh)
@@ -465,7 +470,7 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
                     let path = if d.page == Page::Exceptions {
                         &d.data.jump_exceptions[i]
                     } else {
-                        &d.favorites().nth(i).unwrap().1.path
+                        &d.data.favorites[d.favorite_rows()[i]].path
                     };
                     let full = path.to_string_lossy();
                     let (_, label) =
@@ -547,7 +552,7 @@ impl Interaction {
         {
             self.focused_row = Some(i);
         }
-        self.hand |= r.hovered();
+        self.clickable(&r);
         if self.navigating && ui.key_pressed_on(&r, cpui::Key::Space) && self.select_open.is_none()
         {
             self.select_open = Some(r.id());

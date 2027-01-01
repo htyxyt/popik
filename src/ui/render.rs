@@ -10,6 +10,11 @@ fn color(value: u32) -> Color {
     Color::hex(value)
 }
 impl Interaction {
+    fn clickable(&mut self, r: &Response) {
+        if r.hovered() {
+            self.cursor = cpui::CursorIcon::Pointer;
+        }
+    }
     fn response(&mut self, r: Response, t: Target) {
         if self.navigating && r.focused() {
             match t {
@@ -21,7 +26,7 @@ impl Interaction {
                 _ => {}
             }
         }
-        self.hand |= r.hovered();
+        self.clickable(&r);
         if r.clicked() || r.changed() {
             self.action = Some(t);
         }

@@ -82,13 +82,9 @@ impl App for Prompt {
 }
 impl render::Present for Prompt {
     fn render_frame(&mut self, ctx: &mut Context, buffer: &mut Offscreen) {
-        let input = &mut ctx.input;
-        input.pointer = self.input.pointer;
-        input.down = self.input.down;
-        input.pressed = std::mem::take(&mut self.input.pressed);
-        input.released = std::mem::take(&mut self.input.released);
-        input.scroll = std::mem::take(&mut self.input.wheel);
-        ctx.frame(buffer, self);
+        self.input.feed_pointer(&mut ctx.input);
+        let output = ctx.frame(buffer, self);
+        self.input.after_frame(output);
     }
 }
 
@@ -120,6 +116,31 @@ unsafe extern "system" fn proc(
                 }
             }
             EndPaint(h, &ps);
+            if let Ok(s) = state.try_borrow() {
+                schedule_frame(h, s.prompt.input.repaint_after);
+            }
+            return 0;
+        }
+        WM_TIMER if w == WIDGET_FRAME => {
+            KillTimer(h, WIDGET_FRAME);
+            InvalidateRect(h, null_mut(), 0);
+            return 0;
+        }
+        WM_MOUSELEAVE | WM_CAPTURECHANGED => {
+            if GetCapture() != h
+                && let Ok(mut s) = state.try_borrow_mut()
+            {
+                let input = &mut s.prompt.input;
+                if msg == WM_MOUSELEAVE {
+                    input.pointer = None;
+                } else if input.down {
+                    input.down = false;
+                    input.canceled = true;
+                } else {
+                    return 0;
+                }
+                InvalidateRect(h, null_mut(), 0);
+            }
             return 0;
         }
         WM_DPICHANGED if l != 0 => {
@@ -135,14 +156,26 @@ unsafe extern "system" fn proc(
             );
         }
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSEWHEEL => {
+            if msg == WM_MOUSEMOVE {
+                track_leave(h);
+            }
             let factor = 96. / GetDpiForWindow(h).max(1) as f32;
             if let Ok(mut s) = state.try_borrow_mut() {
-                let input = &mut s.prompt.input;
+                let State { prompt, surface } = &mut *s;
+                let input = &mut prompt.input;
                 if msg == WM_MOUSEWHEEL {
-                    input.wheel -= ((w >> 16) as i16) as f32;
+                    input.queue_wheel((w >> 16) as i16 as i32);
                 } else {
                     input.pointer =
                         Some((l as i16 as f32 * factor, (l >> 16) as i16 as f32 * factor));
+                    if msg == WM_MOUSEMOVE
+                        && !input.down
+                        && surface
+                            .as_mut()
+                            .is_some_and(|s| !s.pointer_moved(input.pointer))
+                    {
+                        return 0;
+                    }
                     if msg == WM_LBUTTONDOWN {
                         input.pressed = true;
                         input.down = true;
@@ -160,7 +193,9 @@ unsafe extern "system" fn proc(
                 ReleaseCapture();
             }
             InvalidateRect(h, null_mut(), 0);
-            UpdateWindow(h);
+            if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP) {
+                UpdateWindow(h);
+            }
             return 0;
         }
         WM_CLOSE => {

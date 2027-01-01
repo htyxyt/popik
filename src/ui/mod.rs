@@ -147,6 +147,9 @@ impl Ui {
                 Target::None
             };
         }
+        if self.widgets.track_at(lx, ly).is_some() {
+            return Target::Scroll;
+        }
         let t = self.layout.at(x, y, self.visual_len(), self.offset);
         if let Target::Row(row) = t {
             return self.item(row).map_or(Target::None, Target::Row);
@@ -205,9 +208,37 @@ unsafe fn scroll_frame(h: HWND, now: Instant) {
     }
 }
 
+unsafe fn track_leave(h: HWND) {
+    let mut tracking = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: h,
+        ..Default::default()
+    };
+    TrackMouseEvent(&mut tracking);
+}
+
+unsafe fn client_cursor() {
+    use cpui::CursorIcon as Cursor;
+    let cursor = ui(|u| match (u.hover, u.widgets.cursor) {
+        _ if u.aiming => IDC_CROSS,
+        (Target::Resize, _) => IDC_SIZENWSE,
+        (Target::Input, _) | (_, Cursor::Text | Cursor::VerticalText) => IDC_IBEAM,
+        (_, Cursor::Pointer | Cursor::Grab | Cursor::Grabbing) => IDC_HAND,
+        (_, Cursor::Move | Cursor::AllScroll) => IDC_SIZEALL,
+        (_, Cursor::ResizeHorizontal | Cursor::ResizeColumn) => IDC_SIZEWE,
+        (_, Cursor::ResizeVertical | Cursor::ResizeRow) => IDC_SIZENS,
+        (_, Cursor::ResizeNwse) => IDC_SIZENWSE,
+        (_, Cursor::ResizeNesw) => IDC_SIZENESW,
+        _ => IDC_ARROW,
+    });
+    SetCursor(LoadCursorW(null_mut(), cursor));
+}
+
 unsafe fn frame(h: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(h, &mut ps);
+    let cursor = ui(|u| u.widgets.cursor);
     let mut r = RECT::default();
     GetClientRect(h, &mut r);
     if r.right > 0
@@ -224,6 +255,12 @@ unsafe fn frame(h: HWND) {
         );
     }
     EndPaint(h, &ps);
+    if ui(|u| u.widgets.cursor != cursor) {
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt) != 0 && WindowFromPoint(pt) == h {
+            client_cursor();
+        }
+    }
     preferences::load_commands(h);
     let redraw = ui(|u| {
         let mut moved = false;
@@ -242,6 +279,10 @@ unsafe fn frame(h: HWND) {
             u.widgets.repaint_after
         }
     });
+    schedule_frame(h, redraw);
+}
+
+unsafe fn schedule_frame(h: HWND, redraw: Option<u32>) {
     if let Some(ms) = redraw {
         SetTimer(h, WIDGET_FRAME, ms, None);
     } else {
@@ -1346,6 +1387,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 layout_window(h, false, Some(rect));
             }
         }
+        WM_TIMECHANGE => {
+            ui(|u| u.widgets.rows = Default::default());
+            InvalidateRect(h, null_mut(), 0);
+        }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE
             if msg == WM_DISPLAYCHANGE || w == SPI_SETWORKAREA as usize =>
         {
@@ -1445,8 +1490,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             InvalidateRect(h, null_mut(), 0);
         }
         RESULTS => {
-            ui(Ui::receive);
-            if IsWindowVisible(h) != 0 {
+            // A previous notification may already have drained the queue.
+            if ui(Ui::receive) && IsWindowVisible(h) != 0 {
                 if ui(|u| u.preferences.is_none()) {
                     place(h, false);
                 } else {
@@ -1523,35 +1568,37 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             SetCursor(LoadCursorW(null_mut(), IDC_CROSS));
             return 1;
         }
+        WM_SETCURSOR if w as HWND == h && l as u16 == HTCLIENT as u16 => {
+            client_cursor();
+            return 1;
+        }
         WM_MOUSEMOVE => {
             let (x, y) = coords(l);
-            let mut tracking = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: h,
-                ..Default::default()
-            };
-            TrackMouseEvent(&mut tracking);
-            let (hover, hand) = ui(|u| {
+            track_leave(h);
+            let (resize, redraw) = ui(|u| {
                 if u.resizing {
-                    u.file_size = ((x + 5).max(660), (y + 5).max(302));
-                    return (Target::Resize, false);
+                    let size = ((x + 5).max(660), (y + 5).max(302));
+                    let changed = size != u.file_size;
+                    u.file_size = size;
+                    return (changed, false);
                 }
-                let t = u.hit(x, y);
-                u.hover = t;
+                let old = u.hover;
+                u.hover = u.hit(x, y);
                 u.pointer(x, y);
-                (t, u.widgets.hand)
+                // A result row can gain a Locate button independently of
+                // CPUI's hover highlight. Never suppress capture or dragging.
+                let redraw = old != u.hover
+                    || u.widgets.down
+                    || u.widgets.dragging
+                    || u.surface
+                        .as_mut()
+                        .is_none_or(|s| s.pointer_moved(u.widgets.pointer));
+                (false, redraw)
             });
-            let cursor = match hover {
-                Target::Resize => IDC_SIZENWSE,
-                Target::Input => IDC_IBEAM,
-                _ if hand => IDC_HAND,
-                _ => IDC_ARROW,
-            };
-            SetCursor(LoadCursorW(null_mut(), cursor));
-            if ui(|u| u.resizing) {
+            client_cursor();
+            if resize {
                 place(h, false);
-            } else {
+            } else if redraw {
                 InvalidateRect(h, null_mut(), 0);
             }
         }
@@ -1608,8 +1655,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                         return false;
                     }
                     let l = u.layout;
-                    let midpoint = (u.offset as f32 + l.rows as f32 / 2.) / u.visual_len() as f32;
-                    let above = ((y - l.top) as f32) < midpoint * (l.row * l.rows as i32) as f32;
+                    let Some(above) = u.widgets.track_at(x as f32, y as f32) else {
+                        return false;
+                    };
                     u.scroll(if above {
                         u.offset.saturating_sub(l.rows)
                     } else {
@@ -1636,14 +1684,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 p.schedule_edit = None;
                 p.previous_select = p.select_open.take();
                 let (x, y) = p.pointer.unwrap();
-                p.scroll_drag = if let Some(d) = &u.preferences {
-                    let (top, _, height) = d.viewport();
-                    x >= (d.frame.right() - 12) as f32
-                        && y >= top as f32
-                        && y < (top + height) as f32
-                } else {
-                    t == Target::Scroll
-                };
+                p.scroll_drag = p.previous_select.is_none() && p.track_at(x, y).is_some();
             });
             deliver(h);
         }

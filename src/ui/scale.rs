@@ -92,6 +92,32 @@ pub(super) unsafe fn apply(next: i32) {
     }
 }
 
+// Moving the owner does not move an edit in client coordinates. Avoid
+// repainting it (and its IME composition) on every attached search result.
+unsafe fn place_edit(h: HWND, x: i32, y: i32, w: i32, height: i32) {
+    let mut r = RECT::default();
+    if GetWindowRect(h, &mut r) != 0 {
+        let mut origin = POINT {
+            x: r.left,
+            y: r.top,
+        };
+        if ScreenToClient(GetParent(h), &mut origin) != 0
+            && (origin.x, origin.y, r.right - r.left, r.bottom - r.top) == (x, y, w, height)
+        {
+            return;
+        }
+    }
+    SetWindowPos(
+        h,
+        null_mut(),
+        x,
+        y,
+        w,
+        height,
+        SWP_NOACTIVATE | SWP_NOZORDER,
+    );
+}
+
 // Settings reflow first and scale only below the minimum layout. Keep the editor
 // aligned with CPUI and the hit testing transform, without resetting IME text.
 pub(super) unsafe fn controls() {
@@ -120,8 +146,8 @@ pub(super) unsafe fn controls() {
     if ui(|u| u.font_height) != height {
         let next = font(height);
         if !next.is_null() {
-            SendMessageW(edit, WM_SETFONT, next as usize, 0);
-            SendMessageW(field, WM_SETFONT, next as usize, 0);
+            SendMessageW(edit, WM_SETFONT, next as usize, 1);
+            SendMessageW(field, WM_SETFONT, next as usize, 1);
             let old = ui(|u| {
                 u.font_height = height;
                 std::mem::replace(&mut u.font, next)
@@ -131,30 +157,24 @@ pub(super) unsafe fn controls() {
     }
     if !prefs {
         let right = search_right_inset(l.files && ui(|u| u.dock.is_none()));
-        MoveWindow(
+        place_edit(
             edit,
             px(SEARCH_LEFT),
             px(19),
             px(l.width - SEARCH_LEFT - right),
             px(32),
-            1,
         );
-        InvalidateRect(edit, null_mut(), 1);
     }
     if form || finding {
-        MoveWindow(
+        place_edit(
             field,
             scale(l.frame.left() + 18),
             scale((if finding { FIND_Y } else { EDIT_Y }) + style::EDIT_INSET),
             scale(l.frame.right() - l.frame.left() - 36),
             scale(style::EDIT_HEIGHT),
-            1,
         );
     } else if let Some(y) = rename {
-        MoveWindow(field, px(55), px(y + 2), px(l.width - 85), px(27), 1);
-    }
-    if form || finding || rename.is_some() {
-        InvalidateRect(field, null_mut(), 1);
+        place_edit(field, px(55), px(y + 2), px(l.width - 85), px(27));
     }
 }
 

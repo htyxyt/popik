@@ -142,31 +142,63 @@ impl render::Present for Model {}
 impl App for Model {
     fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
         let visible = self.visible();
+        // The native window reserves exactly one physical pixel on each
+        // side. Keep the Shell icon origins and the hit grid aligned.
+        let pixel = 1. / ui.scale_factor();
+        let edge = Color::hex(0xb9c6d6);
         ui.column()
             .w_fill()
             .h_fill()
+            .p(pixel)
             .gap(0)
-            .pt(PAD)
-            .bg(Color::hex(render::WHITE))
+            .bg(edge)
             .children(|ui| {
-                for i in visible.clone() {
-                    let selected = self.selected == Some(i);
-                    let row = &mut self.rows[i];
-                    ui.row().w_fill().h(row.height()).children(|ui| {
-                        if let Some(p) = &mut row.place {
-                            p.selected = selected;
-                            p.ui(ui);
-                        } else {
-                            let bar = if row.item.id == BAR_ID {
-                                self.bar.as_slice()
-                            } else {
-                                &[]
-                            };
-                            render::menu_row(ui, row, bar, self.column, selected);
+                ui.column()
+                    .w_fill()
+                    .h_fill()
+                    .gap(0)
+                    .pt(PAD)
+                    .bg(Color::hex(render::WHITE))
+                    .children(|ui| {
+                        for i in visible.clone() {
+                            let selected = self.selected == Some(i);
+                            let row = &mut self.rows[i];
+                            ui.row().w_fill().h(row.height()).children(|ui| {
+                                if let Some(p) = &mut row.place {
+                                    p.selected = selected;
+                                    p.ui(ui);
+                                } else {
+                                    let bar = if row.item.id == BAR_ID {
+                                        self.bar.as_slice()
+                                    } else {
+                                        &[]
+                                    };
+                                    render::menu_row(ui, row, bar, self.column, selected);
+                                }
+                            });
                         }
                     });
-                }
             });
+        if visible.len() < self.rows.len() {
+            let (_, height) = ui.window_size();
+            let y =
+                |row: usize| pixel + (height - 2. * pixel) * row as f32 / self.rows.len() as f32;
+            let top = y(visible.start);
+            // Place::At adds a safety gap for floating controls. This bar
+            // belongs directly against the inside of the window border.
+            ui.overlay(cpui::Place::Edge(cpui::Side::Right))
+                .w(3. + pixel)
+                .h(height)
+                .pt(top)
+                .pr(pixel)
+                .children(|ui| {
+                    ui.row()
+                        .w(3)
+                        .h((y(visible.end) - top).max(pixel))
+                        .bg(edge)
+                        .children(|_| {});
+                });
+        }
     }
 }
 
@@ -184,10 +216,6 @@ impl Panel {
         let mut rect = RECT::default();
         GetClientRect(h, &mut rect);
         let d = self.dpi;
-        let border = CreateSolidBrush(native_color(0xb9c6d6));
-        FrameRect(dc, &rect, border);
-        DeleteObject(border);
-        InflateRect(&mut rect, -1, -1);
         if !Surface::present(&mut self.surface, dc, rect, d as f32 / 96., &mut self.model) {
             return;
         }
@@ -195,7 +223,7 @@ impl Panel {
         let m = &self.model;
         let visible = m.visible();
         let mut top = PAD;
-        for i in visible.clone() {
+        for i in visible {
             let row = &m.rows[i];
             let y = 1 + pixels(top + row.gap, d);
             top += row.height();
@@ -250,7 +278,7 @@ impl Panel {
                     rcItem: RECT {
                         left: 1 + pixels(6, d),
                         top: y,
-                        right: rect.right - pixels(20, d),
+                        right: rect.right - 1 - pixels(20, d),
                         bottom: 1 + pixels(top, d),
                     },
                     ..Default::default()
@@ -261,21 +289,6 @@ impl Panel {
                 shell_menu::forward(WM_DRAWITEM, 0, (&raw mut draw) as isize);
                 RestoreDC(dc, saved);
             }
-        }
-        if visible.len() < m.rows.len() {
-            let bar = CreateSolidBrush(native_color(0xb9c6d6));
-            let p = |i: usize| 1 + (rect.bottom - 1) * i as i32 / m.rows.len() as i32;
-            FillRect(
-                dc,
-                &RECT {
-                    left: rect.right - pixels(3, d),
-                    right: rect.right,
-                    top: p(visible.start),
-                    bottom: p(visible.end),
-                },
-                bar,
-            );
-            DeleteObject(bar);
         }
     }
 }
@@ -809,6 +822,36 @@ pub(super) unsafe fn inspect(column: bool) -> isize {
         p.model.column as isize
     } else {
         (p.model.selected == Some(0) && !p.model.bar.is_empty()) as isize
+    }
+}
+
+#[test]
+fn popup_frame_keeps_physical_border_and_overflow_indicator() {
+    let mut model = Model {
+        rows: (1..20).map(|i| Row::place("folder", None, i)).collect(),
+        bar: vec![],
+        selected: None,
+        column: 0,
+        first: 0,
+        height: 180,
+    };
+    for scale in [1., 1.25, 1.5, 2.] {
+        let mut ctx = cpui::Context::new(cpui::Theme::light());
+        let mut target = cpui::Offscreen::new(300., 180., scale).unwrap();
+        ctx.frame(&mut target, &mut model);
+        let frame = target.snapshot();
+        let w = frame.width as usize;
+        let at = |x: usize, y: usize| frame.pixels[w * y + x] & 0xffffff;
+        assert_eq!(at(0, 0), 0xb9c6d6);
+        assert_eq!(at(1, 2), render::WHITE);
+        assert_eq!(at(w - 3, 12), 0xb9c6d6, "overflow at {scale}");
+        assert_eq!(at(w - 3, 120), render::WHITE);
+        model.first = model.rows.len() - 4;
+        ctx.frame(&mut target, &mut model);
+        let pixels = &target.snapshot().pixels;
+        assert_eq!(pixels[12 * w + w - 3] & 0xffffff, render::WHITE);
+        assert_eq!(pixels[pixels.len() - 12 * w - 3] & 0xffffff, 0xb9c6d6);
+        model.first = 0;
     }
 }
 

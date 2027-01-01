@@ -9,7 +9,9 @@ mod schedule;
 mod syntax;
 mod volume;
 use syntax::Expr;
-pub(crate) use syntax::{highlights, normalize};
+#[cfg(test)]
+use syntax::highlights;
+pub(crate) use syntax::{Highlights, normalize};
 
 use pinyin::ToPinyin;
 use std::{

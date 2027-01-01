@@ -96,11 +96,11 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
         .gap(0)
         .bg(color(WHITE))
         .children(|ui| {
-            let saved = u.shared.read().unwrap().clone();
-            let changed = TABS.map(|(p, _, _)| d.changed(p, &saved));
-            let status = if !d.data.same_index(&saved) {
+            let state = d.status(&u.shared);
+            let changed = state.changed;
+            let status = if !state.same_index {
                 Some((Msg::WillRebuild, style::WARNING))
-            } else if changed.contains(&true) || d.data.language != saved.language {
+            } else if changed.contains(&true) || state.language_changed {
                 Some((Msg::Unsaved, BLUE))
             } else {
                 None
@@ -372,7 +372,7 @@ fn aim(ui: &mut View<'_>, ev: &mut Interaction) {
         .outline()
         .w(175)
         .response();
-    ev.hand |= r.hovered();
+    ev.clickable(&r);
     if r.pressed() && ui.input().pressed {
         ev.action = Some(Target::Aim);
     }
