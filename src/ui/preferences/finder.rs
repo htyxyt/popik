@@ -318,7 +318,7 @@ fn lookup_only_navigates() {
         (env!("CARGO_PKG_VERSION"), Page::About),
         ("Windows x64", Page::About),
         ("最小", Page::Results),
-        ("显示与行为", Page::Behavior),
+        ("显示行为", Page::Behavior),
         ("分类栏", Page::Behavior),
         ("路径优先级", Page::Results),
     ] {
