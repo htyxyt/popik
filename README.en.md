@@ -28,7 +28,7 @@ Built with Rust, [CPUI](https://github.com/DEEIX-AI/cpui) and Win32, Popik runs 
 
 Popik supports [13 file managers](FILE_MANAGERS.md). In a [0.7.0 test with one million synthetic entries](#performance), main search opened in **2.40 ms** at the median.
 
-**New in 0.7.7**　Search across settings pages and add launch commands from search results or app windows. This release also protects your selection when results refresh and prevents delayed automatic navigation from overriding a folder change you made in a file dialog. [Read the release notes](https://github.com/htyxyt/popik/releases/tag/v0.7.7)
+**New in 0.7.8**　Popik prefetches small directories in parallel on multicore PCs to speed up indexing when there are many small folders. This release fixes delayed discovery of new files after a rebuild and applies pending directory moves and deletions before publishing rebuilt results and saving the index. [Read the release notes](https://github.com/htyxyt/popik/releases/tag/v0.7.8)
 
 ## Quick start
 
@@ -37,7 +37,7 @@ Choose either download for Windows x64. Both contain the same executable.
 | Download | How to use it |
 | --- | --- |
 | [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | Save it in a writable folder and double-click to run |
-| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.7/Popik-v0.7.7-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
+| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.7.8/Popik-v0.7.8-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
 
 Both license texts are embedded in the EXE. To read them offline, select **Settings → About → View licenses**. You can also run `.\Popik.exe --licenses` in PowerShell from the program folder to read them without starting the indexer. Change the interface language in the Settings sidebar.
 
