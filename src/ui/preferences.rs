@@ -105,7 +105,8 @@ impl Draft {
                     || data.remember_position != saved.remember_position
             }
             Page::Results => {
-                data.search_min_bytes != saved.search_min_bytes
+                data.hide_categories != saved.hide_categories
+                    || data.search_min_bytes != saved.search_min_bytes
                     || data.priorities != saved.priorities
             }
             Page::Folders => !data.same_index(saved) || data.schedules != saved.schedules,
@@ -442,6 +443,9 @@ impl Draft {
             Target::FavoriteFiles(files) => {
                 self.favorite_files = files;
                 self.focus = 0;
+            }
+            Target::Toggle(0) if self.page == Page::Results => {
+                self.data.hide_categories = !self.data.hide_categories;
             }
             Target::Toggle(0) if self.page == Page::Favorites => {
                 self.data.show_windows = !self.data.show_windows
@@ -966,7 +970,7 @@ fn settings_pages_restore_selection_and_mark_only_changes() {
 fn settings_sidebar_and_list_fit_all_heights() {
     let mut d = Draft::default();
     for h in 512..=OPTIONS_H {
-        let f = Layout::measure(Mode::Quick, true, 0, true, (900, h), (0, 0)).frame;
+        let f = Layout::measure(Mode::Quick, SearchInput::Empty, 0, true, (900, h), (0, 0)).frame;
         let groups = TABS.iter().filter(|t| t.2.is_some()).count() as i32;
         let used = f.brand()
             + f.search_row()

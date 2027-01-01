@@ -386,7 +386,7 @@ unsafe fn layout_window(h: HWND, center: bool, suggested: Option<RECT>) {
         u.available = (aw.max(1), ah.max(1));
         let layout = Layout::measure(
             u.mode,
-            u.query.term.trim().is_empty(),
+            u.search_input(),
             u.hits.len(),
             u.preferences.is_some(),
             u.available,
@@ -632,6 +632,7 @@ unsafe fn close_prefs(h: HWND, save: bool) {
             }
             let filter_changed = sources_changed
                 || d.data.search_min_bytes != u.shared.read().unwrap().search_min_bytes
+                || d.data.hide_categories != u.shared.read().unwrap().hide_categories
                 || d.data.priorities != u.shared.read().unwrap().priorities;
             let reschedule = d.data.schedules != u.shared.read().unwrap().schedules;
             let refresh = !d.data.same_index(&u.shared.read().unwrap());
@@ -914,6 +915,15 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
             } else {
                 SetFocus(ui(|u| u.edit));
             }
+        }
+        Target::Category(category) => {
+            ui(|u| {
+                if u.search_input() == SearchInput::WithCategories && u.query.category != category {
+                    u.query.category = category;
+                    u.issue();
+                }
+            });
+            SetFocus(ui(|u| u.edit));
         }
         Target::Sort(col) => {
             ui(|u| {
@@ -1482,7 +1492,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 }
             });
             if ui(|u| {
-                (u.query.term.trim().is_empty() || !u.hits.is_empty() || u.building())
+                (u.query.term.trim().is_empty()
+                    || !u.hits.is_empty()
+                    || u.building()
+                    || (u.layout.category_rows == 0
+                        && u.search_input() == SearchInput::WithCategories))
                     && u.preferences.is_none()
             }) {
                 place(h, false);

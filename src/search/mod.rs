@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod bench;
 mod cache;
+mod category;
+pub use category::Category;
 #[cfg(test)]
 mod fixtures;
 mod index;
@@ -35,6 +37,7 @@ pub enum Column {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Query {
     pub term: String,
+    pub category: Category,
     pub attached: bool,
     pub min_bytes: u64,
     pub nearby: Option<Arc<PathBuf>>,
@@ -64,6 +67,7 @@ struct Matcher {
     priorities: priority::Compiled,
     term: String,
     candidates: Vec<usize>,
+    category: Category,
     min_bytes: u64,
 }
 impl Matcher {
@@ -130,6 +134,7 @@ impl Matcher {
         };
         let prefix = plain
             && self.min_bytes == min_bytes
+            && self.category == q.category
             && !self.term.is_empty()
             && text.starts_with(&self.term);
         let word = match &expr {
@@ -158,6 +163,9 @@ impl Matcher {
                 } else {
                     0
                 };
+                if !q.category.matches(&e) {
+                    return;
+                }
                 // Apply the default only to ordinary files. Explicit size
                 // predicates use the complete index, including small shortcuts.
                 if min_bytes != 0
@@ -267,6 +275,7 @@ impl Matcher {
         if plain && (entries.len() < 4096 || count <= entries.len() / 3) {
             self.term = text;
             self.min_bytes = min_bytes;
+            self.category = q.category;
             self.candidates.clone_from(&ids);
             if !self.candidates.is_sorted() {
                 self.candidates.sort_unstable();
@@ -747,6 +756,77 @@ mod tests {
                 ..Default::default()
             },
         )
+    }
+    #[test]
+    fn category_switches_match_full_queries_and_preserve_other_constraints() {
+        let items: Vec<_> = [
+            "lab.png",
+            "lab.JPG",
+            "lab.jpg.bak",
+            "lab.rs",
+            "lab.TS",
+            "lab.log",
+            "lab.md",
+            "lab.pdf",
+            "lab.zip",
+            "lab.mp3",
+            "lab.mp4",
+            "lab.exe",
+            "lab.lnk",
+            "lab",
+            "lab.folder.png",
+        ]
+        .into_iter()
+        .map(|n| Entry::new(n.into(), n.ends_with("folder.png"), 0, 123))
+        .collect();
+        for attached in [false, true] {
+            let mut matcher = Matcher::default();
+            let mut q = Query {
+                term: "lab".into(),
+                attached,
+                ..Default::default()
+            };
+            for (name, expected) in [
+                ("image", 2),
+                ("folder", 1),
+                ("app", 2),
+                ("text", 2),
+                ("code", 2),
+                ("video", 1),
+                ("audio", 1),
+                ("archive", 1),
+                ("doc", 2),
+                ("file", 14),
+            ] {
+                q.category = Category::parse(name).unwrap();
+                let hits = matcher.run(&items, &q);
+                assert_eq!(hits.len(), expected, "{name}");
+                let full = query(
+                    &items,
+                    &Query {
+                        term: format!("lab type:{name}"),
+                        attached,
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(hits.len(), full.len());
+                assert!(hits.iter().all(|h| full.iter().any(|f| h.same(f))));
+            }
+            q.category = Category::All;
+            assert_eq!(matcher.run(&items, &q).len(), items.len());
+            q.category = Category::Image;
+            q.sort = Some((Column::Size, true));
+            q.term = "png OR lab.TS OR lab.JPG".into();
+            assert_eq!(matcher.run(&items, &q).len(), 2);
+            q.min_bytes = 124;
+            assert!(matcher.run(&items, &q).is_empty());
+            q.term = "lab size:any NOT ext:png".into();
+            let filtered = matcher.run(&items, &q);
+            assert_eq!(filtered.len(), 1);
+            assert_eq!(filtered[0].name(), "lab.JPG");
+            q.term = "lab type:code".into();
+            assert!(matcher.run(&items, &q).is_empty());
+        }
     }
     #[test]
     fn search_minimum_is_reversible_and_applies_to_both_windows() {

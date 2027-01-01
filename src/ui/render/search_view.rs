@@ -73,6 +73,9 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
             if l.rows == 0 {
                 return;
             }
+            if l.category_rows > 0 {
+                categories(ui, u, ev);
+            }
             if l.files {
                 ui.row()
                     .w_fill()
@@ -176,6 +179,51 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
             footer(ui, u);
         });
     ev.rows = rows;
+}
+
+fn categories(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
+    use crate::search::Category;
+    const FILTERS: [(Category, Msg); 10] = [
+        (Category::All, Msg::AllTypes),
+        (Category::Folder, Msg::Folders),
+        (Category::App, Msg::Apps),
+        (Category::Document, Msg::Documents),
+        (Category::Text, Msg::Text),
+        (Category::Code, Msg::Code),
+        (Category::Image, Msg::Images),
+        (Category::Audio, Msg::Audio),
+        (Category::Video, Msg::Video),
+        (Category::Archive, Msg::Archives),
+    ];
+    let columns = FILTERS.len() / u.layout.category_rows as usize;
+    let slot = ((u.layout.width - 24) / columns as i32).clamp(1, 68);
+    for row in FILTERS.chunks(columns) {
+        ui.row()
+            .w_fill()
+            .h(CATEGORY_ROW)
+            .pl(12)
+            .gap(2)
+            .children(|ui| {
+                for &(category, label) in row {
+                    let selected = u.query.category == category;
+                    let (_, r) = ui
+                        .row()
+                        .w((slot - 2).max(1))
+                        .h(28)
+                        .rounded(7)
+                        .items_center()
+                        .justify_center()
+                        .bg(color(if selected { BLUE } else { WHITE }))
+                        .hover(|s| s.bg(color(if selected { BLUE } else { SOFT })))
+                        .children_with_response(|ui| {
+                            ui.text(label.text())
+                                .text_size(13)
+                                .text_color(color(if selected { WHITE } else { SUB }));
+                        });
+                    ev.response(r, Target::Category(category));
+                }
+            });
+    }
 }
 
 fn result(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction, rows: &mut VisibleRows, row: usize) {

@@ -627,7 +627,16 @@ fn scope_tabs(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
 }
 
 fn minimum(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
-    section(ui, Msg::SearchMinimum, Msg::MinimumHint);
+    ui.text(Msg::ShowCategories.text());
+    switch(
+        ui,
+        ev,
+        !d.data.hide_categories,
+        Msg::ShowCategories.text(),
+        None,
+    );
+    ui.row().w(1).h(30).bg(color(LINE)).children(|_| {});
+    pair(ui, Msg::SearchMinimum.text(), Msg::MinimumHint.text());
     let mut min = d.data.search_min_bytes;
     let mut opts = [
         0, 1, 512, 1024, 2048, 4096, 10240, 32768, 102400, 512000, 1048576,

@@ -93,6 +93,7 @@ pub struct Settings {
     pub excluded: Vec<PathBuf>,
     // Query preference only. Keep snapshots and watchers independent of it.
     pub search_min_bytes: u64,
+    pub hide_categories: bool,
     pub priorities: crate::search::priority::Rules,
     pub schedules: Vec<(PathBuf, Plan)>,
     pub disabled_roots: Vec<PathBuf>,
@@ -196,6 +197,8 @@ fn persisted_settings_and_migration() {
     let legacy: Settings = serde_json::from_str(r#"{"mode":"Files"}"#).unwrap();
     assert_eq!(legacy.companion.mode, Mode::Quick);
     assert_eq!(legacy.search_min_bytes, 0);
+    assert!(!legacy.hide_categories);
+    s.hide_categories = true;
     assert!(legacy.jump_exceptions.is_empty());
     s.jump_exceptions.push(r"D:\工具\Editor.exe".into());
     assert!(s.excepts(Path::new("d:/工具/EDITOR.EXE")));

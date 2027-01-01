@@ -115,6 +115,7 @@ impl Finder {
                     item(Msg::PlusFolder, Location::Page, Msg::Priorities);
                     item(Msg::RuleFile, Location::Page, Msg::Priorities);
                     item(Msg::RestoreRules, Location::Page, Msg::Priorities);
+                    add(p, Msg::ShowCategories.text(), Location::Page, "");
                     for level in crate::search::priority::Level::ALL {
                         add(p, level.label(), Location::Page, Msg::Priorities.text());
                     }
@@ -318,6 +319,7 @@ fn lookup_only_navigates() {
         (env!("CARGO_PKG_VERSION"), Page::About),
         ("Windows x64", Page::About),
         ("最小", Page::Results),
+        ("分类栏", Page::Results),
         ("路径优先级", Page::Results),
     ] {
         Finder::search(query, &before.keys).hits[0].open(&mut d);

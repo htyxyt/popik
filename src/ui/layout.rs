@@ -13,6 +13,24 @@ pub fn search_right_inset(pin: bool) -> i32 {
     STAR_INSET + if pin { TOOL_GAP + TOOL_WIDTH + 14 } else { 16 }
 }
 pub const BAR: i32 = 34;
+pub const CATEGORY_ROW: i32 = 34;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SearchInput {
+    Empty,
+    Plain,
+    WithCategories,
+}
+
+impl SearchInput {
+    fn category_rows(self, width: i32) -> i32 {
+        match self {
+            Self::WithCategories if width < 624 => 2,
+            Self::WithCategories => 1,
+            _ => 0,
+        }
+    }
+}
 pub const FOOT: i32 = 36;
 pub const ROW: i32 = 34;
 pub const ITEM: i32 = 54;
@@ -91,11 +109,12 @@ pub struct Layout {
     pub rows: usize,
     pub top: i32,
     pub files: bool,
+    pub category_rows: i32,
 }
 impl Layout {
     pub fn measure(
         mode: Mode,
-        empty: bool,
+        input: SearchInput,
         count: usize,
         prefs: bool,
         available: (i32, i32),
@@ -119,7 +138,8 @@ impl Layout {
         if mode == Mode::Files {
             let width = file_size.0.min(aw);
             let height = file_size.1.min(ah);
-            let top = HEAD + BAR;
+            let category_rows = input.category_rows(width);
+            let top = HEAD + BAR + CATEGORY_ROW * category_rows;
             let rows = ((height - top - FOOT) / ROW).max(1) as usize;
             return Self {
                 frame: Default::default(),
@@ -129,20 +149,24 @@ impl Layout {
                 rows,
                 top,
                 files: true,
+                category_rows,
             };
         }
         let width = 680.min(aw);
+        let category_rows = input.category_rows(width);
+        let top = HEAD + CATEGORY_ROW * category_rows;
+        let empty = input == SearchInput::Empty;
         let rows = if empty {
             0
         } else {
             count
                 .clamp(1, 8)
-                .min(((ah - HEAD - FOOT) / ITEM).max(1) as usize)
+                .min(((ah - top - FOOT) / ITEM).max(1) as usize)
         };
         let height = if empty {
             HEAD
         } else {
-            HEAD + rows as i32 * ITEM + FOOT
+            top + rows as i32 * ITEM + FOOT
         };
         Self {
             frame: Default::default(),
@@ -150,7 +174,8 @@ impl Layout {
             height,
             row: ITEM,
             rows,
-            top: HEAD,
+            top,
+            category_rows,
             files: false,
         }
     }
@@ -329,14 +354,46 @@ pub enum Target {
     Row(usize),
     Locate(usize),
     Sort(Column),
+    Category(crate::search::Category),
     Scroll,
     Resize,
 }
 
 #[cfg(test)]
 #[test]
+fn categories_leave_room_for_results_and_never_hit_a_row() {
+    for mode in [Mode::Quick, Mode::Files] {
+        for (width, lines) in [(380, 2), (623, 2), (624, 1), (960, 1)] {
+            let measure =
+                |input| Layout::measure(mode, input, 30, false, (width, 240), (width, 240));
+            let normal = measure(SearchInput::Plain);
+            let l = measure(SearchInput::WithCategories);
+            assert_eq!(l.category_rows, lines);
+            assert_eq!(l.top, normal.top + lines * CATEGORY_ROW);
+            assert!(l.top + l.rows as i32 * l.row + FOOT <= l.height);
+            assert_eq!(l.at(38, l.top - 1, 30, 0), Target::None);
+            assert_eq!(l.at(38, l.top, 30, 0), Target::Row(0));
+            assert_eq!(measure(SearchInput::Empty).category_rows, 0);
+        }
+    }
+}
+
+#[test]
 fn two_exclusive_layouts() {
-    let measure = |mode, empty, n| Layout::measure(mode, empty, n, false, (1300, 880), (960, 648));
+    let measure = |mode, empty, n| {
+        Layout::measure(
+            mode,
+            if empty {
+                SearchInput::Empty
+            } else {
+                SearchInput::Plain
+            },
+            n,
+            false,
+            (1300, 880),
+            (960, 648),
+        )
+    };
     assert_eq!(measure(Mode::Quick, true, 100).height, HEAD);
     assert_eq!(measure(Mode::Quick, false, 2).rows, 2);
     assert_eq!(measure(Mode::Quick, false, 500).rows, 8);
@@ -349,7 +406,14 @@ fn two_exclusive_layouts() {
 
 #[test]
 fn quick_folder_button_and_row_share_the_same_press_identity() {
-    let l = Layout::measure(Mode::Quick, false, 25, false, (1300, 880), (960, 648));
+    let l = Layout::measure(
+        Mode::Quick,
+        SearchInput::Plain,
+        25,
+        false,
+        (1300, 880),
+        (960, 648),
+    );
     for x in [100, 580] {
         assert_eq!(l.at(x, HEAD + 25, 25, 9), Target::Row(9));
         assert_eq!(l.at(x, HEAD + ITEM + 25, 25, 9), Target::Row(10));

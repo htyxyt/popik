@@ -3,6 +3,32 @@
 use super::*;
 
 impl Ui {
+    pub(super) fn search_input(&self) -> SearchInput {
+        if self.query.term.trim().is_empty() {
+            SearchInput::Empty
+        } else if self.shared.read().unwrap().hide_categories {
+            SearchInput::Plain
+        } else {
+            SearchInput::WithCategories
+        }
+    }
+
+    fn prepend_commands(&mut self) {
+        if self.dock.is_none()
+            && matches!(
+                self.query.category,
+                search::Category::All | search::Category::App
+            )
+            && !self.query.term.trim().is_empty()
+        {
+            self.shared
+                .read()
+                .unwrap()
+                .commands
+                .prepend(&self.query.term, &mut self.hits);
+        }
+    }
+
     pub(super) fn row_hit(&self, target: Target) -> Option<search::Hit> {
         match target {
             Target::Row(i) | Target::Locate(i) => self.hits.get(i),
@@ -35,6 +61,9 @@ impl Ui {
         self.issue();
     }
     pub(super) fn issue(&mut self) {
+        if self.search_input() != SearchInput::WithCategories {
+            self.query.category = search::Category::All;
+        }
         self.query.attached = self.dock.is_some();
         self.query.min_bytes = self.shared.read().unwrap().search_min_bytes;
         self.pending = true;
@@ -43,12 +72,8 @@ impl Ui {
         }
         self.shelf.save_error = None;
         self.hits = Default::default();
-        if !self.building() && !self.query.attached && !self.query.term.trim().is_empty() {
-            self.shared
-                .read()
-                .unwrap()
-                .commands
-                .prepend(&self.query.term, &mut self.hits);
+        if !self.building() {
+            self.prepend_commands();
         }
         self.selected = 0;
         self.selection_lost = false;
@@ -126,13 +151,7 @@ impl Ui {
             .then(|| self.hits.get(self.selected))
             .flatten();
         self.hits = hits;
-        if self.dock.is_none() {
-            self.shared
-                .read()
-                .unwrap()
-                .commands
-                .prepend(&self.query.term, &mut self.hits);
-        }
+        self.prepend_commands();
         self.pending = false;
         if let Some(prev) = previous {
             if let Some(i) = self.hits.relocated(&prev, self.selected) {

@@ -21,6 +21,9 @@ const IME_BARRIER: usize = 109;
 const NEXT_CONTROL: usize = 110;
 const EDIT_LAYOUT: usize = 111;
 const HOVER_PAINT: usize = 112;
+const CATEGORY_ROWS: usize = 113;
+const CATEGORY: usize = 114;
+const HIDE_CATEGORIES: usize = 115;
 const ORIGINAL: &str = r"D:\alpha\report.txt";
 thread_local! {
     static ACTIVATION: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
@@ -36,6 +39,32 @@ pub(super) fn capture_activation(hit: &search::Hit, locate: bool) -> bool {
         -1
     }));
     true
+}
+
+unsafe fn click_category(h: HWND, index: i32, expected: search::Category, hits: isize) {
+    let get = |cmd| SendMessageW(h, INSPECT, cmd, 0);
+    let edit = GetDlgItem(h, 1);
+    let mut original = [0u16; 512];
+    GetWindowTextW(edit, original.as_mut_ptr(), 512);
+    get(21);
+    let rows = get(CATEGORY_ROWS) as i32;
+    assert!((1..=2).contains(&rows));
+    let cols = 10 / rows;
+    let width = ((get(6) as i32 - 24) / cols).min(68);
+    let x = 12 + (index % cols) * width + width / 2;
+    let y = HEAD + CATEGORY_ROW * (index / cols) + 14;
+    let point = ((px(y) << 16) | px(x)) as isize;
+    SendMessageW(h, WM_LBUTTONDOWN, 1, point);
+    SendMessageW(h, WM_LBUTTONUP, 0, point);
+    assert_eq!(
+        get(CATEGORY),
+        expected as isize,
+        "{expected:?}, {rows} rows"
+    );
+    wait(|| get(8) == 0 && get(2) == hits);
+    let mut after = [0u16; 512];
+    GetWindowTextW(edit, after.as_mut_ptr(), 512);
+    assert_eq!(original, after);
 }
 
 unsafe fn check_result_refresh(h: HWND, edit: HWND) {
@@ -103,6 +132,9 @@ fn hotkey_param(mods: u32, vk: u16) -> isize {
 
 pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
     match cmd {
+        CATEGORY_ROWS => ui(|u| u.layout.category_rows as isize),
+        CATEGORY => ui(|u| u.query.category as isize),
+        HIDE_CATEGORIES => ui(|u| u.draft().data.hide_categories as isize),
         NEXT_CONTROL => {
             key(h, VK_F6, 0);
             ui(|u| u.widgets.focused_row.map_or(-1, |i| i as isize))
@@ -218,7 +250,8 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
             if l == 0 {
                 place(h, false);
             } else {
-                let layout = Layout::measure(Mode::Quick, true, 0, true, (900, 512), (0, 0));
+                let layout =
+                    Layout::measure(Mode::Quick, SearchInput::Empty, 0, true, (900, 512), (0, 0));
                 ui(|u| {
                     u.layout = layout;
                     u.draft().frame = layout.frame;
@@ -383,7 +416,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         }
         HOVER_PAINT => {
             let move_to = |x, y| SendMessageW(h, WM_MOUSEMOVE, 0, ((px(y) << 16) | px(x)) as isize);
-            let y = HEAD + ITEM / 2;
+            let y = ui(|u| u.layout.top + ITEM / 2);
             move_to(180, y);
             UpdateWindow(h);
             move_to(181, y);
@@ -645,7 +678,7 @@ unsafe fn check_scroll_frames(h: HWND) -> bool {
             } else {
                 (
                     s.sample([0, 0, 52, 60]),
-                    s.sample([14, HEAD, 384, ITEM * 5]),
+                    s.sample([14, u.layout.top, 384, ITEM * 5]),
                 )
             }
         })
@@ -668,7 +701,11 @@ unsafe fn check_scroll_frames(h: HWND) -> bool {
             GetUpdateRgn(h, region, 0);
             // A frame should update the list but leave the sidebar logo
             // or magnifier and the input row untouched.
-            let y = if settings { 200 } else { HEAD + 20 };
+            let y = if settings {
+                200
+            } else {
+                ui(|u| u.layout.top + 20)
+            };
             ok &=
                 PtInRegion(region, px(38), px(37)) == 0 && PtInRegion(region, px(290), px(y)) != 0;
             UpdateWindow(h);
@@ -1166,6 +1203,8 @@ fn attached_picker() {
                 "Folder menu manager navigation"
             );
             search("ＧＷＣＧＱ　＊。txt　size：＜１０ＫＢ");
+            click_category(h, 5, search::Category::Code, 0);
+            click_category(h, 4, search::Category::Text, 1);
             assert_eq!(SendMessageW(h, INSPECT, 9, 8), 1);
             arrows(h, edit);
             SendMessageW(h, INSPECT, 11, 0);
@@ -1191,7 +1230,32 @@ fn attached_picker() {
             wait(|| get(8) == 0 && get(2) > 1);
             SetWindowTextW(edit, w!("cmd"));
             wait(|| get(8) == 0 && get(2) == 0);
+            // Leave only the minimum side width and click both rows.
+            let original = rect(picker);
+            SetWindowPos(
+                picker,
+                null_mut(),
+                r.left,
+                original.top,
+                r.right - r.left,
+                original.bottom - original.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
             search("高温 (传感器 | 数据) -草稿");
+            wait(|| get(CATEGORY_ROWS) == 2);
+            click_category(h, 6, search::Category::Image, 0);
+            click_category(h, 4, search::Category::Text, 1);
+            assert_eq!(SendMessageW(h, INSPECT, 9, 53), 1);
+            click_category(h, 0, search::Category::All, 1);
+            SetWindowPos(
+                picker,
+                null_mut(),
+                original.left,
+                original.top,
+                original.right - original.left,
+                original.bottom - original.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
             check_result_refresh(h, edit);
             SetWindowTextW(edit, w!(""));
             wait(|| get(2) == 2 && get(14) == 0);
@@ -1319,7 +1383,7 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
     } else {
         ui(|u| {
             // Illustrate the companion with fictitious paths, never a machine's test root.
-            let demo = matches!(index, 8 | 9).then(|| {
+            let demo = matches!(index, 8 | 9 | 53).then(|| {
                 let mut entries = vec![search::Hit::new(
                     r"D:\示例\科研资料\高温传感器 实验记录.txt".into(),
                     false,
@@ -1441,6 +1505,8 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "compact-command",
         "command-menu",
         "command-result",
+        "category-code",
+        "category-side",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -1744,6 +1810,9 @@ fn search_window() {
                     SetWindowTextW(edit, w!("实验 | 报告 | 论文 | 图 | 会议"));
                     wait(|| get(8) == 0 && get(2) > 5);
                     snap(24);
+                    let before = get(2);
+                    click_category(h, 5, search::Category::Code, 1);
+                    click_category(h, 0, search::Category::All, before);
                     scaled_window(h);
                     arrows(h, edit);
                     check_result_refresh(h, edit);
@@ -1787,6 +1856,27 @@ fn search_window() {
                 // Exercise the contextual shortcut action with a local test result.
                 SetWindowTextW(edit, w!("实验"));
                 wait(|| get(8) == 0 && get(2) == 6);
+                click_category(h, 5, search::Category::Code, 1);
+                snap(52);
+                click_category(h, 7, search::Category::Audio, 0);
+                let toggle_categories = || {
+                    SendMessageW(h, PREFS, 0, 0);
+                    click(65, Page::Results.y() + 15);
+                    get(21);
+                    let before = get(HIDE_CATEGORIES);
+                    click(LEFT + 112, HEADER / 2);
+                    assert_ne!(get(HIDE_CATEGORIES), before);
+                };
+                toggle_categories();
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(4) == 0 && get(CATEGORY_ROWS) == 1 && get(2) == 0);
+                toggle_categories();
+                click(RIGHT - 44, OPTIONS_H - 42);
+                wait(|| get(CATEGORY_ROWS) == 0 && get(8) == 0 && get(2) == 6);
+                assert_eq!(get(CATEGORY), search::Category::All as isize);
+                toggle_categories();
+                click(RIGHT - 44, OPTIONS_H - 42);
+                wait(|| get(CATEGORY_ROWS) == 1 && get(8) == 0 && get(2) == 6);
                 get(96);
                 PostMessageW(edit, WM_KEYDOWN, VK_APPS as usize, 1);
                 wait(|| in_menu(h));
@@ -1848,6 +1938,11 @@ fn search_window() {
                 SetWindowTextW(edit, w!("pwsh"));
                 wait(|| get(16) == 1 && get(8) == 0 && get(0) > 0);
                 snap(14);
+                click_category(h, 4, search::Category::Text, 0);
+                click_category(h, 2, search::Category::App, 1);
+                assert_eq!(get(16), 1);
+                SetWindowTextW(edit, w!("　"));
+                wait(|| get(CATEGORY_ROWS) == 0 && get(CATEGORY) == search::Category::All as isize);
                 SetWindowTextW(edit, w!("cmd"));
                 wait(|| get(16) == 1 && get(8) == 0);
                 SendMessageW(edit, WM_SETTEXT, 0, w!("实验") as isize);
@@ -1969,13 +2064,13 @@ fn search_window() {
                 PostMessageW(root, WM_LBUTTONUP, 0, copy);
                 wait(|| !in_menu(h) && MENU_RESULT.load(Ordering::SeqCst) == actions::COPY);
                 assert_eq!(get(14), 109);
-                check_menu_position(h, edit, HEAD + 7 * ITEM, ITEM);
+                check_menu_position(h, edit, HEAD + CATEGORY_ROW + 7 * ITEM, ITEM);
                 PostMessageW(edit, WM_KEYDOWN, VK_UP as usize, 1);
                 wait(|| get(14) == 108);
-                check_menu_position(h, edit, HEAD + 6 * ITEM, ITEM);
+                check_menu_position(h, edit, HEAD + CATEGORY_ROW + 6 * ITEM, ITEM);
                 PostMessageW(edit, WM_KEYDOWN, VK_HOME as usize, 1);
                 wait(|| get(14) == 0 && get(3) == 0);
-                check_menu_position(h, edit, HEAD, ITEM);
+                check_menu_position(h, edit, HEAD + CATEGORY_ROW, ITEM);
                 assert_eq!(get(EDIT_LAYOUT), 1, "unchanged native edit stays valid");
                 assert_eq!(get(HOVER_PAINT), 1, "only changing hover needs paint");
                 assert_eq!(get(51), 1, "results scroll repaint");
@@ -2474,16 +2569,16 @@ fn search_window() {
                 star();
                 snap(3);
                 let bar = |y| ((px(y) << 16) | px(get(6) as i32 - 4)) as isize;
-                SendMessageW(h, WM_LBUTTONDOWN, 1, bar(HEAD + BAR + 180));
-                SendMessageW(h, WM_LBUTTONUP, 0, bar(HEAD + BAR + 180));
+                SendMessageW(h, WM_LBUTTONDOWN, 1, bar(HEAD + CATEGORY_ROW + BAR + 180));
+                SendMessageW(h, WM_LBUTTONUP, 0, bar(HEAD + CATEGORY_ROW + BAR + 180));
                 assert_eq!(get(3), get(0), "page below thumb");
-                SendMessageW(h, WM_LBUTTONDOWN, 1, bar(HEAD + BAR + 10));
-                SendMessageW(h, WM_LBUTTONUP, 0, bar(HEAD + BAR + 10));
+                SendMessageW(h, WM_LBUTTONDOWN, 1, bar(HEAD + CATEGORY_ROW + BAR + 10));
+                SendMessageW(h, WM_LBUTTONUP, 0, bar(HEAD + CATEGORY_ROW + BAR + 10));
                 assert_eq!(get(3), 0, "page above thumb");
-                SendMessageW(h, WM_LBUTTONDOWN, 1, bar(HEAD + BAR + 10));
-                SendMessageW(h, WM_MOUSEMOVE, 1, bar(HEAD + BAR + 130));
+                SendMessageW(h, WM_LBUTTONDOWN, 1, bar(HEAD + CATEGORY_ROW + BAR + 10));
+                SendMessageW(h, WM_MOUSEMOVE, 1, bar(HEAD + CATEGORY_ROW + BAR + 130));
                 get(21);
-                SendMessageW(h, WM_LBUTTONUP, 0, bar(HEAD + BAR + 130));
+                SendMessageW(h, WM_LBUTTONUP, 0, bar(HEAD + CATEGORY_ROW + BAR + 130));
                 assert!(get(3) > 0, "file scrollbar drag");
                 SendMessageW(h, WM_MOUSEWHEEL, (6000i32 << 16) as usize, 0);
                 assert_eq!(get(3), 0);
@@ -2531,7 +2626,7 @@ fn search_window() {
                 SendMessageW(h, WM_LBUTTONUP, 0, drag(750, resized as i32 - 5));
                 SendMessageW(edit, WM_SETTEXT, 0, w!("扫描") as isize);
                 wait(|| get(2) == 110 && get(8) == 0);
-                click(86, 80);
+                click(86, HEAD + CATEGORY_ROW + 12);
                 wait(|| get(7) == 1 && get(8) == 0);
                 SendMessageW(
                     edit,

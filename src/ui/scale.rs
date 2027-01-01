@@ -188,7 +188,14 @@ fn conversions_and_companions() {
         }
         assert!(px(fit(1918)) <= 1918);
         for (w, h) in [(1920, 1032), (1366, 720), (3840, 2100), (1024, 720)] {
-            let layout = Layout::measure(Mode::Quick, true, 0, true, (fit(w), fit(h)), (0, 0));
+            let layout = Layout::measure(
+                Mode::Quick,
+                SearchInput::Empty,
+                0,
+                true,
+                (fit(w), fit(h)),
+                (0, 0),
+            );
             assert!(px(layout.width) <= w && px(layout.height) <= h);
             let frame = layout.frame;
             assert!(frame.right() - frame.left() >= 662);

@@ -101,6 +101,16 @@ catalog! {
     Keys => "快捷键", "Shortcuts";
     Commands => "快捷指令", "Commands";
     Index => "文件索引", "File index";
+    ShowCategories => "显示分类栏", "Show categories";
+    AllTypes => "全部", "All";
+    Apps => "应用", "Apps";
+    Documents => "文档", "Docs";
+    Text => "文本", "Text";
+    Code => "代码", "Code";
+    Images => "图片", "Images";
+    Audio => "音频", "Audio";
+    Video => "视频", "Video";
+    Archives => "压缩包", "Archives";
     SearchMinimum => "最小文件大小", "Minimum file size";
     Priorities => "路径优先级", "Path priorities";
     RankHigh => "高", "High";

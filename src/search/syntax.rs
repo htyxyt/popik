@@ -43,7 +43,7 @@ pub(super) enum Expr<'a> {
     AnySize,
     Parent(String),
     Full(String),
-    Kind(&'a str),
+    Kind(Option<super::Category>),
     Not(Box<Self>),
     All(Vec<Self>),
     Any(Vec<Self>),
@@ -212,13 +212,15 @@ impl<'a> Expr<'a> {
                             }
                             Self::Extension(ext)
                         }
-                        _ if word.starts_with("type:") => Self::Kind(word.split_once(':')?.1),
+                        _ if word.starts_with("type:") => {
+                            Self::Kind(super::Category::parse(word.split_once(':')?.1))
+                        }
                         _ if word.split_once(':').is_some_and(|(k, _)| {
                             matches!(k, "dir" | "folder" | "file" | "app")
                         }) =>
                         {
                             let (kind, term) = word.split_once(':')?;
-                            let k = Self::Kind(kind);
+                            let k = Self::Kind(super::Category::parse(kind));
                             if term.is_empty() {
                                 k
                             } else {
@@ -307,65 +309,7 @@ impl<'a> Expr<'a> {
             }
             Self::AnySize => Some(0),
             Self::Size(lo, hi) => (*lo..=*hi).contains(&entry.size()?).then_some(0),
-            Self::Kind(s) => {
-                let ext = entry.lower().rsplit_once('.').map_or("", |(_, e)| e);
-                let file = entry.size().is_some();
-                match *s {
-                    "dir" | "folder" => !file,
-                    "file" => file,
-                    "app" => entry.kind() == super::Kind::Application,
-                    "image" | "pic" => {
-                        file && matches!(
-                            ext,
-                            "png"
-                                | "jpg"
-                                | "jpeg"
-                                | "webp"
-                                | "gif"
-                                | "bmp"
-                                | "svg"
-                                | "tif"
-                                | "tiff"
-                                | "heic"
-                                | "avif"
-                        )
-                    }
-                    "doc" | "document" => {
-                        file && matches!(
-                            ext,
-                            "doc"
-                                | "docx"
-                                | "pdf"
-                                | "xls"
-                                | "xlsx"
-                                | "ppt"
-                                | "pptx"
-                                | "txt"
-                                | "md"
-                                | "rtf"
-                                | "csv"
-                                | "odt"
-                        )
-                    }
-                    "video" => {
-                        file && matches!(
-                            ext,
-                            "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v"
-                        )
-                    }
-                    "audio" => {
-                        file && matches!(
-                            ext,
-                            "mp3" | "flac" | "wav" | "m4a" | "aac" | "ogg" | "opus"
-                        )
-                    }
-                    "archive" => {
-                        file && matches!(ext, "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "bz2")
-                    }
-                    _ => false,
-                }
-                .then_some(0)
-            }
+            Self::Kind(kind) => kind.is_some_and(|k| k.matches(entry)).then_some(0),
             Self::Extension(ext) => {
                 // Keep the real filesystem extension boundary, even when the
                 // name contains full-width dots that look like separators.

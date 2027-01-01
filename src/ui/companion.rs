@@ -27,7 +27,7 @@ fn geometry(
     host: [i32; 4],
     work: RECT,
     mode: Mode,
-    empty: bool,
+    input: SearchInput,
     hits: usize,
 ) -> (Layout, i32, i32) {
     let [left, top, right, bottom] = host;
@@ -54,7 +54,7 @@ fn geometry(
         )
     };
     let available = (scale::fit(width.min(max_w)), scale::fit(height.min(max_h)));
-    let mut l = Layout::measure(mode, empty, hits, false, available, available);
+    let mut l = Layout::measure(mode, input, hits, false, available, available);
     if !side {
         l.width = available.0;
     }
@@ -94,13 +94,7 @@ pub(super) unsafe fn place_attached(h: HWND, p: Picker) {
     }
     scale::apply(scale::target(h, monitor, mi.rcWork));
     let (l, x, y, edit) = ui(|u| {
-        let (l, x, y) = geometry(
-            host,
-            mi.rcWork,
-            u.mode,
-            u.query.term.trim().is_empty(),
-            u.hits.len(),
-        );
+        let (l, x, y) = geometry(host, mi.rcWork, u.mode, u.search_input(), u.hits.len());
         u.layout = l;
         u.scroll(u.offset);
         u.dock.as_mut().unwrap().bounds = host;
@@ -340,19 +334,19 @@ pub(super) fn fits_work_area_and_keeps_buttons_clear() {
         bottom: px(900),
     };
     let host = [px(-1500), px(60), px(-720), px(540)];
-    let (bar, x, y) = geometry(host, work, Mode::Quick, true, 0);
+    let (bar, x, y) = geometry(host, work, Mode::Quick, SearchInput::Empty, 0);
     assert_eq!(bar.height, HEAD);
     assert_eq!(x, host[0]);
     assert!(y > host[3]);
-    let (list, x, y) = geometry(host, work, Mode::Files, true, 0);
+    let (list, x, y) = geometry(host, work, Mode::Files, SearchInput::Empty, 0);
     assert!(x >= host[2] && x + px(list.width) + 2 <= work.right + 1 && y == host[1]);
     let right = [px(-760), px(360), px(-20), px(895)];
-    let (list, x, _) = geometry(right, work, Mode::Files, false, 80);
+    let (list, x, _) = geometry(right, work, Mode::Files, SearchInput::WithCategories, 80);
     assert!(x + px(list.width) < right[0] && x >= work.left);
-    let (bar, _, y) = geometry(right, work, Mode::Quick, false, 80);
+    let (bar, _, y) = geometry(right, work, Mode::Quick, SearchInput::WithCategories, 80);
     assert!(y + px(bar.height) + 2 <= right[3] - px(90));
     let max = [work.left, work.top, work.right, work.bottom];
-    let (list, x, _) = geometry(max, work, Mode::Files, true, 0);
+    let (list, x, _) = geometry(max, work, Mode::Files, SearchInput::Empty, 0);
     assert_eq!(x, work.left);
     assert!(list.cols()[1].2 > list.cols()[1].1 && list.cols()[2].2 == list.cols()[2].1);
 }
