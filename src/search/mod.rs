@@ -3,6 +3,8 @@ mod bench;
 mod cache;
 mod category;
 pub use category::Category;
+mod column_sort;
+use column_sort::sort_rows;
 #[cfg(test)]
 mod fixtures;
 mod index;
@@ -309,44 +311,6 @@ impl Matcher {
         }
         Some(ids)
     }
-}
-
-// Partition large column sorts in place. A total order (including the row ID)
-// makes the sorted halves final, with no merge buffer or partial publication.
-fn sort_rows(
-    rows: &mut [usize],
-    compare: &(impl Fn(&usize, &usize) -> std::cmp::Ordering + Sync),
-    cancelled: &(impl Fn() -> bool + Sync),
-    workers: usize,
-) -> Option<()> {
-    if cancelled() {
-        return None;
-    }
-    if rows.len() <= 32768 {
-        rows.sort_unstable_by(compare);
-    } else if !rows.is_sorted_by(|a, b| !compare(a, b).is_gt()) {
-        let mid = rows.len() / 2;
-        rows.select_nth_unstable_by(mid, compare);
-        let (left, right) = rows.split_at_mut(mid);
-        let parallel = if workers > 1 {
-            thread::scope(|scope| {
-                let task = thread::Builder::new()
-                    .spawn_scoped(scope, || sort_rows(left, compare, cancelled, workers / 2))
-                    .ok()?;
-                let result = sort_rows(right, compare, cancelled, workers - workers / 2);
-                Some(task.join().unwrap().and(result))
-            })
-        } else {
-            None
-        };
-        if let Some(done) = parallel {
-            done?;
-        } else {
-            sort_rows(left, compare, cancelled, 1)?;
-            sort_rows(right, compare, cancelled, 1)?;
-        }
-    }
-    (!cancelled()).then_some(())
 }
 
 // The UI owns one immutable snapshot and row numbers. Only visible rows and
