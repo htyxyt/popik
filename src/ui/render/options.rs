@@ -143,7 +143,8 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
 fn header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
     let about = d.page == Page::About && d.finder.is_none() && d.form.is_none();
     ui.row()
-        .h(if about { 48 } else { HEADER })
+        .h(if about { ABOUT_HEADER } else { HEADER })
+        .drag_window()
         .w_fill()
         .gap(CLOSE_SPACE - 32)
         .items_center()

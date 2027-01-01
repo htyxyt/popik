@@ -817,12 +817,9 @@ fn settings_sidebar_and_list_fit_all_heights() {
             + LANG_ROW
             + f.language();
         assert!(used <= f.height);
-        assert!(!f.draggable(Page::Layout, false, 60, f.brand() + 16));
-        for page in [Page::Folders, Page::Results, Page::Favorites] {
-            assert!(!f.draggable(page, false, f.right() - 100, HEADER / 2));
-        }
-        assert!(!f.draggable(Page::Favorites, false, f.left() + 54, HEADER / 2));
-        assert!(f.draggable(Page::Layout, false, f.left() + 65, HEADER / 2));
+        assert!(!f.draggable(false, 60., (f.brand() + 16) as f32));
+        assert!(f.draggable(false, (f.left() + 65) as f32, 50.));
+        assert!(!f.draggable(true, (f.left() + 65) as f32, 50.));
         d.frame = f;
         for (p, _, _) in TABS {
             d.page = p;

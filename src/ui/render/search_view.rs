@@ -12,6 +12,7 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
         .children(|ui| {
             ui.row()
                 .h(HEAD)
+                .drag_window()
                 .w_fill()
                 .pl(19)
                 .pr(16)
@@ -277,7 +278,7 @@ fn result(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction, row: usize) {
                             matched(ui, &u.query.term, &title, false, 16., fg);
                             matched(ui, &u.query.term, &path, true, 12.5, SUB);
                         });
-                        if selected || matches!(u.hover,Target::Row(j)|Target::Locate(j) if i==j) {
+                        if selected || u.hover == Target::Row(i) {
                             let msg = if u.dock.is_some() {
                                 Msg::JumpParent
                             } else {

@@ -235,6 +235,11 @@ impl Present for Ui {
 }
 
 impl Surface {
+    // The completed layout includes nested controls and their clipping.
+    pub(in crate::ui) fn header_control(&self, x: f32, y: f32) -> bool {
+        self.context.title_bar_widget_at(x, y)
+    }
+
     // CPUI exposes thumb hit testing, but only drags the thumb. Let the
     // host retain page-up/page-down clicks elsewhere on the track.
     pub(in crate::ui) fn on_thumb(&mut self, x: i32, y: i32) -> bool {

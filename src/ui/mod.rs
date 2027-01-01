@@ -112,49 +112,41 @@ impl Ui {
             HWND_TOPMOST
         }
     }
-    fn pointer(&mut self, x: i32, y: i32) {
+    fn logical_point(&self, x: i32, y: i32) -> (f32, f32) {
         let scale = if self.preferences.is_some() {
-            1. / self.layout.frame.scale(self.layout.width)
+            self.layout.frame.scale(self.layout.width)
         } else {
             1.
         };
-        self.widgets.pointer = Some((x as f32 * scale, y as f32 * scale));
+        (x as f32 / scale, y as f32 / scale)
+    }
+    fn pointer(&mut self, x: i32, y: i32) {
+        self.widgets.pointer = Some(self.logical_point(x, y));
     }
     fn hit(&self, x: i32, y: i32) -> Target {
-        if let Some(d) = &self.preferences {
-            let width = self.layout.width.max(1);
-            let (x, y) = (x * d.frame.width / width, y * d.frame.width / width);
-            if self.widgets.select_open.is_none()
-                && d.frame
-                    .draggable(d.page, d.form.is_some() || d.finder.is_some(), x, y)
-            {
-                return Target::Move;
-            }
+        // CPUI resolves buttons. Only intercept empty header space for
+        // native dragging and focusing the search edit.
+        let (lx, ly) = self.logical_point(x, y);
+        if ly < HEADER.max(HEAD) as f32
+            && self
+                .surface
+                .as_ref()
+                .is_some_and(|s| s.header_control(lx, ly))
+        {
             return Target::None;
         }
-        let w = self.layout.width;
-        if self.file_list() && (w - 156..w - 116).contains(&x) && (12..55).contains(&y) {
-            return Target::Pin;
-        }
-        if !self.hits.is_empty() && (w - 116..w - 76).contains(&x) && (12..55).contains(&y) {
-            return Target::Star;
-        }
-        if self.home() && (HEAD..HEAD + BAR).contains(&y) {
-            return if (w - 114..w - 12).contains(&x) {
-                Target::Manage
+        if let Some(d) = &self.preferences {
+            let about = d.page == Page::About && d.form.is_none() && d.finder.is_none();
+            return if self.widgets.select_open.is_none()
+                && self.surface.is_some()
+                && d.frame.draggable(about, lx, ly)
+            {
+                Target::Move
             } else {
                 Target::None
             };
         }
-        let t = self.layout.at(x, y, self.visual_len(), self.offset, false);
-        if let Target::Locate(i) = t
-            && self
-                .hits
-                .get(i)
-                .is_some_and(|hit| hit.kind() == Kind::Command)
-        {
-            return Target::Row(i);
-        }
+        let t = self.layout.at(x, y, self.visual_len(), self.offset);
         if let Target::Row(row) = t {
             return self.item(row).map_or(Target::None, Target::Row);
         }
@@ -1424,7 +1416,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 if u.offset == offset {
                     return;
                 }
-                if matches!(u.hover, Target::Row(_) | Target::Locate(_)) {
+                if matches!(u.hover, Target::Row(_)) {
                     u.hover = Target::None;
                 }
                 let l = u.layout;
@@ -1504,7 +1496,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             if let Some(i) = ui(|u| {
                 let pressed = u.widgets.right_hit.take();
                 let t = u.hit(x, y);
-                let (Target::Row(i) | Target::Locate(i)) = t else {
+                let Target::Row(i) = t else {
                     return None;
                 };
                 u.matches_press(t, pressed.as_ref()).then_some(i)

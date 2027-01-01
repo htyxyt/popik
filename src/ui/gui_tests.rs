@@ -13,6 +13,7 @@ const ACTIVATE: usize = 102;
 const PRESS: usize = 103;
 const EMPTY_DOWN: usize = 104;
 const BOUND_PICKER: usize = 105;
+const HEADER_HIT: usize = 106;
 const ORIGINAL: &str = r"D:\alpha\report.txt";
 thread_local! {
     static ACTIVATION: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
@@ -95,6 +96,19 @@ fn hotkey_param(mods: u32, vk: u16) -> isize {
 
 pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
     match cmd {
+        HEADER_HIT => ui(|u| {
+            let (x, y) = coords(l);
+            let (lx, ly) = u.logical_point(x, y);
+            if u.surface.as_ref().is_some_and(|s| s.header_control(lx, ly))
+                && u.hit(x, y) == Target::None
+            {
+                1
+            } else if u.hit(x, y) == Target::Move {
+                2
+            } else {
+                0
+            }
+        }),
         BOUND_PICKER => ui(|u| u.dock.as_ref().map_or(0, |d| d.picker.hwnd() as isize)),
         PRESS if l == 0 => {
             ACTIVATION.set(Some(0));
@@ -1333,16 +1347,29 @@ unsafe fn scaled_window(h: HWND) {
     assert_ne!(GetWindowRect(h, &mut r), 0);
     let get = |i| SendMessageW(h, INSPECT, i, 0);
     let initial = get(44) as usize;
-    for d in [120, 144, 168, 192, 240, initial] {
+    for d in [96, 120, 144, 168, 192, 240, initial] {
         SendMessageW(h, WM_DPICHANGED, d | (d << 16), (&raw const r) as isize);
         assert_eq!(get(44) as usize, d);
         get(21);
         assert_eq!(get(50), 1, "visible window has a CPUI surface");
+        let hit = |x: i32, y: i32| {
+            let physical = |n: i32| (n * d as i32 + 48) / 96;
+            SendMessageW(
+                h,
+                INSPECT,
+                HEADER_HIT,
+                (physical(y) << 16 | physical(x)) as isize,
+            )
+        };
         if get(4) == 0 {
+            assert_eq!(hit(get(6) as i32 - 36, HEAD / 2), 1, "settings at {d}");
+            assert_eq!(hit(18, HEAD / 2), 2, "search drag at {d}");
             let mut e = RECT::default();
             assert_ne!(GetWindowRect(GetDlgItem(h, 1), &mut e), 0);
             assert_eq!(e.bottom - e.top, (32 * d as i32 + 48) / 96);
             assert_eq!(get(45), (21 * d as isize + 48) / 96);
+        } else {
+            assert_eq!(hit(43, 16), 2, "brand drag at {d}");
         }
     }
 }
@@ -2003,6 +2030,15 @@ fn search_window() {
                 click(RIGHT - 54, OPTIONS_H - 42);
                 assert_eq!(get(19), 0);
                 tab(Page::Managers);
+                assert_eq!(
+                    SendMessageW(
+                        h,
+                        INSPECT,
+                        HEADER_HIT,
+                        ((px(HEADER / 2) << 16) | px(RIGHT - 16)) as isize
+                    ),
+                    1
+                );
                 snap(4);
                 let bar = |y| ((px(y) << 16) | px(RIGHT - 4)) as isize;
                 SendMessageW(h, WM_MOUSEMOVE, 0, bar(HEADER + 9));

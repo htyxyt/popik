@@ -48,22 +48,16 @@ impl SettingsFrame {
     pub fn search_row(self) -> i32 {
         self.fit(36, 42)
     }
-    // Keep the close button and first-row controls out of the drag region.
-    pub fn draggable(self, page: Page, editing: bool, x: i32, y: i32) -> bool {
-        if x < SIDEBAR {
-            return y < self.brand();
-        }
-        if y >= HEADER || x >= self.right() - CLOSE_SPACE {
-            return false;
-        }
-        if editing {
-            return true;
-        }
-        match page {
-            Page::Favorites => x < self.left() || y < 12,
-            Page::Results | Page::Folders => x < self.right() - CLOSE_SPACE - 168,
-            _ => true,
-        }
+    // CPUI excludes the controls within this strip.
+    pub fn draggable(self, about: bool, x: f32, y: f32) -> bool {
+        let height = if x < SIDEBAR as f32 {
+            self.brand()
+        } else if about {
+            ABOUT_HEADER
+        } else {
+            HEADER
+        };
+        (0.0..self.width as f32).contains(&x) && (0.0..height as f32).contains(&y)
     }
     pub fn group(self) -> i32 {
         self.fit(19, 29)
@@ -169,44 +163,25 @@ impl Layout {
             (Column::Size, size, w - 14),
         ]
     }
-    pub fn at(self, x: i32, y: i32, count: usize, offset: usize, prefs: bool) -> Target {
+    pub fn at(self, x: i32, y: i32, count: usize, offset: usize) -> Target {
         if x < 0 || x >= self.width || y < 0 || y >= self.height {
-            return Target::None;
-        }
-        if prefs {
             return Target::None;
         }
         if self.files && x >= self.width - 20 && y >= self.height - 20 {
             return Target::Resize;
         }
         if y < HEAD {
-            if (self.width - 58..self.width - 12).contains(&x) {
-                return Target::Settings;
-            }
             if x < 52 || y < 10 {
                 return Target::Move;
             }
             return Target::Input;
         }
-        if y < self.top {
-            for (col, start, end) in self.cols() {
-                if (start..end).contains(&x) {
-                    return Target::Sort(col);
-                }
-            }
-        } else if y < self.top + self.row * self.rows as i32 && self.rows > 0 {
+        if y >= self.top && y < self.top + self.row * self.rows as i32 && self.rows > 0 {
             if x > self.width - 14 && count > self.rows {
                 return Target::Scroll;
             }
             let i = offset + ((y - self.top) / self.row) as usize;
             if i < count {
-                let dy = (y - self.top) % self.row;
-                if !self.files
-                    && (self.width - 132..self.width - 24).contains(&x)
-                    && (11..43).contains(&dy)
-                {
-                    return Target::Locate(i);
-                }
                 return Target::Row(i);
             }
         }
@@ -284,6 +259,7 @@ pub const PADDING: i32 = 36;
 pub const LEFT: i32 = SIDEBAR + PADDING;
 #[cfg(test)]
 pub const RIGHT: i32 = OPTIONS_W - PADDING;
+pub const ABOUT_HEADER: i32 = 48;
 pub const HEADER: i32 = 72;
 pub const EDIT_Y: i32 = HEADER + 48;
 pub const WINDOW_OPTIONS: [(Msg, Msg); 5] = [
@@ -358,22 +334,16 @@ fn two_exclusive_layouts() {
     let l = measure(Mode::Files, true, 0);
     assert_eq!(l.height, measure(Mode::Files, false, 1).height);
     assert!(l.rows >= 14);
-    assert_eq!(l.at(50, l.top + ROW, 500, 42, false), Target::Row(43));
-    assert_eq!(
-        l.at(60, HEAD + 4, 500, 42, false),
-        Target::Sort(Column::Name)
-    );
+    assert_eq!(l.at(50, l.top + ROW, 500, 42), Target::Row(43));
+    assert_eq!(l.at(60, HEAD + 4, 500, 42), Target::None);
 }
 
-#[cfg(test)]
 #[test]
-fn quick_folder_button_follows_scroll() {
+fn quick_folder_button_and_row_share_the_same_press_identity() {
     let l = Layout::measure(Mode::Quick, false, 25, false, (1300, 880), (960, 648));
-    assert_eq!(l.at(580, HEAD + 25, 25, 9, false), Target::Locate(9));
-    assert_eq!(l.at(100, HEAD + 25, 25, 9, false), Target::Row(9));
-    assert_eq!(
-        l.at(580, HEAD + ITEM + 25, 25, 9, false),
-        Target::Locate(10)
-    );
-    assert_eq!(l.at(580, HEAD + 25, 0, 0, false), Target::None);
+    for x in [100, 580] {
+        assert_eq!(l.at(x, HEAD + 25, 25, 9), Target::Row(9));
+        assert_eq!(l.at(x, HEAD + ITEM + 25, 25, 9), Target::Row(10));
+    }
+    assert_eq!(l.at(580, HEAD + 25, 0, 0), Target::None);
 }
