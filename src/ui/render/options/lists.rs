@@ -98,7 +98,7 @@ pub(super) fn heading(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction
             }
             ui.spacer();
             ui.text(Msg::ShowWindows.text());
-            switch(ui, ev, d.data.show_windows, Msg::ShowWindows.text(), 0);
+            switch(ui, ev, d.data.show_windows, Msg::ShowWindows.text(), None);
         }
         Page::Exceptions => {
             if u.aiming {
@@ -400,7 +400,7 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
                     let a = &crate::providers::ADAPTERS[i];
                     let name = if i == 0 { Msg::Explorer.text() } else { a.name };
                     pair(ui, name, a.hint.text());
-                    switch(ui, ev, d.data.managers.enabled(i), name, i);
+                    switch(ui, ev, d.data.managers.enabled(i), name, Some(i));
                     return;
                 }
                 Page::Keys => {
@@ -514,7 +514,7 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
                         ui.key(path, |ui| schedule(ui, u, d, ev, i));
                     }
                     if fixed {
-                        switch(ui, ev, active, &name, i);
+                        switch(ui, ev, active, &name, Some(i));
                         return;
                     }
                 }
@@ -540,6 +540,12 @@ impl Interaction {
         {
             ui.focus(&r);
             self.select_open = Some(r.id());
+        }
+        if self.navigating
+            && r.focused()
+            && let Target::Plan(i, _) = t
+        {
+            self.focused_row = Some(i);
         }
         self.hand |= r.hovered();
         if self.navigating && ui.key_pressed_on(&r, cpui::Key::Space) && self.select_open.is_none()

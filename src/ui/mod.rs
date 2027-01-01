@@ -1039,6 +1039,12 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                 deliver(h);
                 return true;
             }
+            // A header/footer control must not act on an old list selection.
+            if (matches!(k, VK_DELETE | VK_APPS) || k == VK_RETURN && mods == MOD_CONTROL)
+                && ui(|u| u.widgets.focused_row.is_none())
+            {
+                return true;
+            }
             if !matches!(k, VK_SHIFT | VK_CONTROL | VK_MENU) {
                 ui(|u| u.widgets.end_navigation());
             }

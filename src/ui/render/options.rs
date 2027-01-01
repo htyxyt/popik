@@ -49,9 +49,12 @@ fn pair(ui: &mut View<'_>, name: &str, hint: &str) {
     });
 }
 
-fn switch(ui: &mut View<'_>, ev: &mut Interaction, mut on: bool, label: &str, i: usize) {
+fn switch(ui: &mut View<'_>, ev: &mut Interaction, mut on: bool, label: &str, row: Option<usize>) {
     let r = ui.switch(&mut on, "").aria_label(label).response();
-    ev.response(r, Target::Toggle(i));
+    if ev.navigating && r.focused() {
+        ev.focused_row = row;
+    }
+    ev.response(r, Target::Toggle(row.unwrap_or(0)));
 }
 
 fn tab(

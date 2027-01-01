@@ -19,7 +19,13 @@ pub(super) fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                             Msg::CompanionOff
                         },
                     );
-                    switch(ui, ev, d.data.companion.enabled, Msg::Companion.text(), 0);
+                    switch(
+                        ui,
+                        ev,
+                        d.data.companion.enabled,
+                        Msg::Companion.text(),
+                        None,
+                    );
                 });
         }
         let height = d.frame.fit(148, 228);

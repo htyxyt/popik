@@ -11,6 +11,16 @@ fn color(value: u32) -> Color {
 }
 impl Interaction {
     fn response(&mut self, r: Response, t: Target) {
+        if self.navigating && r.focused() {
+            match t {
+                Target::Edit(i)
+                | Target::Remove(i)
+                | Target::Scan(i)
+                | Target::Record(i)
+                | Target::Behavior(i) => self.focused_row = Some(i),
+                _ => {}
+            }
+        }
         self.hand |= r.hovered();
         if r.clicked() || r.changed() {
             self.action = Some(t);

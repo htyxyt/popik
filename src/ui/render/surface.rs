@@ -19,6 +19,7 @@ pub(in crate::ui) struct Interaction {
     pub double: bool,
     pub key: Option<cpui::Key>,
     pub navigating: bool,
+    pub focused_row: Option<usize>,
     pub backward: bool,
     pub digit: Option<char>,
     pub schedule_edit: Option<usize>,
@@ -51,6 +52,7 @@ impl App for Ui {
         let mut input = std::mem::take(&mut self.widgets);
         input.hand = false;
         input.scan_hover = None;
+        input.focused_row = None;
         if input.navigating {
             // Tab may settle in a second pass, after focus left a time field.
             input.schedule_edit = None;
@@ -68,6 +70,16 @@ impl App for Ui {
             ui.key("search", |ui| {
                 super::search_view::search(ui, self, &mut input)
             });
+        }
+        // Keep row shortcuts aligned with the control CPUI actually focused.
+        if input.navigating
+            && let Some(d) = &mut self.preferences
+            && let Some(i) = input.focused_row.or(input.schedule_edit)
+            && i < d.count()
+            && d.focus != i
+        {
+            d.focus = i;
+            ui.request_repaint();
         }
         // A time stepper can repeat on timed frames and request another
         // layout pass. Give it the updated draft value on that pass.

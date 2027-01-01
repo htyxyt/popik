@@ -18,6 +18,7 @@ const FOCUS_NAME: usize = 107;
 const BACKWARD: usize = 108;
 static IME_CHECKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const IME_BARRIER: usize = 109;
+const NEXT_CONTROL: usize = 110;
 const ORIGINAL: &str = r"D:\alpha\report.txt";
 thread_local! {
     static ACTIVATION: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
@@ -100,6 +101,10 @@ fn hotkey_param(mods: u32, vk: u16) -> isize {
 
 pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
     match cmd {
+        NEXT_CONTROL => {
+            key(h, VK_F6, 0);
+            ui(|u| u.widgets.focused_row.map_or(-1, |i| i as isize))
+        }
         FOCUS_NAME => ui(|u| {
             use crate::i18n::Msg;
             let name = u.surface.as_ref().and_then(|s| s.accessible_focus());
@@ -2110,6 +2115,17 @@ fn search_window() {
                     1
                 );
                 snap(4);
+                // Traversal reveals switches below the viewport without toggling them.
+                let n = crate::providers::ADAPTERS.len();
+                let rows = (0..n + 8)
+                    .map(|_| get(NEXT_CONTROL))
+                    .filter(|&i| i >= 0)
+                    .take(n)
+                    .collect::<Vec<_>>();
+                assert_eq!(rows, (0..n as isize).collect::<Vec<_>>());
+                assert!(get(42) > 0, "F6 reveals off-screen rows");
+                SendMessageW(h, WM_MOUSEWHEEL, (2400i32 << 16) as usize, 0);
+                wait(|| get(42) == 0);
                 let bar = |y| ((px(y) << 16) | px(RIGHT - 4)) as isize;
                 SendMessageW(h, WM_MOUSEMOVE, 0, bar(HEADER + 9));
                 get(21);
