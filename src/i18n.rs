@@ -83,7 +83,7 @@ catalog! {
     IntervalHint => "间隔可输入 1 分钟至 7 天，保存后生效。", "Set an interval from 1 minute to 7 days and save to apply.";
     ScanOne => "立即更新此目录", "Update this folder now";
     StarError => "收藏保存失败，请检查配置目录权限", "Could not save favorites. Check folder permissions.";
-    Behavior => "窗口行为", "Behavior";
+    Behavior => "显示与行为", "Window options";
     StartPosition => "主搜索窗口位置", "Main search position";
     Centered => "居中显示", "Center on screen";
     CenteredHint => "在鼠标所在屏幕的工作区中央唤起", "Open in the center of the display under the pointer";
@@ -101,6 +101,8 @@ catalog! {
     Keys => "快捷键", "Shortcuts";
     Commands => "快捷指令", "Commands";
     Index => "文件索引", "File index";
+    SearchDisplay => "主窗口与伴随搜索", "Main and companion search";
+    CategoryHint => "输入搜索词后，在搜索框下方显示应用、文本、代码、图片等分类。", "Show filters such as Apps, Text, Code and Images below the search box as you type.";
     ShowCategories => "显示分类栏", "Show categories";
     AllTypes => "全部", "All";
     Apps => "应用", "Apps";

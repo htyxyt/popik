@@ -97,15 +97,26 @@ pub(super) fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
 
 pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     for (i, (name, hint)) in WINDOW_OPTIONS.into_iter().enumerate() {
-        if i == 2 {
+        let category = i == CATEGORY_OPTION;
+        if i == 2 || category {
             ui.row()
-                .h(d.frame.fit(38, 54))
+                .h(d.frame.fit(34, 48))
                 .items_center()
                 .children(|ui| {
-                    style::heading(ui, Msg::FileBehavior.text());
+                    style::heading(
+                        ui,
+                        if category {
+                            Msg::SearchDisplay
+                        } else {
+                            Msg::FileBehavior
+                        }
+                        .text(),
+                    );
                 });
         }
-        let mut active = if i < 2 {
+        let mut active = if category {
+            !d.data.hide_categories
+        } else if i < 2 {
             d.data.remember_position == (i == 1)
         } else {
             d.data.file_window == crate::settings::FileWindow::MODES[i - 2]
@@ -113,15 +124,15 @@ pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
         let (_, r) = ui
             .row()
             .w_fill()
-            .h(d.frame.fit(58, 86))
+            .h(d.frame.fit(44, 66))
             .items_center()
             .px(14)
             .gap(10)
             .rounded(style::PANEL_RADIUS)
-            .bg(color(if active { SOFT } else { WHITE }))
+            .bg(color(if active && !category { SOFT } else { WHITE }))
             .border(
                 1,
-                color(if active || d.focus == i {
+                color(if (active && !category) || d.focus == i {
                     BLUE
                 } else {
                     style::LINE
@@ -129,6 +140,16 @@ pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
             )
             .hover(|s| s.border(1, color(BLUE)))
             .children_with_response(|ui| {
+                if category {
+                    pair(ui, name.text(), hint.text());
+                    ev.response(
+                        ui.switch(&mut active, "")
+                            .aria_label(name.text())
+                            .response(),
+                        Target::Behavior(i),
+                    );
+                    return;
+                }
                 ev.response(
                     ui.radio(&mut active, true, "")
                         .aria_label(name.text())
@@ -139,7 +160,7 @@ pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
             });
         ev.response(r, Target::Behavior(i));
         if i + 1 < WINDOW_OPTIONS.len() {
-            gap(ui, d.frame.fit(4, 10));
+            gap(ui, d.frame.fit(3, 8));
         }
     }
 }

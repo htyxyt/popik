@@ -1507,6 +1507,8 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "command-result",
         "category-code",
         "category-side",
+        "window-options-en",
+        "compact-window-options",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -1794,7 +1796,7 @@ fn search_window() {
                     click(LANG_X + 60, LANG_Y - 46);
                     click(65, Page::Behavior.y() + 15);
                     click(380, 205);
-                    click(380, 455);
+                    click(380, 375);
                     click(RIGHT - 44, OPTIONS_H - 42);
                     assert_eq!(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST, 0);
                     SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
@@ -1861,10 +1863,10 @@ fn search_window() {
                 click_category(h, 7, search::Category::Audio, 0);
                 let toggle_categories = || {
                     SendMessageW(h, PREFS, 0, 0);
-                    click(65, Page::Results.y() + 15);
+                    click(65, Page::Behavior.y() + 15);
                     get(21);
                     let before = get(HIDE_CATEGORIES);
-                    click(LEFT + 112, HEADER / 2);
+                    click(RIGHT - 32, 565);
                     assert_ne!(get(HIDE_CATEGORIES), before);
                 };
                 toggle_categories();
@@ -2219,6 +2221,16 @@ fn search_window() {
                 assert_eq!(get(63), 4);
                 tab(Page::Behavior);
                 snap(21);
+                SendMessageW(h, INSPECT, 64, 1);
+                snap(55);
+                for _ in 0..CATEGORY_OPTION {
+                    press(VK_DOWN);
+                }
+                press(VK_SPACE);
+                wait(|| get(HIDE_CATEGORIES) == 1);
+                press(VK_SPACE);
+                wait(|| get(HIDE_CATEGORIES) == 0);
+                SendMessageW(h, INSPECT, 64, 0);
                 tab(Page::Keys);
                 snap(12);
                 click(770, HEADER + 35);
@@ -2484,6 +2496,8 @@ fn search_window() {
                 snap(46);
                 key(VK_UP);
                 wait(|| get(93) == 0);
+                tab(Page::Behavior);
+                snap(54);
                 tab(Page::Results);
                 snap(44);
                 SendMessageW(h, INSPECT, 64, 1);

@@ -296,12 +296,14 @@ pub const RIGHT: i32 = OPTIONS_W - PADDING;
 pub const ABOUT_HEADER: i32 = 48;
 pub const HEADER: i32 = 72;
 pub const EDIT_Y: i32 = HEADER + 48;
-pub const WINDOW_OPTIONS: [(Msg, Msg); 5] = [
+pub const CATEGORY_OPTION: usize = 5;
+pub const WINDOW_OPTIONS: [(Msg, Msg); 6] = [
     (Msg::Centered, Msg::CenteredHint),
     (Msg::Remember, Msg::RememberHint),
     (Msg::AutoHide, Msg::AutoHideHint),
     (Msg::KeepOpen, Msg::KeepOpenHint),
     (Msg::Pin, Msg::PinHint),
+    (Msg::ShowCategories, Msg::CategoryHint),
 ];
 pub const LANG_ROW: i32 = 40;
 #[cfg(test)]

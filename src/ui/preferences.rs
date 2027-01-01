@@ -102,11 +102,11 @@ impl Draft {
             Page::Layout => data.mode != saved.mode || data.companion != saved.companion,
             Page::Behavior => {
                 data.file_window != saved.file_window
+                    || data.hide_categories != saved.hide_categories
                     || data.remember_position != saved.remember_position
             }
             Page::Results => {
-                data.hide_categories != saved.hide_categories
-                    || data.search_min_bytes != saved.search_min_bytes
+                data.search_min_bytes != saved.search_min_bytes
                     || data.priorities != saved.priorities
             }
             Page::Folders => !data.same_index(saved) || data.schedules != saved.schedules,
@@ -314,7 +314,7 @@ impl Draft {
     pub fn step(&mut self, by: i32) {
         self.focus =
             (self.focus as i32 + by).clamp(0, self.count().saturating_sub(1) as i32) as usize;
-        if self.page == Page::Results {
+        if matches!(self.page, Page::Results | Page::Behavior) {
             return;
         }
         let (_, row, h) = self.viewport();
@@ -346,7 +346,9 @@ impl Draft {
             }
             Target::Behavior(i) if i < WINDOW_OPTIONS.len() => {
                 self.focus = i;
-                if i < 2 {
+                if i == CATEGORY_OPTION {
+                    self.data.hide_categories = !self.data.hide_categories;
+                } else if i < 2 {
                     self.data.remember_position = i == 1;
                 } else {
                     self.data.file_window = settings::FileWindow::MODES[i - 2];
@@ -443,9 +445,6 @@ impl Draft {
             Target::FavoriteFiles(files) => {
                 self.favorite_files = files;
                 self.focus = 0;
-            }
-            Target::Toggle(0) if self.page == Page::Results => {
-                self.data.hide_categories = !self.data.hide_categories;
             }
             Target::Toggle(0) if self.page == Page::Favorites => {
                 self.data.show_windows = !self.data.show_windows
@@ -947,6 +946,15 @@ fn settings_pages_restore_selection_and_mark_only_changes() {
         assert_eq!(p as usize, i);
         assert!(!d.changed(p, &saved));
     }
+    d.action(Target::Tab(Page::Behavior));
+    d.step(99);
+    assert_eq!(d.focus, CATEGORY_OPTION);
+    d.action(Target::Behavior(d.focus));
+    assert!(d.data.hide_categories && d.changed(Page::Behavior, &saved));
+    assert!(!d.changed(Page::Results, &saved));
+    assert!(d.data.same_index(&saved));
+    d.action(Target::Behavior(d.focus));
+    assert_eq!(d.data, saved);
     d.action(Target::Tab(Page::Managers));
     d.step(12);
     let scroll = d.scroll_y;

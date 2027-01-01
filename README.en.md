@@ -103,7 +103,7 @@ Supported sources include File Explorer, Arke, Total Commander, Directory Opus, 
 
 ## Search syntax
 
-Start typing to show **All, Folders, Apps, Docs, Text, Code, Images, Audio, Video, and Archives** below the search box. Your selection applies alongside any filters you type. Choose **All** to remove only the category filter. Clearing the input also resets the category. To hide the bar in both main and companion searches, turn off **Settings → Search results → Show categories**.
+Start typing to show **All, Folders, Apps, Docs, Text, Code, Images, Audio, Video, and Archives** below the search box. Your selection applies alongside any filters you type. Choose **All** to remove only the category filter. Clearing the input also resets the category. To hide the bar in both main and companion searches, turn off **Settings → Window options → Show categories**.
 
 Text includes plain text, Markdown and logs. Code includes source files, scripts and common configuration files. Docs still includes TXT and Markdown. Categories use names and extensions without reading file contents.
 
@@ -181,7 +181,7 @@ The main menu and its submenus have a thin border and no shadow. Available comma
 - The side panel shows favorites when the query is empty. Files and folders are grouped separately, with optional Windows favorites. Both companion layouts move with the file dialog.
 - Windows scale to the display's DPI. Screenshots use sample files and folders. Companion screenshots show just the Popik portion.
 
-![Position and focus options](assets/screenshots/behavior.png)
+![Window position, file list behavior and category visibility](assets/screenshots/behavior-en.png)
 
 ![Side panel showing favorite folders and files](assets/screenshots/side.png)
 
