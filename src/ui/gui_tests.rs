@@ -67,6 +67,35 @@ unsafe fn click_category(h: HWND, index: i32, expected: search::Category, hits: 
     assert_eq!(original, after);
 }
 
+unsafe fn check_category_bar(h: HWND, counts: [isize; 10]) {
+    use search::Category;
+    let categories = [
+        Category::All,
+        Category::Folder,
+        Category::App,
+        Category::Document,
+        Category::Text,
+        Category::Code,
+        Category::Image,
+        Category::Audio,
+        Category::Video,
+        Category::Archive,
+    ];
+    for (i, (category, count)) in categories.into_iter().zip(counts).enumerate() {
+        click_category(h, i as i32, category, count);
+    }
+    click_category(h, 0, Category::All, counts[0]);
+}
+
+unsafe fn check_main_categories(h: HWND, edit: HWND) {
+    // The synthetic index has one example shortcut. Exclude it so the
+    // test never reads a .lnk outside its own fixtures.
+    SetWindowTextW(edit, w!("size:any NOT ext:lnk"));
+    let get = |cmd| SendMessageW(h, INSPECT, cmd, 0);
+    wait(|| get(8) == 0 && get(2) == 127);
+    check_category_bar(h, [127, 2, 0, 119, 2, 1, 2, 0, 1, 1]);
+}
+
 unsafe fn check_result_refresh(h: HWND, edit: HWND) {
     let refresh = |n| SendMessageW(h, INSPECT, REFRESH, n);
     let check = |expected| {
@@ -1203,7 +1232,7 @@ fn attached_picker() {
                 "Folder menu manager navigation"
             );
             search("ＧＷＣＧＱ　＊。txt　size：＜１０ＫＢ");
-            click_category(h, 5, search::Category::Code, 0);
+            check_category_bar(h, [1, 0, 0, 1, 1, 0, 0, 0, 0, 0]);
             click_category(h, 4, search::Category::Text, 1);
             assert_eq!(SendMessageW(h, INSPECT, 9, 8), 1);
             arrows(h, edit);
@@ -1243,7 +1272,7 @@ fn attached_picker() {
             );
             search("高温 (传感器 | 数据) -草稿");
             wait(|| get(CATEGORY_ROWS) == 2);
-            click_category(h, 6, search::Category::Image, 0);
+            check_category_bar(h, [1, 0, 0, 1, 1, 0, 0, 0, 0, 0]);
             click_category(h, 4, search::Category::Text, 1);
             assert_eq!(SendMessageW(h, INSPECT, 9, 53), 1);
             click_category(h, 0, search::Category::All, 1);
@@ -1809,6 +1838,7 @@ fn search_window() {
                     PostMessageW(edit, WM_KEYDOWN, VK_HOME as usize, 1);
                     wait(|| get(14) == 0 && get(3) == 0);
                     check_menu_position(h, edit, HEAD + BAR + ROW, ROW);
+                    check_main_categories(h, edit);
                     SetWindowTextW(edit, w!("实验 | 报告 | 论文 | 图 | 会议"));
                     wait(|| get(8) == 0 && get(2) > 5);
                     snap(24);
@@ -1855,6 +1885,7 @@ fn search_window() {
                 composing_enter(h, edit);
                 assert_ne!(IsWindowVisible(h), 0);
                 assert!(!in_menu(h));
+                check_main_categories(h, edit);
                 // Exercise the contextual shortcut action with a local test result.
                 SetWindowTextW(edit, w!("实验"));
                 wait(|| get(8) == 0 && get(2) == 6);

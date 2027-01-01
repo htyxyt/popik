@@ -2,6 +2,9 @@
 use super::record::{Block, Record};
 use std::path::Path;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Category {
     #[default]
