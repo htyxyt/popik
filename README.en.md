@@ -103,9 +103,9 @@ Supported sources include File Explorer, Arke, Total Commander, Directory Opus, 
 
 ## Search syntax
 
-Start typing to show **All, Folders, Apps, Docs, Text, Code, Images, Audio, Video, and Archives** below the search box. Your selection applies alongside any filters you type. Choose **All** to remove only the category filter. Clearing the input also resets the category. To hide the bar in both main and companion searches, turn off **Settings → Window options → Show categories**.
+Start typing to show **All, Folders, Apps, Office docs, Text, Code, Images, Audio, Video, and Archives** below the search box. Your selection applies alongside any filters you type. Choose **All** to remove only the category filter. Clearing the input also resets the category. To hide the bar in both main and companion searches, turn off **Settings → Window options → Show categories**.
 
-Apps includes EXE files and Windows shortcuts to EXEs. Matching commands also appear in main search. Text includes plain text, Markdown and logs. Code includes source files, scripts and common configuration files. Docs still includes TXT and Markdown. Other file categories use the original filename and its actual extension.
+Apps includes EXE files and Windows shortcuts to EXEs. Matching commands also appear in main search. Office docs covers Word files, PDFs, spreadsheets (including CSV) and presentations. Text includes TXT, Markdown, RTF and logs. Code includes source files, scripts and common configuration files. Each file belongs to at most one specific category. Other file categories use the original filename and its actual extension.
 
 Search includes the full filename and extension. Spaces mean AND. Filter keywords are English only and case-insensitive. Letters, digits, punctuation and operators can be full-width or half-width.
 
@@ -121,6 +121,7 @@ Search includes the full filename and extension. Spaces mean AND. Filter keyword
 | `size:1MB..5MB` or `size:1MB~5MB` | Between 1 and 5 MiB, inclusive |
 | `size:<=10KB ext:txt` | TXT files up to 10 KiB |
 | `类型：图片` | The literal text 类型：图片 in a filename |
+| `type:doc report` | Office documents with report in the name |
 | `type:text notes`, `type:code main` | Text files matching notes or code files matching main |
 | `type:image 实验` | Images with 实验 in the name |
 | `dir:lab`, `file:report`, `app:code` | Folders, files or applications |

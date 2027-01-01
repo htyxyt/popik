@@ -187,7 +187,7 @@ fn categories(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
         (Category::All, Msg::AllTypes),
         (Category::Folder, Msg::Folders),
         (Category::App, Msg::Apps),
-        (Category::Document, Msg::Documents),
+        (Category::Document, Msg::OfficeDocuments),
         (Category::Text, Msg::Text),
         (Category::Code, Msg::Code),
         (Category::Image, Msg::Images),
@@ -197,6 +197,13 @@ fn categories(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
     ];
     let columns = FILTERS.len() / u.layout.category_rows as usize;
     let slot = ((u.layout.width - 24) / columns as i32).clamp(1, 68);
+    // Keep the longer English label readable at the one-row breakpoint.
+    let extra =
+        if u.layout.category_rows == 1 && crate::i18n::current() == crate::i18n::Language::En {
+            8
+        } else {
+            0
+        };
     for row in FILTERS.chunks(columns) {
         ui.row()
             .w_fill()
@@ -206,9 +213,15 @@ fn categories(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
             .children(|ui| {
                 for &(category, label) in row {
                     let selected = u.query.category == category;
+                    let width = slot - 2
+                        + match category {
+                            Category::All => -extra,
+                            Category::Document => extra,
+                            _ => 0,
+                        };
                     let (_, r) = ui
                         .row()
-                        .w((slot - 2).max(1))
+                        .w(width.max(1))
                         .h(28)
                         .rounded(7)
                         .items_center()

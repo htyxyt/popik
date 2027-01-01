@@ -7,7 +7,7 @@ const FORMATS: [(Category, &str); 8] = [
     (Category::App, "exe"),
     (
         Category::Document,
-        "doc docx pdf xls xlsx ppt pptx txt md rtf csv odt ods odp wps et dps",
+        "doc docx pdf xls xlsx ppt pptx csv odt ods odp wps et dps",
     ),
     (Category::Text, "txt md markdown log rtf rst text nfo"),
     (
@@ -31,10 +31,13 @@ const FORMATS: [(Category, &str); 8] = [
 
 #[test]
 fn every_documented_suffix_matches_only_its_expected_categories() {
-    let mut by_extension = BTreeMap::<_, Vec<_>>::new();
+    let mut by_extension = BTreeMap::new();
     for (category, extensions) in FORMATS {
         for extension in extensions.split_whitespace() {
-            by_extension.entry(extension).or_default().push(category);
+            assert!(
+                by_extension.insert(extension, category).is_none(),
+                "overlapping suffix {extension}"
+            );
         }
     }
 
@@ -49,7 +52,8 @@ fn every_documented_suffix_matches_only_its_expected_categories() {
         expected.extend_from_slice(categories);
         fixtures.push((name, dir, expected));
     };
-    for (ext, categories) in by_extension {
+    for (ext, category) in by_extension {
+        let categories = [category];
         let wide: String = ext
             .chars()
             .map(|c| char::from_u32(c as u32 + 0xfee0).unwrap())
@@ -91,7 +95,7 @@ fn every_documented_suffix_matches_only_its_expected_categories() {
         "file.exe.txt",
     ] {
         let categories = if name == "file.exe.txt" {
-            &[Category::Text, Category::Document][..]
+            &[Category::Text][..]
         } else {
             &[]
         };

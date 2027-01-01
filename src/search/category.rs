@@ -45,6 +45,9 @@ impl Category {
         if entry.size().is_none() {
             return self == Self::Folder;
         }
+        if self == Self::File {
+            return true;
+        }
         let name = entry.spelling();
         let actual = Path::new(name)
             .extension()
@@ -58,146 +61,49 @@ impl Category {
         } else {
             ""
         };
-        match self {
-            Self::All | Self::File => true,
-            Self::Folder => false,
-            Self::App => match ext {
-                "exe" => true,
-                "lnk" => crate::launcher::app_shortcut(&entry.path()),
-                _ => false,
-            },
-            Self::Document => matches!(
-                ext,
-                "doc"
-                    | "docx"
-                    | "pdf"
-                    | "xls"
-                    | "xlsx"
-                    | "ppt"
-                    | "pptx"
-                    | "txt"
-                    | "md"
-                    | "rtf"
-                    | "csv"
-                    | "odt"
-                    | "ods"
-                    | "odp"
-                    | "wps"
-                    | "et"
-                    | "dps"
-            ),
-            Self::Text => {
-                matches!(
-                    ext,
-                    "txt" | "md" | "markdown" | "log" | "rtf" | "rst" | "text" | "nfo"
-                ) || ["readme", "license", "changelog"]
-                    .iter()
-                    .any(|known| name.eq_ignore_ascii_case(known))
-            }
-            Self::Code => {
-                matches!(
-                    ext,
-                    "rs" | "py"
-                        | "pyw"
-                        | "c"
-                        | "cc"
-                        | "cpp"
-                        | "cxx"
-                        | "h"
-                        | "hpp"
-                        | "cs"
-                        | "fs"
-                        | "java"
-                        | "kt"
-                        | "kts"
-                        | "swift"
-                        | "go"
-                        | "js"
-                        | "jsx"
-                        | "ts"
-                        | "tsx"
-                        | "mjs"
-                        | "cjs"
-                        | "vue"
-                        | "svelte"
-                        | "html"
-                        | "htm"
-                        | "css"
-                        | "scss"
-                        | "less"
-                        | "php"
-                        | "rb"
-                        | "lua"
-                        | "dart"
-                        | "pl"
-                        | "r"
-                        | "m"
-                        | "sql"
-                        | "sh"
-                        | "bash"
-                        | "bat"
-                        | "cmd"
-                        | "ps1"
-                        | "psm1"
-                        | "json"
-                        | "jsonc"
-                        | "xml"
-                        | "yaml"
-                        | "yml"
-                        | "toml"
-                        | "ini"
-                        | "conf"
-                        | "cmake"
-                        | "ipynb"
-                        | "tex"
-                        | "zig"
-                        | "asm"
-                ) || ["makefile", "dockerfile", "go.mod", "go.sum", ".gitignore"]
-                    .iter()
-                    .any(|known| name.eq_ignore_ascii_case(known))
-            }
-            Self::Image => matches!(
-                ext,
-                "png"
-                    | "jpg"
-                    | "jpeg"
-                    | "webp"
-                    | "gif"
-                    | "bmp"
-                    | "svg"
-                    | "tif"
-                    | "tiff"
-                    | "heic"
-                    | "avif"
-                    | "ico"
-                    | "heif"
-                    | "jfif"
-                    | "psd"
-                    | "raw"
-                    | "dng"
-            ),
-            Self::Audio => matches!(
-                ext,
-                "mp3" | "flac" | "wav" | "m4a" | "aac" | "ogg" | "opus" | "wma" | "ape" | "aiff"
-            ),
-            Self::Video => matches!(
-                ext,
-                "mp4"
-                    | "mkv"
-                    | "mov"
-                    | "avi"
-                    | "webm"
-                    | "wmv"
-                    | "m4v"
-                    | "flv"
-                    | "mpeg"
-                    | "mpg"
-                    | "m2ts"
-            ),
-            Self::Archive => matches!(
-                ext,
-                "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "bz2" | "tgz" | "zst" | "cab"
-            ),
+        if ext == "lnk" {
+            return self == Self::App && crate::launcher::app_shortcut(&entry.path());
         }
+        Self::from_filename(name, ext) == Some(self)
+    }
+
+    // A physical file extension maps to a single category. The format-wide
+    // All and File filters are handled separately.
+    fn from_filename(name: &str, ext: &str) -> Option<Self> {
+        Some(match ext {
+            "exe" => Self::App,
+            "doc" | "docx" | "pdf" | "xls" | "xlsx" | "ppt" | "pptx" | "csv" | "odt" | "ods"
+            | "odp" | "wps" | "et" | "dps" => Self::Document,
+            "txt" | "md" | "markdown" | "log" | "rtf" | "rst" | "text" | "nfo" => Self::Text,
+            "rs" | "py" | "pyw" | "c" | "cc" | "cpp" | "cxx" | "h" | "hpp" | "cs" | "fs"
+            | "java" | "kt" | "kts" | "swift" | "go" | "js" | "jsx" | "ts" | "tsx" | "mjs"
+            | "cjs" | "vue" | "svelte" | "html" | "htm" | "css" | "scss" | "less" | "php"
+            | "rb" | "lua" | "dart" | "pl" | "r" | "m" | "sql" | "sh" | "bash" | "bat" | "cmd"
+            | "ps1" | "psm1" | "json" | "jsonc" | "xml" | "yaml" | "yml" | "toml" | "ini"
+            | "conf" | "cmake" | "ipynb" | "tex" | "zig" | "asm" => Self::Code,
+            "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg" | "tif" | "tiff" | "heic"
+            | "avif" | "ico" | "heif" | "jfif" | "psd" | "raw" | "dng" => Self::Image,
+            "mp3" | "flac" | "wav" | "m4a" | "aac" | "ogg" | "opus" | "wma" | "ape" | "aiff" => {
+                Self::Audio
+            }
+            "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v" | "flv" | "mpeg" | "mpg"
+            | "m2ts" => Self::Video,
+            "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "bz2" | "tgz" | "zst" | "cab" => {
+                Self::Archive
+            }
+            _ if ["readme", "license", "changelog"]
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known)) =>
+            {
+                Self::Text
+            }
+            _ if ["makefile", "dockerfile", "go.mod", "go.sum", ".gitignore"]
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known)) =>
+            {
+                Self::Code
+            }
+            _ => return None,
+        })
     }
 }

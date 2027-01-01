@@ -803,7 +803,7 @@ mod tests {
                 ("video", 1),
                 ("audio", 1),
                 ("archive", 1),
-                ("doc", 2),
+                ("doc", 1),
                 ("file", items.len() - 1),
             ] {
                 q.category = Category::parse(name).unwrap();
@@ -928,8 +928,9 @@ mod tests {
                         ..Default::default()
                     },
                 );
-                assert_eq!(hits.len(), 1);
-                assert_eq!(hits[0].path(), note);
+                let expected = (category == Category::Text).then_some(note.as_path());
+                assert_eq!(hits.len(), usize::from(expected.is_some()));
+                assert_eq!(hits.first().map(Hit::path).as_deref(), expected);
             }
         }
     }

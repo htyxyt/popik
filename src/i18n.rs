@@ -106,7 +106,7 @@ catalog! {
     ShowCategories => "显示分类栏", "Show categories";
     AllTypes => "全部", "All";
     Apps => "应用", "Apps";
-    Documents => "文档", "Docs";
+    OfficeDocuments => "办公文档", "Office docs";
     Text => "文本", "Text";
     Code => "代码", "Code";
     Images => "图片", "Images";
