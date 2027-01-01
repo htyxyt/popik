@@ -105,7 +105,7 @@ Supported sources include File Explorer, Arke, Total Commander, Directory Opus, 
 
 Start typing to show **All, Folders, Apps, Docs, Text, Code, Images, Audio, Video, and Archives** below the search box. Your selection applies alongside any filters you type. Choose **All** to remove only the category filter. Clearing the input also resets the category. To hide the bar in both main and companion searches, turn off **Settings → Window options → Show categories**.
 
-Text includes plain text, Markdown and logs. Code includes source files, scripts and common configuration files. Docs still includes TXT and Markdown. Categories use names and extensions without reading file contents.
+Apps includes EXE files and Windows shortcuts to EXEs. Matching commands also appear in main search. Text includes plain text, Markdown and logs. Code includes source files, scripts and common configuration files. Docs still includes TXT and Markdown. Other file categories use the original filename and its actual extension.
 
 Search includes the full filename and extension. Spaces mean AND. Filter keywords are English only and case-insensitive. Letters, digits, punctuation and operators can be full-width or half-width.
 

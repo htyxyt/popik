@@ -1,5 +1,6 @@
 //! Shared predicates for the category bar and explicit type filters.
-use super::record::{Block, Kind, Record};
+use super::record::{Block, Record};
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Category {
@@ -41,12 +42,27 @@ impl Category {
         if entry.size().is_none() {
             return self == Self::Folder;
         }
-        let name = entry.lower();
-        let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+        let name = entry.spelling();
+        let actual = Path::new(name)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("");
+        let mut lowercase = [0; 8]; // "markdown" is the longest supported suffix.
+        let ext = if let Some(buf) = lowercase.get_mut(..actual.len()) {
+            buf.copy_from_slice(actual.as_bytes());
+            buf.make_ascii_lowercase();
+            std::str::from_utf8(buf).unwrap_or("")
+        } else {
+            ""
+        };
         match self {
             Self::All | Self::File => true,
             Self::Folder => false,
-            Self::App => entry.kind() == Kind::Application,
+            Self::App => match ext {
+                "exe" => true,
+                "lnk" => crate::launcher::app_shortcut(&entry.path()),
+                _ => false,
+            },
             Self::Document => matches!(
                 ext,
                 "doc"
@@ -71,7 +87,9 @@ impl Category {
                 matches!(
                     ext,
                     "txt" | "md" | "markdown" | "log" | "rtf" | "rst" | "text" | "nfo"
-                ) || matches!(name, "readme" | "license" | "changelog")
+                ) || ["readme", "license", "changelog"]
+                    .iter()
+                    .any(|known| name.eq_ignore_ascii_case(known))
             }
             Self::Code => {
                 matches!(
@@ -131,10 +149,9 @@ impl Category {
                         | "tex"
                         | "zig"
                         | "asm"
-                ) || matches!(
-                    name,
-                    "makefile" | "dockerfile" | "go.mod" | "go.sum" | ".gitignore"
-                )
+                ) || ["makefile", "dockerfile", "go.mod", "go.sum", ".gitignore"]
+                    .iter()
+                    .any(|known| name.eq_ignore_ascii_case(known))
             }
             Self::Image => matches!(
                 ext,

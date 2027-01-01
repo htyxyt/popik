@@ -90,30 +90,56 @@ pub fn available(path: &Path) -> bool {
 }
 
 // Read the local shortcut as data only, without Resolve, shell execution or argument expansion.
-fn shortcut(path: &Path) -> Option<PathBuf> {
+fn shortcut(path: &Path, require_no_args: bool) -> Option<PathBuf> {
     use windows::{
         Win32::{
+            Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, WIN32_FIND_DATAW},
             System::Com::*,
             UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink},
         },
         core::{HSTRING, Interface},
     };
-    // Called on the GUI's initialized STA. COM objects and buffers stay on this thread.
+    // The caller initializes COM. Objects and buffers stay on this thread.
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         let file: IPersistFile = link.cast().ok()?;
         file.Load(&HSTRING::from(path.as_os_str()), STGM_READ)
             .ok()?;
         let mut buf = vec![0u16; 32768];
-        link.GetArguments(&mut buf).ok()?;
-        if buf[0] != 0 {
+        if require_no_args {
+            link.GetArguments(&mut buf).ok()?;
+            if buf[0] != 0 {
+                return None;
+            }
+        }
+        let mut detail = WIN32_FIND_DATAW::default();
+        link.GetPath(&mut buf, &mut detail, SLGP_RAWPATH.0 as u32)
+            .ok()?;
+        if detail.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
             return None;
         }
-        buf.fill(0);
-        link.GetPath(&mut buf, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
-            .ok()?;
         let n = buf.iter().position(|&c| c == 0)?;
         Some(String::from_utf16(&buf[..n]).ok()?.into())
+    }
+}
+
+pub(crate) fn app_shortcut(path: &Path) -> bool {
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+    if !local_file(path) {
+        return false;
+    }
+    // Search workers initialize COM on demand. Even S_FALSE requires a
+    // balanced uninitialize. An existing STA can also read this shortcut.
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if init.is_err() && init != windows::Win32::Foundation::RPC_E_CHANGED_MODE {
+            return false;
+        }
+        let app = shortcut(path, false).is_some_and(|target| exe(&target));
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        app
     }
 }
 
@@ -123,7 +149,7 @@ pub fn program(path: PathBuf) -> Result<PathBuf, Msg> {
         .is_some_and(|s| s.eq_ignore_ascii_case("lnk"))
     {
         return local_file(&path)
-            .then(|| shortcut(&path))
+            .then(|| shortcut(&path, true))
             .flatten()
             .filter(|p| available(p))
             .ok_or(Msg::LinkUnsupported);

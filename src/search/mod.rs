@@ -132,7 +132,9 @@ impl Matcher {
         } else {
             q.min_bytes
         };
+        // Application shortcuts are checked from their current metadata.
         let prefix = plain
+            && q.category != Category::App
             && self.min_bytes == min_bytes
             && self.category == q.category
             && !self.term.is_empty()
@@ -272,7 +274,10 @@ impl Matcher {
         }
         // Explicit column sorting starts with one bucket in snapshot order.
         // Save narrowing candidates now so they don't need a second sort.
-        if plain && (entries.len() < 4096 || count <= entries.len() / 3) {
+        if plain
+            && q.category != Category::App
+            && (entries.len() < 4096 || count <= entries.len() / 3)
+        {
             self.term = text;
             self.min_bytes = min_bytes;
             self.category = q.category;
@@ -763,6 +768,9 @@ mod tests {
             "lab.png",
             "lab.JPG",
             "lab.jpg.bak",
+            "lab．png",
+            "lab.ｐｎｇ",
+            "lab．exe",
             "lab.rs",
             "lab.TS",
             "lab.log",
@@ -789,14 +797,14 @@ mod tests {
             for (name, expected) in [
                 ("image", 2),
                 ("folder", 1),
-                ("app", 2),
+                ("app", 1),
                 ("text", 2),
                 ("code", 2),
                 ("video", 1),
                 ("audio", 1),
                 ("archive", 1),
                 ("doc", 2),
-                ("file", 14),
+                ("file", items.len() - 1),
             ] {
                 q.category = Category::parse(name).unwrap();
                 let hits = matcher.run(&items, &q);
@@ -828,6 +836,104 @@ mod tests {
             assert!(matcher.run(&items, &q).is_empty());
         }
     }
+    #[test]
+    fn app_filter_uses_shortcut_target_instead_of_displayed_name() {
+        use windows::{
+            Win32::{
+                System::Com::*,
+                UI::Shell::{IShellLinkW, ShellLink},
+            },
+            core::{HSTRING, Interface, w},
+        };
+
+        let folder = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join(format!("category-shortcuts-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let note = folder.join("case.md");
+        fs::write(&note, "sample").unwrap();
+        let note_link = folder.join("case.md.lnk");
+        let renamed_note_link = folder.join("case-reference.lnk");
+        let app_link = folder.join("case-editor.lnk");
+        let broken_link = folder.join("case-broken.lnk");
+        fs::write(&broken_link, "invalid shell link").unwrap();
+        let exe_named_folder = folder.join("case-folder.exe");
+        fs::create_dir(&exe_named_folder).unwrap();
+        let folder_link = folder.join("case-folder.lnk");
+
+        // Shell links contain test paths only. No target is launched or resolved.
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+            for (path, target, args) in [
+                (&note_link, note.clone(), w!("")),
+                (&renamed_note_link, note.clone(), w!("")),
+                (&folder_link, exe_named_folder.clone(), w!("")),
+                (
+                    &app_link,
+                    crate::launcher::system_dir().join("notepad.exe"),
+                    w!("/test"),
+                ),
+            ] {
+                let link: IShellLinkW =
+                    CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+                link.SetPath(&HSTRING::from(target.as_os_str())).unwrap();
+                link.SetArguments(args).unwrap();
+                let file: IPersistFile = link.cast().unwrap();
+                file.Save(&HSTRING::from(path.as_os_str()), true).unwrap();
+            }
+            CoUninitialize();
+        }
+
+        let items: Vec<_> = [
+            &note,
+            &note_link,
+            &renamed_note_link,
+            &app_link,
+            &broken_link,
+            &folder_link,
+        ]
+        .into_iter()
+        .map(|p| Entry::new(p.clone(), false, 0, 123))
+        .collect();
+        // The old rule accepted Kind::Application for this shortcut, whose
+        // row used the same visible title as the real Markdown document.
+        assert_eq!(items[1].kind(), Kind::Application);
+        assert_eq!(items[1].title(), "case.md");
+        for attached in [false, true] {
+            for (term, category) in [
+                ("case", Category::App),
+                ("case type:app", Category::All),
+                ("app:case", Category::All),
+            ] {
+                let hits = query(
+                    &items,
+                    &Query {
+                        term: term.into(),
+                        category,
+                        attached,
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].path(), app_link);
+            }
+            for category in [Category::Text, Category::Document] {
+                let hits = query(
+                    &items,
+                    &Query {
+                        term: "case".into(),
+                        category,
+                        attached,
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].path(), note);
+            }
+        }
+    }
+
     #[test]
     fn search_minimum_is_reversible_and_applies_to_both_windows() {
         let items: Vec<_> = [

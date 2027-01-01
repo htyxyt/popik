@@ -224,7 +224,7 @@ impl<'a> Expr<'a> {
                             if term.is_empty() {
                                 k
                             } else {
-                                Self::All(vec![k, Self::Word(term)])
+                                Self::All(vec![Self::Word(term), k])
                             }
                         }
                         _ => match word.strip_prefix("*.") {
