@@ -28,6 +28,15 @@ pub(super) struct Form {
     suggested: String,
 }
 
+// Ordinary settings lists accept the wheel anywhere in the window. Keep
+// their pixel target independent of the hovered widget. CPUI owns the
+// viewport, scrollbar and focus reveal, and routes wheels in split panes.
+pub(super) struct Glide {
+    target: i32,
+    last: Instant,
+    end: Instant,
+}
+
 #[derive(Default)]
 pub(super) struct Draft {
     pub data: Settings,
@@ -44,7 +53,7 @@ pub(super) struct Draft {
     pub page: Page,
     pub focus: usize,
     pub scroll_y: i32,
-    pub goal: i32,
+    pub glide: Option<Glide>,
     pub favorite_files: bool,
     pub sources: Arc<Vec<PathBuf>>,
     pub excluding: bool,
@@ -88,7 +97,7 @@ impl Draft {
         let (focus, scroll) = self.positions[page as usize];
         self.focus = focus.min(self.count().saturating_sub(1));
         self.scroll_y = scroll.min(self.limit());
-        self.goal = self.scroll_y;
+        self.glide = None;
     }
 
     fn add_commands(&mut self, entries: Vec<settings::MenuCommand>) {
@@ -202,20 +211,70 @@ impl Draft {
         let (_, row, height) = self.viewport();
         (self.count() as i32 * row - height).max(0)
     }
-    pub fn wheel(&mut self, delta: i32) -> bool {
-        if self.form.is_some()
-            || !(self.page.collection() || matches!(self.page, Page::Managers | Page::Keys))
+    pub fn goal(&self) -> i32 {
+        self.glide.as_ref().map_or(self.scroll_y, |g| g.target)
+    }
+
+    pub fn wheel(&mut self, delta: i32, now: Instant) {
+        if delta == 0
+            || self.form.is_some()
+            || self.finder.is_some()
+            || !matches!(
+                self.page,
+                Page::Managers
+                    | Page::Keys
+                    | Page::Folders
+                    | Page::Commands
+                    | Page::Favorites
+                    | Page::Exceptions
+            )
         {
-            return false;
+            return;
         }
-        self.goal = (self.goal - delta).clamp(0, self.limit());
-        self.goal != self.scroll_y
+        let limit = self.limit();
+        let pending = self.goal() - self.scroll_y;
+        // Reverse at the displayed position. A precision device already
+        // supplies intermediate positions and must not gain a second tail.
+        if delta % 120 != 0 {
+            self.glide = None;
+            self.scroll_y = (self.scroll_y - delta).clamp(0, limit);
+            return;
+        }
+        let base = if pending.signum() == delta.signum() {
+            self.scroll_y
+        } else {
+            self.goal()
+        };
+        let target = (base - delta).clamp(0, limit);
+        if target == self.goal() {
+            return;
+        }
+        let last = self.glide.as_ref().map_or(now, |g| g.last);
+        self.glide = (target != self.scroll_y).then_some(Glide {
+            target,
+            last,
+            end: now + std::time::Duration::from_millis(125),
+        });
     }
-    pub fn animate(&mut self) -> bool {
-        let diff = self.goal - self.scroll_y;
-        self.scroll_y += if diff.abs() <= 3 { diff } else { diff / 3 };
-        self.scroll_y != self.goal
+
+    pub fn animate(&mut self, now: Instant) {
+        let Some(g) = &mut self.glide else { return };
+        if now <= g.last {
+            return;
+        }
+        // Quadratic ease-out evaluated against elapsed time, even when
+        // painting was delayed. Never overshoot or repeat a rounded pixel.
+        let left = g.end.saturating_duration_since(now).as_secs_f32()
+            / g.end.duration_since(g.last).as_secs_f32();
+        let diff = g.target - self.scroll_y;
+        let step = (diff.abs() as f32 * (1. - left * left)).round() as i32;
+        self.scroll_y += diff.signum() * step.max(1);
+        g.last = now;
+        if self.scroll_y == g.target {
+            self.glide = None;
+        }
     }
+
     pub fn step(&mut self, by: i32) {
         self.focus =
             (self.focus as i32 + by).clamp(0, self.count().saturating_sub(1) as i32) as usize;
@@ -225,7 +284,7 @@ impl Draft {
         let (_, row, h) = self.viewport();
         let y = self.focus as i32 * row;
         self.scroll_y = self.scroll_y.clamp(y + row - h, y).clamp(0, self.limit());
-        self.goal = self.scroll_y;
+        self.glide = None;
     }
     fn reveal_rule(&mut self, index: usize) {
         self.group_rules();
@@ -237,9 +296,8 @@ impl Draft {
         self.step(0);
     }
     pub fn action(&mut self, t: Target) {
-        self.goal = self.scroll_y;
+        self.glide = None;
         if matches!(t, Target::Excluded(_) | Target::FavoriteFiles(_)) {
-            self.goal = 0;
             self.scroll_y = 0;
         }
         self.error = None;
@@ -550,13 +608,54 @@ fn independent_companion_controls() {
     assert_eq!(d.data.companion.mode, Mode::Files);
 }
 #[test]
+fn wheel_bursts_reverse_from_visible_position_and_stop() {
+    let mut d = Draft::default();
+    d.action(Target::Tab(Page::Managers));
+    let now = Instant::now();
+    let at = |ms| now + std::time::Duration::from_millis(ms);
+    d.wheel(-120, now);
+    d.wheel(-120, at(5));
+    assert_eq!(d.goal(), 240);
+    d.animate(at(15));
+    let first = d.scroll_y;
+    assert!((1..120).contains(&first));
+    d.wheel(120, at(16));
+    assert_eq!(d.goal(), 0);
+    d.animate(at(31));
+    assert!(d.scroll_y < first);
+    d.animate(at(200));
+    assert_eq!(d.scroll_y, 0);
+    assert!(d.glide.is_none());
+
+    d.wheel(-120, at(210));
+    d.animate(at(400)); // Missed frames still land at the correct pixel.
+    assert_eq!(d.scroll_y, 120);
+    assert!(d.glide.is_none());
+    d.wheel(-120, at(410));
+    d.wheel(30, at(415));
+    d.animate(at(600));
+    assert_eq!(d.scroll_y, 90);
+    d.wheel(-120, at(610));
+    d.step(1);
+    let position = d.scroll_y;
+    d.animate(at(800));
+    assert_eq!(d.scroll_y, position);
+    d.wheel(-120, at(810));
+    d.action(Target::Tab(Page::Folders));
+    d.animate(at(1000));
+    assert_eq!(d.scroll_y, 0);
+    d.action(Target::Tab(Page::Managers));
+    assert_eq!(d.goal(), position);
+}
+
+#[test]
 fn scroll_limits_and_keyboard_selection() {
     let mut d = Draft::default();
     d.action(Target::Tab(Page::Managers));
-    assert!(d.wheel(-117));
-    assert!(d.animate());
-    assert_eq!(d.scroll_y, 39);
-    while d.animate() {}
+    let now = Instant::now();
+    d.wheel(-117, now);
+    assert_eq!(d.scroll_y, 117);
+    assert!(d.glide.is_none());
     for i in 0..d.count() {
         d.step(i as i32 - d.focus as i32);
         let y = MANAGER_ROW * i as i32 - d.scroll_y;
@@ -564,15 +663,16 @@ fn scroll_limits_and_keyboard_selection() {
         d.action(Target::Toggle(i));
         assert!(!d.data.managers.enabled(i));
     }
-    assert!(!d.wheel(-120));
+    d.wheel(-120, now);
+    assert!(d.glide.is_none());
     d.action(Target::Tab(Page::Folders));
     d.sources = Arc::new(vec![r"C:\默认目录".into()]);
     for i in 0..6 {
         d.add(PathBuf::from(format!(r"D:\素材 {i}"))).unwrap();
     }
     assert_eq!(d.scroll_y, d.limit());
-    assert!(d.wheel(500));
-    while d.animate() {}
+    d.wheel(500, now);
+    assert!(d.glide.is_none());
     assert_eq!(d.scroll_y, 0);
     d.action(Target::Remove(1));
     assert_eq!(d.data.folders[0], PathBuf::from(r"D:\素材 1"));
@@ -800,7 +900,7 @@ fn settings_pages_restore_selection_and_mark_only_changes() {
     d.action(Target::Tab(Page::Folders));
     assert!(d.excluding);
     d.action(Target::Tab(Page::Managers));
-    assert_eq!((d.focus, d.scroll_y, d.goal), (12, scroll, scroll));
+    assert_eq!((d.focus, d.scroll_y, d.goal()), (12, scroll, scroll));
 }
 
 #[test]

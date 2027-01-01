@@ -374,6 +374,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
             rejected as isize
         }
         51 => check_scroll_frames(h) as isize,
+        99 => check_menu_scroll(h) as isize,
         49 => {
             // Exercise dispatch on the window thread without synthesizing global input.
             assert!(!key(h, VK_G, MOD_CONTROL));
@@ -396,7 +397,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         }
         44 => dpi() as isize,
         45 => ui(|u| u.font_height as isize),
-        43 => ui(|u| u.draft().goal as isize),
+        43 => ui(|u| u.draft().goal() as isize),
         10 => {
             crate::jump::picker::TEST_FRONT.with(|f| f.set(Some(l as usize)));
             let latest = crate::jump::picker::Picker::detect(l as HWND);
@@ -546,6 +547,65 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
     }
 }
 
+// Use a fixed frame clock so a slow test machine still exercises intermediate
+// CPUI frames. Only the right column under the pointer should scroll.
+unsafe fn check_menu_scroll(h: HWND) -> bool {
+    let (count, pointer) = ui(|u| {
+        let items = &mut u.draft().sample;
+        let count = items.len();
+        items.extend((0..20).map(|i| settings::MenuCommand::Windows {
+            verb: format!("test-{i}"),
+            label: format!("Item {i}"),
+        }));
+        (count, u.widgets.pointer)
+    });
+    SendMessageW(h, WM_MOUSEMOVE, 0, ((px(196) << 16) | px(716)) as isize);
+    UpdateWindow(h);
+    let sample = || {
+        ui(|u| {
+            let s = u.surface.as_ref().unwrap();
+            (
+                s.sample([240, 110, 300, 310]),
+                s.sample([640, 130, 240, 260]),
+            )
+        })
+    };
+    let (fixed, top) = sample();
+    let mut last = top.clone();
+    let mut moved = 0;
+    let mut ok = true;
+    let start = Instant::now() - Duration::from_millis(300);
+    SendMessageW(h, WM_MOUSEWHEEL, (-120i32 << 16) as usize, 0);
+    for i in 0..16 {
+        let time = start + Duration::from_millis(i * 15);
+        ui(|u| u.surface.as_mut().unwrap().frame_time(Some(time)));
+        UpdateWindow(h);
+        let (left, right) = sample();
+        ok &= left == fixed && right.iter().any(|c| c & 0xffffff < 0x999999);
+        moved += usize::from(last != right);
+        last = right;
+        if !ui(|u| u.widgets.repaint_after.is_some_and(|ms| ms <= 16)) {
+            break;
+        }
+        SendMessageW(h, WM_TIMER, WIDGET_FRAME, 0);
+    }
+    ui(|u| u.surface.as_mut().unwrap().frame_time(None));
+    // Four fine deltas in the same frame must return immediately.
+    for _ in 0..4 {
+        SendMessageW(h, WM_MOUSEWHEEL, (30i32 << 16) as usize, 0);
+    }
+    UpdateWindow(h);
+    let restored = sample().1 == top;
+    ui(|u| {
+        u.draft().sample.truncate(count);
+        u.widgets.pointer = pointer;
+    });
+    InvalidateRect(h, null_mut(), 0);
+    UpdateWindow(h);
+    println!("menu scroll frames={moved} stable={ok} restored={restored}");
+    ok && (2..16).contains(&moved) && restored
+}
+
 // Run on the popup thread so the update region can be inspected before
 // Windows dispatches WM_PAINT. Drive the real animation ticks synchronously.
 unsafe fn check_scroll_frames(h: HWND) -> bool {
@@ -578,10 +638,11 @@ unsafe fn check_scroll_frames(h: HWND) -> bool {
     let mut ok = true;
     for delta in [-120i32, -120, -120, 120, 120, 120] {
         SendMessageW(h, WM_MOUSEWHEEL, (delta << 16) as usize, 0);
-        for _ in 0..32 {
-            let start = std::time::Instant::now();
+        let tick = Instant::now();
+        for frame in 1..=32 {
+            let start = Instant::now();
             if settings {
-                SendMessageW(h, WM_TIMER, SCROLL_SETTINGS, 0);
+                scroll_frame(h, tick + Duration::from_millis(15 * frame));
             }
             GetUpdateRgn(h, region, 0);
             // A frame should update the list but leave the sidebar logo
@@ -598,7 +659,7 @@ unsafe fn check_scroll_frames(h: HWND) -> bool {
             stale += usize::from(last == rows);
             last = rows;
             frames += 1;
-            if ui(|u| u.preferences.as_ref().is_none_or(|d| d.scroll_y == d.goal)) {
+            if ui(|u| u.preferences.as_ref().is_none_or(|d| d.glide.is_none())) {
                 break;
             }
         }
@@ -2022,6 +2083,7 @@ fn search_window() {
                 assert_eq!(get(63), 4);
                 get(66);
                 get(21);
+                assert_eq!(get(99), 1, "independent CPUI menu scroll");
                 snap(32);
                 SendMessageW(h, INSPECT, 64, 1);
                 snap(33);
@@ -2138,7 +2200,12 @@ fn search_window() {
                 wait(|| get(42) == 0);
                 scaled_window(h);
                 assert_eq!(get(51), 1, "settings scroll repaint");
-                SendMessageW(h, WM_MOUSEWHEEL, (-360i32 << 16) as usize, 0);
+                SendMessageW(h, WM_MOUSEWHEEL, (-30i32 << 16) as usize, 0);
+                assert_eq!((get(42), get(43)), (30, 30));
+                SendMessageW(h, WM_MOUSEWHEEL, (30i32 << 16) as usize, 0);
+                for _ in 0..3 {
+                    SendMessageW(h, WM_MOUSEWHEEL, (-120i32 << 16) as usize, 0);
+                }
                 wait(|| get(42) == 360);
                 snap(25);
                 SendMessageW(h, WM_MOUSEWHEEL, (-240i32 << 16) as usize, 0);

@@ -32,6 +32,8 @@ pub(in crate::ui) struct Interaction {
     pub reveal_match: bool,
     pub scan_hover: Option<usize>,
     pub wheel: f32,
+    wheel_at: Option<std::time::Instant>,
+    precise: bool,
     pub action: Option<super::Target>,
     pub hand: bool,
     pub repaint_after: Option<u32>,
@@ -40,6 +42,13 @@ pub(in crate::ui) struct Interaction {
 }
 
 impl Interaction {
+    pub(in crate::ui) fn queue_wheel(&mut self, delta: i32) {
+        self.wheel_at.get_or_insert_with(std::time::Instant::now);
+        self.wheel -= delta as f32;
+        // Several precision deltas can add up to a notch before WM_PAINT.
+        self.precise |= delta % 120 != 0;
+    }
+
     pub(in crate::ui) fn end_navigation(&mut self) {
         if std::mem::take(&mut self.navigating) {
             self.clear_focus = true;
@@ -242,6 +251,12 @@ impl Present for Ui {
         input.released = std::mem::take(&mut state.released);
         input.cancel = std::mem::take(&mut state.canceled);
         input.scroll = std::mem::take(&mut state.wheel);
+        input.scroll_at = state.wheel_at.take();
+        input.scroll_notches = !std::mem::take(&mut state.precise)
+            && input.scroll != 0.
+            && state.select_open.is_none()
+            && !state.dragging
+            && !state.down;
         if let Some(c) = state.digit.take() {
             input.text.push(c);
         }
@@ -284,6 +299,11 @@ impl Surface {
             .find(|(id, _)| *id == tree.focus)
             .and_then(|(_, n)| n.label())
             .map(str::to_owned)
+    }
+
+    #[cfg(test)]
+    pub(in crate::ui) fn frame_time(&mut self, time: Option<std::time::Instant>) {
+        self.context.input.time = time;
     }
 
     #[cfg(test)]
@@ -336,7 +356,12 @@ impl Surface {
                 theme.border = cpui::Color::hex(super::LINE);
                 theme.background = cpui::Color::hex(super::WHITE);
                 theme.muted = cpui::Color::hex(super::TINT);
-                theme.motion = 0.;
+                theme.motion_effects = cpui::MotionEffects {
+                    scroll: true,
+                    reorder: false,
+                    popup: false,
+                    feedback: false,
+                };
                 *slot = Some(Box::new(Self {
                     context: Context::new(theme),
                     target,

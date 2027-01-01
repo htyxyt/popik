@@ -27,6 +27,7 @@ use std::{
     cell::RefCell,
     ptr::null_mut,
     sync::{Arc, atomic::Ordering},
+    time::Instant,
 };
 use windows_sys::{
     Win32::{
@@ -168,6 +169,42 @@ fn wide(s: &str) -> Vec<u16> {
 fn coords(l: isize) -> (i32, i32) {
     (dip(l as i16 as i32), dip((l >> 16) as i16 as i32))
 }
+// Invalidate only the moving viewport, never erase the background. The
+// index tip follows the item under the pointer as the list moves.
+unsafe fn invalidate_list(h: HWND, d: &Draft, width: i32) {
+    let (top, _, height) = d.viewport();
+    let bottom = if d.page == Page::Folders {
+        d.frame.height - d.frame.footer()
+    } else {
+        top + height
+    };
+    let scale = dpi() as f32 / 96. * d.frame.scale(width);
+    let list = RECT {
+        left: ((d.frame.left() - 2) as f32 * scale).floor() as i32,
+        right: ((d.frame.right() + 13) as f32 * scale).ceil() as i32,
+        top: (top as f32 * scale).floor() as i32,
+        bottom: (bottom as f32 * scale).ceil() as i32,
+    };
+    InvalidateRect(h, &list, 0);
+}
+
+unsafe fn scroll_frame(h: HWND, now: Instant) {
+    let more = ui(|u| {
+        let Some(d) = &mut u.preferences else {
+            return false;
+        };
+        let old = d.scroll_y;
+        d.animate(now);
+        if d.scroll_y != old {
+            invalidate_list(h, d, u.layout.width);
+        }
+        d.glide.is_some()
+    });
+    if !more {
+        KillTimer(h, SCROLL_SETTINGS);
+    }
+}
+
 unsafe fn frame(h: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(h, &mut ps);
@@ -193,7 +230,7 @@ unsafe fn frame(h: HWND) {
         if let Some(offset) = u.widgets.offset.take() {
             if let Some(d) = &mut u.preferences {
                 d.scroll_y = (offset as i32).min(d.limit());
-                d.goal = d.scroll_y;
+                d.glide = None;
             } else if u.offset != offset {
                 u.scroll(offset);
                 moved = true;
@@ -207,6 +244,9 @@ unsafe fn frame(h: HWND) {
     });
     if let Some(ms) = redraw {
         SetTimer(h, WIDGET_FRAME, ms, None);
+    } else {
+        // A paint from another input may have already finished the glide.
+        KillTimer(h, WIDGET_FRAME);
     }
 }
 // The native edit keeps the system IME, caret and selection. Draw a hint even
@@ -316,7 +356,7 @@ unsafe fn layout_window(h: HWND, center: bool, suggested: Option<RECT>) {
         if let Some(d) = &mut u.preferences {
             d.frame = layout.frame;
             d.scroll_y = d.scroll_y.min(d.limit());
-            d.goal = d.goal.min(d.limit());
+            d.glide = None;
         }
         if u.preferences.is_none() {
             u.scroll(u.offset);
@@ -943,6 +983,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
     }
     let chord = keys::Chord(mods, k);
     if ui(|u| u.preferences.is_some()) {
+        ui(|u| u.draft().glide = None);
         if ui(|u| u.widgets.dragging) {
             if k != VK_ESCAPE {
                 return true;
@@ -1294,31 +1335,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 InvalidateRect(h, null_mut(), 0);
             }
         }
-        WM_TIMER if w == SCROLL_SETTINGS => {
-            let more = ui(|u| {
-                let Some(d) = &mut u.preferences else {
-                    return false;
-                };
-                if d.scroll_y == d.goal {
-                    return false;
-                }
-                let more = d.animate();
-                let (top, _, height) = d.viewport();
-                // Match the settings transform, including on a short screen.
-                let scale = dpi() as f32 / 96. * d.frame.scale(u.layout.width);
-                let list = RECT {
-                    left: ((d.frame.left() - 2) as f32 * scale).floor() as i32,
-                    right: ((d.frame.right() + 13) as f32 * scale).ceil() as i32,
-                    top: (top as f32 * scale).floor() as i32,
-                    bottom: ((top + height) as f32 * scale).ceil() as i32,
-                };
-                InvalidateRect(h, &list, 0);
-                more
-            });
-            if !more {
-                KillTimer(h, SCROLL_SETTINGS);
-            }
-        }
+        WM_TIMER if w == SCROLL_SETTINGS => scroll_frame(h, Instant::now()),
         WM_TIMER if w == companion::TIMER => companion::sync(h, None),
         WM_DPICHANGED => {
             let next = (w & 0xffff) as i32;
@@ -1382,6 +1399,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                         u.widgets.key = Some(cpui::Key::Escape);
                     }
                     let d = u.draft();
+                    d.glide = None;
                     d.recording = None;
                 });
                 InvalidateRect(h, null_mut(), 0);
@@ -1444,7 +1462,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                         matches!(d.page, Page::Menu | Page::Results) || d.finder.is_some()
                     })
             }) {
-                ui(|u| u.widgets.wheel -= delta as f32);
+                ui(|u| u.widgets.queue_wheel(delta));
                 InvalidateRect(h, null_mut(), 0);
                 return 0;
             }
@@ -1452,8 +1470,21 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 if let Some(d) = &mut u.preferences {
                     u.widgets.end_navigation();
                     u.widgets.clear_focus |= u.widgets.schedule_edit.take().is_some();
-                    if d.wheel(delta) {
-                        SetTimer(h, SCROLL_SETTINGS, 15, None);
+                    let active = d.glide.is_some();
+                    let old = d.scroll_y;
+                    d.wheel(delta, Instant::now());
+                    // Resetting a running Win32 timer on each notch postpones
+                    // the first paint indefinitely during a fast wheel burst.
+                    if d.glide.is_some() && !active {
+                        if SetTimer(h, SCROLL_SETTINGS, 15, None) == 0 {
+                            d.scroll_y = d.goal();
+                            d.glide = None;
+                        }
+                    } else if active && d.glide.is_none() {
+                        KillTimer(h, SCROLL_SETTINGS);
+                    }
+                    if d.scroll_y != old {
+                        invalidate_list(h, d, u.layout.width);
                     }
                     return;
                 }
@@ -1562,6 +1593,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             UpdateWindow(h);
             let t = ui(|u| {
                 u.widgets.end_navigation();
+                if let Some(d) = &mut u.preferences {
+                    d.glide = None;
+                }
                 u.hit(x, y)
             });
             if matches!(t, Target::Move | Target::Resize | Target::Input) {
