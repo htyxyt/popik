@@ -29,7 +29,7 @@ Popik 使用 Rust、[CPUI](https://github.com/DEEIX-AI/cpui) 和 Win32 开发，
 
 Popik 支持 [13 款文件管理器](FILE_MANAGERS.md)。在 [0.7.9 的 100 万条合成记录测试](#性能实测)中，唤起主窗口的中位耗时为 **2.58 ms**。
 
-**0.8.2 更新**　大量结果按路径排序时，继续输入能更快看到新结果。用 `Tab` 和 `Shift + Tab` 切换分类，按 `Ctrl + T` 临时置顶主窗口。[查看发布说明](https://github.com/htyxyt/popik/releases/tag/v0.8.2)
+**0.8.3 更新**　按后缀、文件名关键词或正则表达式隐藏文件。右键点击托盘图标可查看索引进度，进入「关于 → 离线阅读」可查搜索关键词和示例。[查看发布说明](https://github.com/htyxyt/popik/releases/tag/v0.8.3)
 
 ## 快速上手
 
@@ -38,7 +38,7 @@ Windows x64 提供两种下载方式，任选其一。两者使用完全相同�
 | 下载 | 使用方法 |
 | --- | --- |
 | [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | 保存到可写目录，双击即可运行 |
-| [完整 ZIP](https://github.com/htyxyt/popik/releases/download/v0.8.2/Popik-v0.8.2-win-x64.zip) | 解压后运行 `Popik.exe`，另含 `LICENSE` 和 `THIRD_PARTY_NOTICES.txt` |
+| [完整 ZIP](https://github.com/htyxyt/popik/releases/download/v0.8.3/Popik-v0.8.3-win-x64.zip) | 解压后运行 `Popik.exe`，另含 `LICENSE` 和 `THIRD_PARTY_NOTICES.txt` |
 
 两份许可文本均已嵌入 EXE。点击 **设置 → 关于 → 查看许可** 即可离线阅读。也可以在程序目录打开 PowerShell，运行 `.\Popik.exe --licenses` 即可查看。这个命令不启动索引。
 
@@ -134,7 +134,7 @@ Windows x64 提供两种下载方式，任选其一。两者使用完全相同�
 
 筛选关键词只用英文，不区分大小写。字母、数字、冒号、括号、引号和运算符支持常用全角与半角写法。结果高亮显示匹配部分，主搜索支持应用优先和自定义快捷指令。
 
-在“设置 → 搜索结果 → 过滤”里调整最小文件大小，主搜索和伴随搜索都会生效。v0.8.2 直接在“搜索结果”页调整，新分页和自定义过滤规则可在后续试用版中使用。新配置默认 **3 KiB**，已有配置保留原值。按普通文件和快捷方式自身的大小筛选，文件夹、EXE 和空查询的收藏列表照常显示。选择「不限」即可恢复显示所有大小。保存后立即生效，小文件仍会建库和更新。
+在“设置 → 搜索结果 → 过滤”里调整最小文件大小，主搜索和伴随搜索都会生效。新配置默认 **3 KiB**，已有配置保留原值。按普通文件和快捷方式自身的大小筛选，文件夹、EXE 和空查询的收藏列表照常显示。选择「不限」即可恢复显示所有大小。保存后立即生效，小文件仍会建库和更新。
 
 指定 `size:` 条件时，本次查询忽略默认下限。支持 `>`、`>=`、`<`、`<=`、`≥`、`≤`、精确大小和范围。数值不带单位时按字节计算，KB、MB、GB、TB 均按 1024 进位。范围两端分别写单位，用 `~`、`～` 或 `..` 连接。用 `size:0` 找空文件，`size:any` 临时显示所有大小。
 

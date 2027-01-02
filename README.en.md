@@ -29,7 +29,7 @@ Built with Rust, [CPUI](https://github.com/DEEIX-AI/cpui) and Win32, Popik runs 
 
 Popik supports [13 file managers](FILE_MANAGERS.md). In a [0.7.9 test with one million synthetic records](#performance), main search opened in **2.58 ms** at the median.
 
-**New in 0.8.2**　New queries respond faster while Popik is sorting large result sets by path. Use `Tab` and `Shift + Tab` to switch categories or `Ctrl + T` to pin the main window temporarily. [Read the release notes](https://github.com/htyxyt/popik/releases/tag/v0.8.2)
+**New in 0.8.3**　Hide files by extension, filename keyword or regular expression. Right-click the tray icon to check indexing progress or choose **About → Read offline** for the Chinese search reference. [Read the release notes](https://github.com/htyxyt/popik/releases/tag/v0.8.3)
 
 ## Quick start
 
@@ -38,7 +38,7 @@ Choose either download for Windows x64. Both contain the same executable.
 | Download | How to use it |
 | --- | --- |
 | [Popik.exe](https://github.com/htyxyt/popik/releases/latest/download/Popik.exe) | Save it in a writable folder and double-click to run |
-| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.8.2/Popik-v0.8.2-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
+| [Full ZIP](https://github.com/htyxyt/popik/releases/download/v0.8.3/Popik-v0.8.3-win-x64.zip) | Extract and run `Popik.exe`. The archive also includes `LICENSE` and `THIRD_PARTY_NOTICES.txt` |
 
 Both license texts are embedded in the EXE. To read them offline, select **Settings → About → View licenses**. You can also run `.\Popik.exe --licenses` in PowerShell from the program folder to read them without starting the indexer. Change the interface language in the Settings sidebar.
 
@@ -131,7 +131,7 @@ Search includes the full filename and extension. Spaces mean AND. Filter keyword
 | `type:image 实验` | Images with 实验 in the name |
 | `dir:lab`, `file:report`, `app:code` | Folders, files or applications |
 
-Use **Settings → Search results → Filters → Minimum file size** to hide small files in main and companion searches. In v0.8.2 the size setting is directly under Search results. The new tabs and custom filters are available in the subsequent preview. New profiles default to **3 KiB**. Existing settings are preserved. The filter applies to files and shortcuts using their own size. Folders, EXE files and favorites shown for an empty query stay visible. Select **Any size** to remove the limit. Small files remain indexed.
+Use **Settings → Search results → Filters → Minimum file size** to hide small files in main and companion searches. New profiles default to **3 KiB**. Existing settings are preserved. The filter applies to files and shortcuts using their own size. Folders, EXE files and favorites shown for an empty query stay visible. Select **Any size** to remove the limit. Small files remain indexed.
 
 Explicit `size:` conditions override the default minimum for the current query. Use `>`, `>=`, `<`, `<=`, `≥`, `≤`, an exact size or an inclusive range. Bare numbers count bytes. KB, MB, GB and TB use powers of 1024. Include a unit on each endpoint and separate them with `~`, `～` or `..`. Use `size:0` to find empty files or `size:any` to include all sizes.
 
