@@ -5,7 +5,8 @@ mod fullscreen;
 #[cfg(test)]
 mod gui_tests;
 mod layout;
-mod licenses;
+mod reader;
+use reader::Document;
 mod manual;
 mod popup;
 mod preferences;
@@ -849,9 +850,9 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
         return;
     }
     match t {
-        Target::OpenProject => actions::open_project(h, actions::PROJECT_URL),
-        Target::OpenGuide => actions::open_project(h, actions::GUIDE_URL),
-        Target::ShowLicenses => licenses::launch_reader(h),
+        Target::OpenProject => actions::open_project(h),
+        Target::OpenGuide => Document::Guide.launch(h),
+        Target::ShowLicenses => Document::Licenses.launch(h),
         Target::CopyProject => actions::copy_project(h),
         Target::Aim => {
             if GetCapture() == h {
@@ -2101,8 +2102,8 @@ unsafe fn run(config: std::path::PathBuf) {
 static CORNER: i32 = 2;
 pub(crate) fn launch() {
     unsafe {
-        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--licenses")) {
-            licenses::show();
+        if let Some(document) = Document::requested() {
+            document.show();
             return;
         }
         // A tray app has no persistent taskbar window. If the launching

@@ -74,7 +74,7 @@ impl Finder {
                             Msg::OpenProject.text()
                         ),
                     );
-                    add(p, Msg::Guide.text(), Location::Page, "GitHub");
+                    add(p, Msg::Guide.text(), Location::Page, Msg::ReadGuide.text());
                     add(p, Msg::CopyProject.text(), Location::Page, "Ctrl + C");
                     add(
                         p,
@@ -82,7 +82,7 @@ impl Finder {
                         Location::Page,
                         &format!(
                             "{} {}",
-                            crate::ui::licenses::SUMMARY,
+                            crate::ui::reader::SUMMARY,
                             Msg::ShowLicenses.text()
                         ),
                     );
@@ -324,6 +324,7 @@ fn lookup_only_navigates() {
         ("自动跳转", Page::Exceptions),
         ("项目地址", Page::About),
         ("说明书", Page::About),
+        ("离线阅读", Page::About),
         ("开机启动", Page::Behavior),
         ("全屏", Page::Behavior),
         ("MITNC", Page::About),

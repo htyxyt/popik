@@ -33,12 +33,22 @@ fn product_version(version: &str) -> String {
     product
 }
 
+#[path = "build/guide.rs"]
+mod guide;
+
 fn main() {
+    println!("cargo:rerun-if-changed=MANUAL.md");
+    println!("cargo:rerun-if-changed=build/guide.rs");
     println!("cargo:rerun-if-changed=assets/popik.ico");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-env-changed=RC");
     println!("cargo:rerun-if-env-changed=POPIK_PREVIEW");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(
+        out.join("guide.rs"),
+        guide::chapters(include_str!("MANUAL.md")),
+    )
+    .unwrap();
     let version = env!("CARGO_PKG_VERSION");
     let tuple = version.replace('.', ",");
     let product = product_version(version);

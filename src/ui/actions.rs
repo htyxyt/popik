@@ -62,11 +62,9 @@ unsafe fn allocate(words: &[u16]) -> HGLOBAL {
 
 pub(super) const PROJECT_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
-pub(super) const GUIDE_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/MANUAL.md");
-
-pub(super) unsafe fn open_project(h: HWND, address: &'static str) {
+pub(super) unsafe fn open_project(h: HWND) {
     // The shell receives only the compiled HTTPS URL. No search or profile data.
-    let url = wide(address);
+    let url = wide(PROJECT_URL);
     let result = ShellExecuteW(
         h,
         w!("open"),

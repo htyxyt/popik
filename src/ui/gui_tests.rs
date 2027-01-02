@@ -2366,9 +2366,9 @@ fn search_window() {
                 assert_eq!(ABOUT_ACTION.lock().unwrap().take(), None);
                 for (x, y, target) in [
                     (LEFT + 110, 361, Target::OpenProject),
-                    (RIGHT - 215, 347, Target::OpenGuide),
+                    (RIGHT - 80, 439, Target::OpenGuide),
                     (RIGHT - 80, 347, Target::CopyProject),
-                    (RIGHT - 80, 453, Target::ShowLicenses),
+                    (RIGHT - 80, 539, Target::ShowLicenses),
                 ] {
                     click(x, y);
                     get(21);

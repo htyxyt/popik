@@ -57,6 +57,9 @@ catalog! {
     BrowserError => "无法打开默认浏览器，请复制项目地址后手动打开。", "Could not launch the default browser. Copy the URL and open it manually.";
     LicenseNotices => "许可证与第三方声明", "License and third-party notices";
     ShowLicenses => "查看许可", "View licenses";
+    GuideHint => "离线阅读搜索示例、快捷键和常见问题。", "Search examples, shortcuts and FAQs in Chinese.";
+    ReadGuide => "离线阅读", "Read offline";
+    GuideError => "无法打开使用说明书。请检查程序文件或稍后重试。", "Could not open the user guide. Check the executable or try again later.";
     LicenseError => "无法打开许可窗口。请检查程序文件或稍后重试。", "Could not open the license viewer. Check the executable or try again later.";
     CopyProject => "复制地址", "Copy URL";
     ProjectCopied => "已复制", "Copied";
@@ -384,6 +387,7 @@ macro_rules! wide_msg {
     (ReadOnly)=>{localized!(w!("无法在程序目录写入配置和索引。请将 EXE 移到可写的本地文件夹后运行。"),w!("Cannot save settings and index. Move Popik to a writable local folder."))};
     (Placeholder)=>{localized!(w!("搜索文件、文件夹和应用"),w!("Search files, folders and apps"))};
     (PrefsTitle)=>{localized!(w!("Popik 设置"),w!("Popik settings"))};
+    (GuideTitle)=>{w!("Popik · 使用说明书")};
     (Follow)=>{localized!(w!("自动跳转"),w!("Auto jump"))};
     (Settings)=>{localized!(w!("设置…"),w!("Settings…"))};
     (Quit)=>{localized!(w!("退出 Popik"),w!("Quit Popik"))};

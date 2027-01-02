@@ -37,11 +37,11 @@ pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
             ui.custom_area(4, f.fit(189, 230), f.fit(108, 132))
                 .revision(4);
         });
-    gap(ui, f.fit(16, 24));
+    gap(ui, f.fit(10, 18));
     let copied = matches!(u.feedback, Some(Msg::ProjectCopied));
     ui.row()
         .w_fill()
-        .h(f.fit(76, 90))
+        .h(f.fit(62, 86))
         .px(20)
         .gap(style::GUTTER)
         .items_center()
@@ -59,13 +59,6 @@ pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                 );
             });
             ev.response(
-                ui.button(Msg::Guide.text())
-                    .link()
-                    .tooltip(Msg::OpenProject.text())
-                    .response(),
-                Target::OpenGuide,
-            );
-            ev.response(
                 ui.button(
                     if copied {
                         Msg::ProjectCopied
@@ -82,26 +75,35 @@ pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                 Target::CopyProject,
             );
         });
-    gap(ui, f.fit(12, 16));
-    ui.row()
-        .w_fill()
-        .h(f.fit(76, 90))
-        .px(20)
-        .gap(style::GUTTER)
-        .items_center()
-        .rounded(style::PANEL_RADIUS)
-        .border(1, color(style::LINE))
-        .children(|ui| {
-            ui.column().w_fill().gap(2).children(|ui| {
-                style::label(ui, Msg::LicenseNotices.text());
-                ui.text(crate::ui::licenses::SUMMARY).muted();
+    for (title, hint, button, target) in [
+        (
+            Msg::Guide,
+            Msg::GuideHint.text(),
+            Msg::ReadGuide,
+            Target::OpenGuide,
+        ),
+        (
+            Msg::LicenseNotices,
+            crate::ui::reader::SUMMARY,
+            Msg::ShowLicenses,
+            Target::ShowLicenses,
+        ),
+    ] {
+        gap(ui, f.fit(8, 14));
+        ui.row()
+            .w_fill()
+            .h(f.fit(62, 86))
+            .px(20)
+            .gap(style::GUTTER)
+            .items_center()
+            .rounded(style::PANEL_RADIUS)
+            .border(1, color(style::LINE))
+            .children(|ui| {
+                ui.column().w_fill().gap(2).children(|ui| {
+                    style::label(ui, title.text());
+                    ui.text(hint).muted();
+                });
+                ev.response(ui.button(button.text()).outline().w(123).response(), target);
             });
-            ev.response(
-                ui.button(Msg::ShowLicenses.text())
-                    .outline()
-                    .w(123)
-                    .response(),
-                Target::ShowLicenses,
-            );
-        });
+    }
 }
