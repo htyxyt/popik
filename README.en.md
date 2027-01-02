@@ -106,6 +106,8 @@ Supported sources include File Explorer, Arke, Total Commander, Directory Opus, 
 
 ## Search syntax
 
+The offline Chinese guide under **About** includes a [keyword reference](MANUAL.md#搜索关键词速查), [file types](MANUAL.md#文件类型与分类) and [size and combination filters](MANUAL.md#大小与组合条件). Select an example and press `Ctrl + C` to copy it.
+
 Start typing to show **All, Folders, Apps, Office docs, Text, Code, Images, Audio, Video, and Archives** below the search box. Your selection applies alongside any filters you type. Choose **All** to remove only the category filter. Clearing the input also resets the category. To hide the bar in both main and companion searches, turn off **Settings → Window options → Show categories**.
 
 Apps includes EXE files and Windows shortcuts to EXEs. Matching commands also appear in main search. Office docs covers Word files, PDFs, spreadsheets (including CSV) and presentations. Text includes TXT, Markdown, RTF and logs. Code includes source files, scripts and common configuration files. Each file belongs to at most one specific category. Other file categories use the original filename and its actual extension.

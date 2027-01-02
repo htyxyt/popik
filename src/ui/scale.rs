@@ -55,12 +55,16 @@ pub(super) unsafe fn target(h: HWND, monitor: HMONITOR, work: RECT) -> i32 {
 }
 
 pub(super) unsafe fn font(height: i32) -> HFONT {
+    weighted_font(height, 400)
+}
+
+pub(super) unsafe fn weighted_font(height: i32, weight: i32) -> HFONT {
     CreateFontW(
         -height,
         0,
         0,
         0,
-        400,
+        weight,
         0,
         0,
         0,

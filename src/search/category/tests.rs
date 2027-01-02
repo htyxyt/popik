@@ -165,3 +165,67 @@ fn every_documented_suffix_matches_only_its_expected_categories() {
         }
     }
 }
+
+#[test]
+fn guide_type_aliases_and_search_examples() {
+    let guide = include_str!("../../../MANUAL.md");
+    let table = guide
+        .split_once("### type:")
+        .unwrap()
+        .1
+        .split("\n\n**")
+        .next()
+        .unwrap();
+    let mut keywords = BTreeSet::new();
+    for row in table.lines().filter(|s| s.starts_with("| `type:")) {
+        let field = row.split(" | ").next().unwrap();
+        for word in field.split('`').filter_map(|s| s.strip_prefix("type:")) {
+            assert!(Category::parse(word).is_some(), "{word}");
+            keywords.insert(word);
+        }
+    }
+    assert_eq!(keywords.len(), 13);
+    let fixtures = [
+        (r"D:\项目\实验数据.xlsx", false, 8192),
+        (r"D:\项目\实验数据草稿.xlsx", false, 8192),
+        (r"D:\论文\会议报告.pdf", false, 12345),
+        (r"D:\样品.png", false, 2048576),
+        (r"D:\实验", true, 0),
+        (r"D:\Code.exe", false, 31000),
+        (r"D:\说明.txt", false, 20),
+        (r"D:\预算.xlsx", false, 32768),
+        (r"D:\协议.pdf", false, 4096),
+        (r"D:\报告草稿", true, 0),
+    ];
+    let entries: Vec<_> = fixtures
+        .iter()
+        .enumerate()
+        .map(|(id, (path, dir, size))| Entry::new((*path).into(), *dir, id as u64, *size))
+        .collect();
+    for (term, expected) in [
+        ("sysj ext:xlsx,xls path:项目 -草稿", 0),
+        ("会议 ext:pdf,docx", 2),
+        ("预算 *.xlsx", 7),
+        ("type:image 样品", 3),
+        ("path:论文 报告", 2),
+        ("dir:实验", 4),
+        ("file:报告", 2),
+        ("app:code", 5),
+        ("size:1MB..5MB", 3),
+        ("说明 ext:txt size:any", 6),
+        ("合同 OR 协议", 8),
+        ("(合同 OR 协议) ext:pdf", 8),
+        ("报告 -草稿", 2),
+    ] {
+        assert!(guide.contains(&format!("`{term}`")));
+        let hits = query(
+            &entries,
+            &Query {
+                term: term.into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1, "{term}");
+        assert_eq!(hits[0].modified(), expected, "{term}");
+    }
+}

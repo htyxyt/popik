@@ -15,6 +15,13 @@ const TEXT: &str = concat!(
 
 unsafe extern "system" fn window(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     match msg {
+        WM_GETMINMAXINFO if l != 0 && !GetDlgItem(h, guide::NAV).is_null() => {
+            // Windows lends the MINMAXINFO for this call only.
+            let info = &mut *(l as *mut MINMAXINFO);
+            info.ptMinTrackSize.x = px(660).min(GetSystemMetrics(SM_CXSCREEN) * 9 / 10);
+            info.ptMinTrackSize.y = px(360).min(GetSystemMetrics(SM_CYSCREEN) * 9 / 10);
+            0
+        }
         WM_SIZE if w != SIZE_MINIMIZED as usize => {
             let edit = GetDlgItem(h, 1);
             if !GetDlgItem(h, guide::NAV).is_null() {
@@ -124,8 +131,8 @@ impl Document {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            px(850).min(GetSystemMetrics(SM_CXSCREEN) * 9 / 10),
-            px(660).min(GetSystemMetrics(SM_CYSCREEN) * 9 / 10),
+            px(if guide { 1040 } else { 850 }).min(GetSystemMetrics(SM_CXSCREEN) * 9 / 10),
+            px(if guide { 760 } else { 660 }).min(GetSystemMetrics(SM_CYSCREEN) * 9 / 10),
             null_mut(),
             null_mut(),
             instance,
@@ -136,23 +143,31 @@ impl Document {
         }
         let mut area = RECT::default();
         GetClientRect(h, &mut area);
-        let edit = CreateWindowExW(
-            0,
-            w!("EDIT"),
-            null_mut(),
-            WS_CHILD
-                | WS_VISIBLE
-                | WS_VSCROLL
-                | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32,
-            0,
-            0,
-            area.right,
-            area.bottom,
-            h,
-            1 as _,
-            instance,
-            null_mut(),
-        );
+        let style = WS_CHILD
+            | WS_VISIBLE
+            | WS_VSCROLL
+            | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32;
+        let mut edit = if guide {
+            guide::create_body(h, style)
+        } else {
+            null_mut()
+        };
+        if edit.is_null() {
+            edit = CreateWindowExW(
+                0,
+                w!("EDIT"),
+                null_mut(),
+                style,
+                0,
+                0,
+                area.right,
+                area.bottom,
+                h,
+                1 as _,
+                instance,
+                null_mut(),
+            );
+        }
         if edit.is_null() {
             DestroyWindow(h);
             return;
@@ -160,13 +175,15 @@ impl Document {
         let font = scale::font(px(15));
         SendMessageW(edit, WM_SETFONT, font as usize, 0);
         SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);
-        SendMessageW(
-            edit,
-            EM_SETMARGINS,
-            (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
-            (px(16) * 0x10001) as isize,
-        );
-        let heading = guide.then(|| scale::font(px(21)));
+        if !guide {
+            SendMessageW(
+                edit,
+                EM_SETMARGINS,
+                (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
+                (px(16) * 0x10001) as isize,
+            );
+        }
+        let heading = guide.then(|| scale::weighted_font(px(25), 700));
         if let Some(title) = heading {
             if !guide::setup(h, font, title) {
                 DestroyWindow(h);
