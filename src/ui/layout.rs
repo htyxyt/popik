@@ -8,9 +8,16 @@ pub const TOOL_WIDTH: i32 = 34;
 pub const SETTINGS_WIDTH: i32 = 36;
 pub const TOOL_PADDING: i32 = 16;
 pub const SEARCH_LEFT: i32 = 57;
-pub const STAR_INSET: i32 = TOOL_PADDING + SETTINGS_WIDTH + TOOL_GAP * 2 + 1 + TOOL_WIDTH;
-pub fn search_right_inset(pin: bool) -> i32 {
-    STAR_INSET + if pin { TOOL_GAP + TOOL_WIDTH + 14 } else { 16 }
+pub fn star_inset(main: bool) -> i32 {
+    TOOL_PADDING
+        + SETTINGS_WIDTH
+        + TOOL_GAP * 2
+        + 1
+        + TOOL_WIDTH
+        + if main { TOOL_GAP + TOOL_WIDTH } else { 0 }
+}
+pub fn search_right_inset(main: bool) -> i32 {
+    star_inset(main) + 16
 }
 pub const BAR: i32 = 34;
 pub const CATEGORY_ROW: i32 = 34;
@@ -351,15 +358,12 @@ pub enum Target {
     Minimum(u64),
     FilterTab(bool),
     EnableFilters,
-    OfficeLocks,
-    Downloads,
     FilterEdit(crate::search::filters::Field, Option<usize>),
     FilterRemove(crate::search::filters::Field, usize),
     Level(usize, crate::search::priority::Level),
     DropCommand(usize, crate::settings::Placement, usize),
     Sample(bool),
     ListFocus(usize),
-    Shift(usize, bool),
     Plan(usize, crate::settings::Plan),
     Scan(usize),
     Language(crate::i18n::Language),

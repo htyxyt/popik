@@ -150,7 +150,7 @@ pub(in crate::ui) unsafe fn form(h: HWND, t: Target) {
                     let d = u.draft();
                     d.error = None;
                     d.focus = index.unwrap_or(d.count() - 1);
-                    d.step(0);
+                    d.reveal();
                 });
             }
             ui(|u| {

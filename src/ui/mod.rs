@@ -25,7 +25,7 @@ use layout::*;
 use render::Surface;
 use results::{activate, result_menu};
 use search::{Column, Kind, Query};
-use settings::{FileWindow, Mode};
+use settings::{Mode, WindowBehavior};
 use std::{
     cell::RefCell,
     ptr::null_mut,
@@ -95,8 +95,7 @@ struct Ui {
     surface: Option<Box<Surface>>,
     available: (i32, i32),
     file_size: (i32, i32),
-    file_window: FileWindow,
-    quick_pinned: bool,
+    window_behavior: WindowBehavior,
     resizing: bool,
     wheel: i32,
     config: std::path::PathBuf,
@@ -106,19 +105,16 @@ impl Ui {
         self.mode == Mode::Files && self.dock.is_none() && self.preferences.is_none()
     }
     fn pinned(&self) -> bool {
-        match self.mode {
-            Mode::Quick => self.quick_pinned,
-            Mode::Files => self.file_window == FileWindow::Topmost,
-        }
+        self.dock.is_none() && self.window_behavior == WindowBehavior::Topmost
     }
     fn keep_open(&self) -> bool {
         self.dock.is_none()
             && self.preferences.is_none()
-            && (self.pinned() || self.file_list() && self.file_window == FileWindow::KeepOpen)
+            && self.window_behavior != WindowBehavior::AutoHide
     }
     fn z_order(&self) -> HWND {
         if self.preferences.is_some()
-            || (self.file_list() && self.file_window == FileWindow::KeepOpen)
+            || (self.dock.is_none() && self.window_behavior == WindowBehavior::KeepOpen)
         {
             HWND_NOTOPMOST
         } else {
@@ -480,8 +476,7 @@ unsafe fn hide(h: HWND) {
         u.query.nearby = None;
         u.surface = None;
         u.widgets = Default::default();
-        u.quick_pinned = false;
-        u.file_window = u.shared.read().unwrap().file_window;
+        u.window_behavior = u.shared.read().unwrap().window_behavior;
         // The next wake always starts empty. Discard the hidden session now
         // so file notifications won't keep rerunning the previous search.
         if !u.query.term.is_empty() && u.dock.is_none() {
@@ -559,7 +554,6 @@ unsafe fn show(h: HWND, prefs: bool) {
             startup: initial_startup,
             data: (**u.shared.read().unwrap()).clone(),
             sources: u.index.sources.clone(),
-            companion: u.dock.is_some(),
             ..Default::default()
         });
         u.hover = Target::None;
@@ -615,7 +609,7 @@ unsafe fn close_prefs(h: HWND, save: bool) {
                 d.action(Target::Tab(Page::Keys));
                 d.focus = keys::JUMP;
                 d.error = Some(crate::i18n::Msg::JumpKeyError.text());
-                d.step(0);
+                d.reveal();
             });
             InvalidateRect(h, null_mut(), 0);
             return;
@@ -628,7 +622,7 @@ unsafe fn close_prefs(h: HWND, save: bool) {
             d.action(Target::Tab(Page::Keys));
             d.focus = keys::WAKE;
             d.error = Some(crate::i18n::Msg::GlobalKeyError.text());
-            d.step(0);
+            d.reveal();
         });
         InvalidateRect(h, null_mut(), 0);
         return;
@@ -687,8 +681,8 @@ unsafe fn close_prefs(h: HWND, save: bool) {
             } else {
                 d.data.mode
             };
-            if d.data.file_window != saved.file_window {
-                u.file_window = d.data.file_window;
+            if d.data.window_behavior != saved.window_behavior {
+                u.window_behavior = d.data.window_behavior;
             }
             *u.shared.write().unwrap() = Arc::new(d.data);
             u.shelf.save_error = None;
@@ -698,8 +692,7 @@ unsafe fn close_prefs(h: HWND, save: bool) {
                 let _ = u.search.tx.send(search::Request::Configure);
             }
             if u.mode != m {
-                u.quick_pinned = false;
-                u.file_window = u.shared.read().unwrap().file_window;
+                u.window_behavior = u.shared.read().unwrap().window_behavior;
                 u.mode = m;
                 u.query = Query {
                     nearby: u.query.nearby.take(),
@@ -826,18 +819,14 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
         }
         Target::Pin => {
             let order = ui(|u| {
-                if u.mode == Mode::Quick {
-                    u.quick_pinned = !u.quick_pinned;
+                u.window_behavior = if u.pinned() {
+                    match u.shared.read().unwrap().window_behavior {
+                        WindowBehavior::AutoHide => WindowBehavior::AutoHide,
+                        _ => WindowBehavior::KeepOpen,
+                    }
                 } else {
-                    u.file_window = if u.file_window == FileWindow::Topmost {
-                        match u.shared.read().unwrap().file_window {
-                            FileWindow::AutoHide => FileWindow::AutoHide,
-                            _ => FileWindow::KeepOpen,
-                        }
-                    } else {
-                        FileWindow::Topmost
-                    };
-                }
+                    WindowBehavior::Topmost
+                };
                 u.z_order()
             });
             SetWindowPos(
@@ -888,13 +877,10 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
         Target::ListFocus(_)
         | Target::FilterTab(_)
         | Target::EnableFilters
-        | Target::OfficeLocks
-        | Target::Downloads
         | Target::FilterRemove(..)
         | Target::Minimum(_)
         | Target::Level(..)
         | Target::DropCommand(..)
-        | Target::Shift(..)
         | Target::Plan(..)
         | Target::Behavior(_)
         | Target::Excluded(_)
@@ -980,47 +966,7 @@ unsafe fn deliver(h: HWND) {
         (action, u.widgets.double)
     });
     if let Some(t) = action {
-        if !matches!(
-            t,
-            Target::Plan(..) | Target::Toggle(_) | Target::Behavior(_) | Target::Choice(..)
-        ) {
-            ui(|u| u.widgets.end_navigation());
-        }
         dispatch(h, t, double);
-    }
-}
-// The context-menu key opens the same CPUI selector as a mouse click.
-// With Shift, focus the interval or time instead.
-unsafe fn schedule_control(h: HWND, i: usize, detail: bool) {
-    let ready = ui(|u| {
-        let d = u.draft();
-        if d.excluding || i >= d.count() {
-            return false;
-        }
-        d.focus = i;
-        d.step(0);
-        let detail = detail
-            && matches!(
-                d.data.plan(d.index_path(i)),
-                settings::Plan::Every(_) | settings::Plan::Daily(_)
-            );
-        u.widgets.focus_control = Some((i, detail));
-        true
-    });
-    if !ready {
-        return;
-    }
-    deliver(h);
-    let open = ui(|u| {
-        u.widgets.focus_control = None;
-        if u.widgets.select_open.is_none() {
-            return false;
-        }
-        u.widgets.key = Some(cpui::Key::Enter);
-        true
-    });
-    if open {
-        deliver(h);
     }
 }
 unsafe fn modifiers() -> u32 {
@@ -1037,9 +983,6 @@ unsafe fn modifiers() -> u32 {
 }
 unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
     if ui(|u| u.aiming) {
-        if k == VK_ESCAPE {
-            ReleaseCapture();
-        }
         return true;
     }
     if ui(|u| u.renaming.is_some()) {
@@ -1051,221 +994,48 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
     }
     let chord = keys::Chord(mods, k);
     if ui(|u| u.preferences.is_some()) {
-        ui(|u| u.draft().glide = None);
-        if ui(|u| u.widgets.dragging) {
-            if k != VK_ESCAPE {
-                return true;
-            }
-            ui(|u| u.widgets.key = Some(cpui::Key::Escape));
-            deliver(h);
-            return true;
-        }
-        // Keep Tab for pages and Enter for saving. F6 walks the CPUI tab
-        // order without intercepting native text or shortcut recording.
-        if k == VK_F6
-            && matches!(mods, 0 | MOD_SHIFT)
-            && ui(|u| {
-                let d = u.preferences.as_ref().unwrap();
-                d.recording.is_none()
-                    && !d.editing()
-                    && d.finder.is_none()
-                    && u.widgets.select_open.is_none()
-                    && (u.widgets.navigating || u.widgets.schedule_edit.is_none())
-            })
-        {
-            ui(|u| {
-                let w = &mut u.widgets;
-                w.navigating = true;
-                w.backward = mods == MOD_SHIFT;
-                w.schedule_edit = None;
-                w.key = Some(cpui::Key::Tab);
-            });
-            deliver(h);
-            return true;
-        }
-        if ui(|u| u.widgets.schedule_edit.is_some()) {
-            ui(|u| {
-                let numeric = u.widgets.schedule_edit.is_some_and(|i| {
-                    u.preferences.as_ref().is_some_and(|d| {
-                        d.included(i)
-                            && matches!(d.data.plan(d.index_path(i)), settings::Plan::Every(_))
-                    })
-                });
-                let w = &mut u.widgets;
-                match k {
-                    VK_A if numeric && mods == MOD_CONTROL => w.key = Some(cpui::Key::SelectAll),
-                    VK_BACK if numeric => w.key = Some(cpui::Key::Backspace),
-                    VK_DELETE if numeric => w.key = Some(cpui::Key::Delete),
-                    VK_HOME if numeric => w.key = Some(cpui::Key::Home),
-                    VK_END if numeric => w.key = Some(cpui::Key::End),
-                    VK_TAB if numeric => {
-                        w.schedule_edit = None;
-                        w.navigating = false;
-                        w.clear_focus = true;
-                    }
-                    VK_0..=VK_9 => w.digit = char::from_digit((k - VK_0) as u32, 10),
-                    VK_NUMPAD0..=VK_NUMPAD9 => {
-                        w.digit = char::from_digit((k - VK_NUMPAD0) as u32, 10)
-                    }
-                    VK_LEFT => w.key = Some(cpui::Key::Left),
-                    VK_RIGHT | VK_TAB => w.key = Some(cpui::Key::Right),
-                    VK_UP => w.key = Some(cpui::Key::Up),
-                    VK_DOWN => w.key = Some(cpui::Key::Down),
-                    VK_ESCAPE | VK_RETURN => {
-                        w.schedule_edit = None;
-                        w.navigating = false;
-                        w.clear_focus = true;
-                    }
-                    _ => {}
-                }
-            });
-            deliver(h);
-            return true;
-        }
-        if ui(|u| u.widgets.select_open.is_some()) {
-            let event = match k {
-                VK_UP => cpui::Key::Up,
-                VK_DOWN => cpui::Key::Down,
-                VK_HOME => cpui::Key::Home,
-                VK_END => cpui::Key::End,
-                VK_ESCAPE | VK_F4 | VK_TAB => cpui::Key::Escape,
-                VK_RETURN => cpui::Key::Enter,
-                VK_SPACE => cpui::Key::Space,
-                _ => return true,
-            };
-            ui(|u| {
-                u.widgets.key = Some(event);
-                if matches!(k, VK_ESCAPE | VK_F4 | VK_TAB | VK_RETURN | VK_SPACE) {
-                    u.widgets.select_open = None;
-                }
-            });
-            deliver(h);
-            return true;
-        }
-        if ui(|u| u.widgets.navigating) {
-            if k == VK_SPACE && mods == 0 {
-                ui(|u| u.widgets.key = Some(cpui::Key::Space));
-                deliver(h);
-                return true;
-            }
-            // A header/footer control must not act on an old list selection.
-            if (matches!(k, VK_DELETE | VK_APPS) || k == VK_RETURN && mods == MOD_CONTROL)
-                && ui(|u| u.widgets.focused_row.is_none())
-            {
-                return true;
-            }
-            if !matches!(k, VK_SHIFT | VK_CONTROL | VK_MENU) {
-                ui(|u| u.widgets.end_navigation());
-            }
-        }
-        if ui(|u| u.draft().editing()) {
-            match k {
-                VK_ESCAPE => dispatch(h, Target::Back, false),
-                VK_RETURN => dispatch(h, Target::Confirm, false),
-                _ => return false,
-            }
-            return true;
-        }
-        if ui(|u| u.draft().finder.is_some()) {
-            return preferences::finder::key(h, k, mods);
-        }
+        // Only shortcut recording and field editing consume keystrokes here.
+        // A settings keystroke must never fall through to the search actions.
         if let Some(i) = ui(|u| u.draft().recording) {
             if !matches!(k, VK_CONTROL | VK_MENU | VK_SHIFT | VK_LWIN | VK_RWIN) {
                 ui(|u| {
                     let d = u.draft();
-                    d.error = if k == VK_ESCAPE {
-                        None
-                    } else {
-                        d.data.keys.assign(i, chord).err()
-                    };
+                    d.error = d.data.keys.assign(i, chord).err();
                     d.recording = None;
                 });
+                InvalidateRect(h, null_mut(), 0);
             }
-        } else {
-            match k {
-                VK_C if mods == MOD_CONTROL && ui(|u| u.draft().page == Page::About) => {
-                    actions::copy_project(h)
-                }
-                VK_F if mods == MOD_CONTROL => preferences::finder::handle(h, Target::FindSettings),
-                VK_ESCAPE => close_prefs(h, false),
-                VK_RETURN if mods == MOD_CONTROL && ui(|u| u.draft().page == Page::Folders) => {
-                    dispatch(h, Target::Scan(ui(|u| u.draft().focus)), false);
-                }
-                VK_RETURN => close_prefs(h, true),
-                VK_F4 if mods == 0 => {
-                    ui(|u| u.widgets.focus_language = true);
-                    deliver(h);
-                    ui(|u| u.widgets.key = Some(cpui::Key::Enter));
-                    deliver(h);
-                }
-                VK_APPS if ui(|u| u.draft().page == Page::Folders) => {
-                    schedule_control(h, ui(|u| u.draft().focus), mods == MOD_SHIFT)
-                }
-                VK_INSERT if ui(|u| u.draft().page == Page::Commands) => {
-                    preferences::form(h, Target::Add)
-                }
-                VK_INSERT | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_SPACE | VK_DELETE
-                    if ui(|u| u.draft().filtering()) =>
-                {
-                    return false;
-                }
-                VK_INSERT if ui(|u| u.draft().page.collection()) => preferences::add(h, false),
-                VK_LEFT | VK_RIGHT | VK_TAB | VK_SPACE | VK_UP | VK_DOWN | VK_DELETE => ui(|u| {
-                    let d = u.draft();
-                    match k {
-                        VK_TAB => d.action(Target::Tab(
-                            TABS[(d.page as usize
-                                + if mods & MOD_SHIFT != 0 {
-                                    TABS.len() - 1
-                                } else {
-                                    1
-                                })
-                                % TABS.len()]
-                            .0,
-                        )),
-                        VK_LEFT | VK_RIGHT if d.page == Page::Layout => d.action(Target::Choice(
-                            d.companion,
-                            if k == VK_LEFT {
-                                Mode::Quick
-                            } else {
-                                Mode::Files
-                            },
-                        )),
-                        VK_UP | VK_DOWN if d.page == Page::Layout => d.companion = k == VK_DOWN,
-                        VK_UP | VK_DOWN if d.page == Page::Menu && mods == MOD_CONTROL => {
-                            d.action(Target::Shift(d.focus, k == VK_DOWN))
-                        }
-                        VK_SPACE if d.page == Page::Menu => d.action(Target::DropCommand(
-                            d.focus,
-                            d.menu().0[d.focus].1.next(),
-                            usize::MAX,
-                        )),
-                        VK_UP => d.step(-1),
-                        VK_DOWN => d.step(1),
-                        VK_LEFT | VK_RIGHT if d.page == Page::Results => d.move_rule(k == VK_RIGHT),
-                        VK_LEFT | VK_RIGHT if d.page == Page::Folders => {
-                            d.action(Target::Excluded(k == VK_RIGHT))
-                        }
-                        VK_LEFT | VK_RIGHT if d.page == Page::Favorites => {
-                            d.action(Target::FavoriteFiles(k == VK_RIGHT))
-                        }
-                        VK_SPACE if matches!(d.page, Page::Layout | Page::Favorites) => {
-                            d.action(Target::Toggle(0))
-                        }
-                        VK_SPACE if d.page == Page::Behavior => d.action(Target::Behavior(d.focus)),
-                        VK_SPACE if d.page == Page::Keys => d.action(Target::Record(d.focus)),
-                        VK_DELETE if d.page.collection() => d.action(Target::Remove(d.focus)),
-                        VK_SPACE if matches!(d.page, Page::Managers | Page::Folders) => {
-                            d.action(Target::Toggle(d.focus))
-                        }
-                        _ => {}
-                    }
-                }),
-                _ => return false,
-            }
+            return true;
         }
-        InvalidateRect(h, null_mut(), 0);
-        return true;
+        if k == VK_F && mods == MOD_CONTROL && !ui(|u| u.draft().editing() || u.widgets.dragging) {
+            if ui(|u| u.draft().finder.is_some()) {
+                SendMessageW(ui(|u| u.keyword), EM_SETSEL, 0, -1);
+            } else {
+                preferences::finder::handle(h, Target::FindSettings);
+            }
+            return true;
+        }
+        if ui(|u| u.widgets.schedule_edit.is_some()) {
+            let input = ui(|u| {
+                let w = &mut u.widgets;
+                match k {
+                    VK_0..=VK_9 if mods == 0 => w.digit = char::from_digit((k - VK_0) as u32, 10),
+                    VK_NUMPAD0..=VK_NUMPAD9 if mods == 0 => {
+                        w.digit = char::from_digit((k - VK_NUMPAD0) as u32, 10)
+                    }
+                    VK_A if mods == MOD_CONTROL => w.key = Some(cpui::Key::SelectAll),
+                    VK_BACK => w.key = Some(cpui::Key::Backspace),
+                    VK_DELETE => w.key = Some(cpui::Key::Delete),
+                    _ => return false,
+                }
+                true
+            });
+            if input {
+                deliver(h);
+            }
+            return input;
+        }
+        return false;
     }
     let action = ui(|u| u.shared.read().unwrap().keys.search_action(chord));
     match action {
@@ -1487,12 +1257,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             actions::end(h, false);
             if ui(|u| u.preferences.is_some()) {
                 ui(|u| {
-                    u.widgets.end_navigation();
-                    u.widgets.clear_focus |= u.widgets.schedule_edit.take().is_some();
-                    if u.widgets.select_open.is_some() {
-                        u.widgets.select_open = None;
-                        u.widgets.key = Some(cpui::Key::Escape);
-                    }
+                    u.widgets.finish_editing();
                     let d = u.draft();
                     d.glide = None;
                     d.recording = None;
@@ -1569,7 +1334,6 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             }
             ui(|u| {
                 if let Some(d) = &mut u.preferences {
-                    u.widgets.end_navigation();
                     u.widgets.clear_focus |= u.widgets.schedule_edit.take().is_some();
                     let active = d.glide.is_some();
                     let old = d.scroll_y;
@@ -1610,9 +1374,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 };
                 InvalidateRect(h, &results, 0);
                 if selected != u.selected {
+                    let inset = star_inset(u.dock.is_none());
                     let star = RECT {
-                        left: px(l.width - STAR_INSET - TOOL_GAP),
-                        right: px(l.width - STAR_INSET + TOOL_WIDTH + TOOL_GAP),
+                        left: px(l.width - inset - TOOL_GAP),
+                        right: px(l.width - inset + TOOL_WIDTH + TOOL_GAP),
                         top: 0,
                         bottom: px(HEAD),
                     };
@@ -1695,7 +1460,6 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             // Establish widget bounds even on a click immediately after opening.
             UpdateWindow(h);
             let t = ui(|u| {
-                u.widgets.end_navigation();
                 if let Some(d) = &mut u.preferences {
                     d.glide = None;
                 }
@@ -1745,7 +1509,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             deliver(h);
         }
         WM_LBUTTONUP | WM_CAPTURECHANGED if ui(|u| u.aiming) => {
-            // Resolve before releasing capture. A lost capture or Escape cancels the pick.
+            // Resolve before releasing capture. Losing capture cancels the pick.
             let image = (msg == WM_LBUTTONUP && GetCapture() == h)
                 .then(|| preferences::aimed_program(h, l));
             ui(|u| {
@@ -1970,8 +1734,7 @@ unsafe fn run(config: std::path::PathBuf) {
         surface: None,
         available: (0, 0),
         file_size: (980, 650),
-        file_window: shared.read().unwrap().file_window,
-        quick_pinned: false,
+        window_behavior: shared.read().unwrap().window_behavior,
         resizing: false,
         wheel: 0,
     };
@@ -2025,7 +1788,6 @@ unsafe fn run(config: std::path::PathBuf) {
             if !composing
                 && msg.lParam & (1 << 30) != 0
                 && (matches!(k, VK_RETURN | VK_ESCAPE)
-                    || (k == VK_SPACE && ui(|u| u.widgets.navigating))
                     || (ui(|u| u.preferences.is_none())
                         && ui(|u| {
                             u.shared

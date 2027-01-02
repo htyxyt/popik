@@ -19,14 +19,10 @@ pub(in crate::ui) struct Interaction {
     pub canceled: bool,
     pub double: bool,
     pub key: Option<cpui::Key>,
-    pub navigating: bool,
-    pub focused_row: Option<usize>,
-    pub backward: bool,
     pub digit: Option<char>,
     pub schedule_edit: Option<usize>,
     pub focus_language: bool,
     pub dragging: bool,
-    pub focus_control: Option<(usize, bool)>,
     pub clear_focus: bool,
     pub select_open: Option<cpui::Id>,
     pub previous_select: Option<cpui::Id>,
@@ -44,6 +40,14 @@ pub(in crate::ui) struct Interaction {
 }
 
 impl Interaction {
+    pub(in crate::ui) fn finish_editing(&mut self) {
+        self.clear_focus |= self.schedule_edit.take().is_some();
+        if self.select_open.take().is_some() {
+            // Dismiss the CPUI popup before its selector disappears.
+            self.key = Some(cpui::Key::Escape);
+        }
+    }
+
     pub(super) fn list_track(&mut self, ui: &mut cpui::Ui<'_>, list: &cpui::Response) {
         self.track = ui
             .scroll_viewport(list)
@@ -98,12 +102,6 @@ impl Interaction {
         // Several precision deltas can add up to a notch before WM_PAINT.
         self.precise |= delta % 120 != 0;
     }
-
-    pub(in crate::ui) fn end_navigation(&mut self) {
-        if std::mem::take(&mut self.navigating) {
-            self.clear_focus = true;
-        }
-    }
 }
 
 impl App for Ui {
@@ -112,11 +110,6 @@ impl App for Ui {
         input.cursor = cpui::CursorIcon::Default;
         input.scan_hover = None;
         input.track = None;
-        input.focused_row = None;
-        if input.navigating {
-            // Tab may settle in a second pass, after focus left a time field.
-            input.schedule_edit = None;
-        }
         if std::mem::take(&mut input.clear_focus) {
             ui.clear_focus();
         }
@@ -130,16 +123,6 @@ impl App for Ui {
             ui.key("search", |ui| {
                 super::search_view::search(ui, self, &mut input)
             });
-        }
-        // Keep row shortcuts aligned with the control CPUI actually focused.
-        if input.navigating
-            && let Some(d) = &mut self.preferences
-            && let Some(i) = input.focused_row.or(input.schedule_edit)
-            && i < d.count()
-            && d.focus != i
-        {
-            d.focus = i;
-            ui.request_repaint();
         }
         // A time stepper can repeat on timed frames and request another
         // layout pass. Give it the updated draft value on that pass.
@@ -301,7 +284,6 @@ impl Present for Ui {
     fn render_frame(&mut self, ctx: &mut Context, buffer: &mut Offscreen) {
         let state = &mut self.widgets;
         let input = &mut ctx.input;
-        input.shift = std::mem::take(&mut state.backward);
         state.feed_pointer(input);
         if let Some(c) = state.digit.take() {
             input.text.push(c);
@@ -336,16 +318,6 @@ impl Surface {
         let hit = self.context.pointer_grabbed();
         self.context.input.pointer = previous;
         hit
-    }
-
-    #[cfg(test)]
-    pub(in crate::ui) fn accessible_focus(&self) -> Option<String> {
-        let tree = self.context.accessibility();
-        tree.nodes
-            .iter()
-            .find(|(id, _)| *id == tree.focus)
-            .and_then(|(_, n)| n.label())
-            .map(str::to_owned)
     }
 
     #[cfg(test)]

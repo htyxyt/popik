@@ -24,8 +24,6 @@ pub enum Invalid {
 #[serde(default)]
 pub struct Filters {
     pub paused: bool,
-    pub office_locks: bool,
-    pub downloads: bool,
     extensions: Vec<String>,
     keywords: Vec<String>,
     patterns: Vec<String>,
@@ -168,34 +166,16 @@ impl Filters {
             return false;
         }
         let name = entry.spelling();
-        if let Some((stem, ext)) = name.rsplit_once('.')
+        if !self.extensions.is_empty()
+            && let Some((stem, ext)) = name.rsplit_once('.')
             && !stem.is_empty()
         {
-            if self.downloads
-                && ["crdownload", "part", "download", "aria2"]
-                    .iter()
-                    .any(|s| ext.eq_ignore_ascii_case(s))
-            {
-                return true;
-            }
-            if self.office_locks
-                && stem.starts_with("~$")
-                && [
-                    "doc", "docx", "docm", "xls", "xlsx", "xlsm", "xlsb", "ppt", "pptx", "pptm",
-                ]
-                .iter()
-                .any(|s| ext.eq_ignore_ascii_case(s))
-            {
-                return true;
-            }
-            if !self.extensions.is_empty() {
-                if ext.is_ascii() {
-                    if self.extensions.iter().any(|s| ext.eq_ignore_ascii_case(s)) {
-                        return true;
-                    }
-                } else if self.extensions.contains(&ext.to_lowercase()) {
+            if ext.is_ascii() {
+                if self.extensions.iter().any(|s| ext.eq_ignore_ascii_case(s)) {
                     return true;
                 }
+            } else if self.extensions.contains(&ext.to_lowercase()) {
+                return true;
             }
         }
         self.keywords
@@ -206,9 +186,7 @@ impl Filters {
 
     pub(super) fn active(&self) -> bool {
         !self.paused
-            && (self.office_locks
-                || self.downloads
-                || !self.extensions.is_empty()
+            && (!self.extensions.is_empty()
                 || !self.keywords.is_empty()
                 || !self.patterns.is_empty())
     }
@@ -318,11 +296,7 @@ mod tests {
         .enumerate()
         .map(|(i, name)| Entry::new(name.into(), i == 6, 0, if i == 15 { 12 } else { 4096 }))
         .collect();
-        let mut f = Filters {
-            office_locks: true,
-            downloads: true,
-            ..Default::default()
-        };
+        let mut f = Filters::default();
         f.put(Field::Extension, None, "tmp bak lnk").unwrap();
         f.put(Field::Keyword, None, "备份").unwrap();
         for attached in [false, true] {
@@ -336,25 +310,25 @@ mod tests {
             assert_eq!(m.run(&entries, &q).len(), 16);
             m.set_filters(&f);
             let visible = m.run(&entries, &q);
-            assert_eq!(visible.len(), 7);
-            for i in [1, 6, 7, 8, 13, 14, 16] {
+            assert_eq!(visible.len(), 12);
+            for i in [1, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 16] {
                 assert!(visible.iter().any(|e| e.path() == entries[i].path()), "{i}");
             }
             q.sort = Some((Column::Size, false));
             q.term = "lab size:any".into();
-            assert_eq!(m.run(&entries, &q).len(), 8);
+            assert_eq!(m.run(&entries, &q).len(), 13);
             q.category = Category::Text;
             assert_eq!(m.run(&entries, &q).len(), 3);
             q.category = Category::All;
             q.term = "la".into();
-            assert_eq!(m.run(&entries, &q).len(), 7);
+            assert_eq!(m.run(&entries, &q).len(), 12);
             let mut paused = f.clone();
             paused.paused = true;
             m.set_filters(&paused);
             q.term = "lab".into();
             assert_eq!(m.run(&entries, &q).len(), 17);
             m.set_filters(&f);
-            assert_eq!(m.run(&entries, &q).len(), 7);
+            assert_eq!(m.run(&entries, &q).len(), 12);
             m.set_filters(&Filters::default());
             assert_eq!(m.run(&entries, &q).len(), 16);
         }

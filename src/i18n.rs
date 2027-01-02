@@ -53,7 +53,7 @@ catalog! {
     NameStory => "Popik 取自 pop（弹出）和 pick（挑选）。", "Popik takes its name from “pop” and “pick”.";
     Introduction => "随时搜文件，在打开或另存为时直达目标目录。", "Find files and jump to folders in Open and Save As.";
     Repository => "项目地址", "Project repository";
-    OpenProject => "在默认浏览器中打开", "Open in default browser";
+    OpenProject => "在浏览器中打开", "Open in browser";
     BrowserError => "无法打开默认浏览器，请复制项目地址后手动打开。", "Could not launch the default browser. Copy the URL and open it manually.";
     LicenseNotices => "许可证与第三方声明", "License and third-party notices";
     ShowLicenses => "查看许可", "View licenses";
@@ -92,14 +92,14 @@ catalog! {
     CenteredHint => "在鼠标所在屏幕的工作区中央唤起", "Open in the center of the display under the pointer";
     Remember => "记住上次拖动的位置", "Remember where I moved the window";
     RememberHint => "两种主窗口分别记录，伴随搜索始终跟随文件对话框", "Stored per layout. Companion search stays with its dialog.";
-    FileBehavior => "文件列表的默认行为", "Default file list behavior";
+    MainBehavior => "快捷搜索框和文件列表", "Search bar and file list";
     AutoHide => "失焦收起", "Hide on focus loss";
     AutoHideHint => "切换应用或打开结果后自动收起", "Hide after switching apps or opening a result";
     KeepOpen => "保持打开", "Keep open";
-    KeepOpenHint => "打开结果后仍保留列表，其他窗口可以覆盖它", "Keep results visible and allow other windows to cover them";
+    KeepOpenHint => "打开结果后保留搜索窗口，其他窗口可以覆盖它", "Keep results visible and allow other windows to cover them";
     TogglePin => "切换临时置顶", "Toggle always on top";
     Pin => "始终置顶", "Always on top";
-    PinHint => "保持打开并显示在其他普通窗口上方", "Keep the file list open above ordinary windows";
+    PinHint => "保持打开并显示在其他普通窗口上方", "Keep the search window above ordinary windows";
     PositionError => "无法保存窗口位置", "Could not save the window position";
     Layout => "窗口布局", "Layout";
     Keys => "快捷键", "Shortcuts";
@@ -129,10 +129,6 @@ catalog! {
     EnableFilters => "启用过滤", "Enable filters";
     FilterScope => "仅隐藏匹配的文件，不影响文件夹和索引。", "Hide matching files. Folders and indexing are unaffected.";
     FiltersOff => "过滤已暂停。保存后保留本页规则，暂不应用。", "Filters paused. Your rules will be kept.";
-    OfficeLocks => "Office 临时锁文件", "Office lock files";
-    OfficeLocksHint => "如 ~$报告.docx、~$预算.xlsx", "e.g. ~$Report.docx, ~$Budget.xlsx";
-    Downloads => "未完成的下载", "Incomplete downloads";
-    DownloadTypes => ".crdownload、.part、.download、.aria2", ".crdownload, .part, .download, .aria2";
     ExtensionFilter => "文件后缀", "File extensions";
     KeywordFilter => "文件名关键词", "Filename keywords";
     RegexFilter => "正则表达式", "Regular expressions";
@@ -161,7 +157,6 @@ catalog! {
     RankLow => "低", "Low";
     RankHide => "隐藏", "Hide";
     PriorityHint => "拖动规则到其他分组即可换级。更具体的路径优先，隐藏项仍在索引中。", "Drag rules between groups. More specific paths win. Hidden items stay indexed.";
-    PriorityKeys => "←→ 换级", "←→ Move";
     RuleFile => "+  添加文件", "+  Add file";
     NoMinimum => "不限", "Any size";
     MinimumHint => "也过滤快捷方式。输入 size:any 可临时取消下限。", "Includes shortcuts. Use size:any to ignore the limit.";
@@ -264,7 +259,7 @@ catalog! {
     Unsaved => "未保存", "Unsaved";
     WillRebuild => "范围已变，保存后重建索引", "Save to rebuild index";
     FindSettings => "查找设置", "Find settings";
-    FindTip => "输入设置名称或关键词，按 ↑ ↓ 选择，Enter 跳转，Esc 返回。", "Search by name or keyword. Use ↑ ↓ to select, Enter to open and Esc to return.";
+    FindTip => "输入设置名称或关键词，点击结果打开对应设置。", "Search by name or keyword, then click a result to open its settings.";
     NoSetting => "找不到相关设置，请换一个关键词", "No matching settings. Try another keyword.";
     Language => "界面语言", "Language";
     RestoreRules => "重置规则", "Reset rules";
@@ -279,9 +274,6 @@ catalog! {
     Back => "返回", "Back";
     Confirm => "确认", "Confirm";
     ConfirmTip => "确认后，点击设置页的“保存”使改动生效。", "Confirm, then save your settings to apply the changes.";
-    MenuKeys => "空格换区   Ctrl + ↑ ↓ 排序", "Space moves · Ctrl + ↑ ↓ reorders";
-    WindowKeys => "↑ ↓ 选择窗口    ← → 切换布局    空格开关伴随搜索", "↑ ↓ Select window    ← → Change layout    Space Toggle companion";
-    SelectKeys => "↑ ↓ 选择    空格确认", "↑ ↓ Select    Space Apply";
     Enabled => "已启用", "Enabled";
     TraySearch => "打开搜索", "Open search";
     TrayQuit => "退出 Popik", "Quit Popik";
@@ -305,7 +297,7 @@ catalog! {
     HideSearch => "收起主搜索", "Hide main search";
     CycleCategories => "下一分类 / 上一分类", "Next / previous category";
     FixedMenu => "打开结果菜单（→ 需光标在末尾且无选区）", "Result menu (→ at end, no selection)";
-    KeyTip => "点击按键录制新组合，Esc 取消。向下滚动查看固定按键。", "Click a shortcut to record. Esc cancels. Fixed keys are listed below.";
+    KeyTip => "点击键位录制新组合，再次点击取消。向下滚动查看固定按键。", "Click a shortcut to record. Click again to cancel. Fixed keys are listed below.";
     CommandTip => "在主搜索框输入完整指令，按 Enter 启动对应程序。", "Type the full command in main search and press Enter to launch the app.";
     Paused => "自动跳转已暂停，可在托盘菜单恢复。", "Auto jump paused. Resume from the tray.";
     Companion => "伴随搜索", "Companion";

@@ -4,7 +4,6 @@ use crate::i18n::Msg;
 
 pub(in crate::ui) struct Finder {
     pub hits: Vec<Destination>,
-    pub selected: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -21,8 +20,6 @@ enum Location {
     Excluded(bool),
     FilterTab(bool),
     FavoriteFiles(bool),
-    Companion,
-    Main,
     Language,
 }
 
@@ -75,7 +72,7 @@ impl Finder {
                         ),
                     );
                     add(p, Msg::Guide.text(), Location::Page, Msg::ReadGuide.text());
-                    add(p, Msg::CopyProject.text(), Location::Page, "Ctrl + C");
+                    add(p, Msg::CopyProject.text(), Location::Page, "");
                     add(
                         p,
                         Msg::LicenseNotices.text(),
@@ -88,12 +85,12 @@ impl Finder {
                     );
                 }
                 Page::Layout => {
-                    item(Msg::MainSearch, Location::Main, Msg::WakeTip);
-                    item(Msg::Quick, Location::Main, Msg::QuickTip);
-                    item(Msg::List, Location::Main, Msg::ListTip);
-                    item(Msg::Companion, Location::Companion, Msg::AttachTip);
-                    item(Msg::Bottom, Location::Companion, Msg::BottomTip);
-                    item(Msg::Side, Location::Companion, Msg::SideTip);
+                    item(Msg::MainSearch, Location::Page, Msg::WakeTip);
+                    item(Msg::Quick, Location::Page, Msg::QuickTip);
+                    item(Msg::List, Location::Page, Msg::ListTip);
+                    item(Msg::Companion, Location::Page, Msg::AttachTip);
+                    item(Msg::Bottom, Location::Page, Msg::BottomTip);
+                    item(Msg::Side, Location::Page, Msg::SideTip);
                 }
                 Page::Behavior => {
                     for (i, (label, hint)) in WINDOW_OPTIONS.into_iter().enumerate() {
@@ -116,8 +113,6 @@ impl Finder {
                     let priority = Location::FilterTab(false);
                     item(Msg::FilterTab, filter, Msg::EnableFilters);
                     item(Msg::SearchMinimum, filter, Msg::MinimumHint);
-                    item(Msg::OfficeLocks, filter, Msg::OfficeLocksHint);
-                    item(Msg::Downloads, filter, Msg::DownloadTypes);
                     item(Msg::ExtensionFilter, filter, Msg::ExtensionsHint);
                     item(Msg::KeywordFilter, filter, Msg::KeywordsHint);
                     item(Msg::RegexFilter, filter, Msg::RegexHint);
@@ -143,7 +138,7 @@ impl Finder {
                 }
                 Page::Menu => {
                     item(Msg::QuickBar, Location::Page, Msg::MenuHint);
-                    item(Msg::MenuList, Location::Page, Msg::MenuKeys);
+                    item(Msg::MenuList, Location::Page, Msg::MenuHint);
                     item(Msg::MoreOptions, Location::Page, Msg::NativeTip);
                     item(Msg::SampleFile, Location::Page, Msg::SampleHelp);
                     item(Msg::SampleDir, Location::Page, Msg::SampleHelp);
@@ -189,7 +184,7 @@ impl Finder {
             }
             hits.sort_by_key(|dest| !dest.label.to_lowercase().contains(&query));
         }
-        Self { hits, selected: 0 }
+        Self { hits }
     }
 }
 
@@ -211,11 +206,9 @@ impl Destination {
             Location::FilterTab(f) => d.action(Target::FilterTab(f)),
             Location::Excluded(ex) => d.action(Target::Excluded(ex)),
             Location::FavoriteFiles(files) => d.action(Target::FavoriteFiles(files)),
-            Location::Main => d.companion = false,
-            Location::Companion => d.companion = true,
             Location::Row(i) => {
                 d.focus = i;
-                d.step(0);
+                d.reveal();
             }
             Location::Page | Location::Language => {}
         }
@@ -241,6 +234,7 @@ pub(in crate::ui) unsafe fn update(h: HWND, field: HWND) {
 pub(in crate::ui) unsafe fn handle(h: HWND, t: Target) {
     let field = ui(|u| u.keyword);
     if t == Target::FindSettings {
+        ui(|u| u.widgets.finish_editing());
         ui(|u| {
             let d = u.draft();
             d.recording = None;
@@ -271,39 +265,15 @@ pub(in crate::ui) unsafe fn handle(h: HWND, t: Target) {
             ShowWindow(field, SW_HIDE);
             SetFocus(h);
             if language {
-                crate::ui::key(h, VK_F4, 0);
+                // Activate the language selector for a clicked search match.
+                ui(|u| u.widgets.focus_language = true);
+                deliver(h);
+                ui(|u| u.widgets.key = Some(cpui::Key::Enter));
+                deliver(h);
             }
         }
     }
     InvalidateRect(h, null_mut(), 0);
-}
-
-// Called by the owner thread after the IME has finished composing.
-pub(in crate::ui) unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
-    match k {
-        VK_ESCAPE => handle(h, Target::Back),
-        VK_RETURN => handle(
-            h,
-            Target::Found(ui(|u| u.draft().finder.as_ref().unwrap().selected)),
-        ),
-        VK_UP | VK_DOWN => {
-            ui(|u| {
-                let f = u.draft().finder.as_mut().unwrap();
-                f.selected = if k == VK_UP {
-                    f.selected.saturating_sub(1)
-                } else {
-                    (f.selected + 1).min(f.hits.len().saturating_sub(1))
-                };
-                u.widgets.reveal_match = true;
-            });
-            InvalidateRect(h, null_mut(), 0);
-        }
-        VK_F | VK_A if mods == MOD_CONTROL => {
-            SendMessageW(ui(|u| u.keyword), EM_SETSEL, 0, -1);
-        }
-        _ => return false,
-    }
-    true
 }
 
 #[test]
@@ -336,7 +306,6 @@ fn lookup_only_navigates() {
         ("后缀", Page::Results),
         ("关键词", Page::Results),
         ("正则表达式", Page::Results),
-        ("未完成的下载", Page::Results),
         ("显示行为", Page::Behavior),
         ("分类栏", Page::Behavior),
         ("路径优先级", Page::Results),

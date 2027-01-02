@@ -174,7 +174,7 @@ pub(super) fn collection(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interact
                     });
                 });
             ev.list_track(ui, &list);
-            if ev.scroll_drag || ev.navigating {
+            if ev.scroll_drag {
                 ev.offset = Some(ui.scroll_offset(&list).round() as usize);
             } else {
                 ui.set_scroll_offset(&list, d.scroll_y);
@@ -313,7 +313,7 @@ fn schedule(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize
                 .w(72)
                 .aria_label(Msg::Interval.text())
                 .response();
-            if (field.hovered() && ui.input().pressed) || (ev.navigating && field.focused()) {
+            if field.hovered() && ui.input().pressed {
                 ev.schedule_edit = Some(i);
             }
             if field.changed() {
@@ -328,7 +328,7 @@ fn schedule(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize
                 ui.local_mut("unit", || unit, |saved| *saved = unit);
             }
             let minutes = amount.min(10080 / unit) * unit;
-            ev.select_value(ui, r, Target::Plan(i, Plan::Every(minutes)), true);
+            ev.select(ui, r, Target::Plan(i, Plan::Every(minutes)));
         }
         Plan::Daily(n) => {
             let mut time = cpui::Time::new((n / 60) as u8, (n % 60) as u8);
@@ -338,11 +338,7 @@ fn schedule(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize
                 .w(80)
                 .aria_label(Msg::UpdateTime.text())
                 .response();
-            if ev.focus_control == Some((i, true)) {
-                ui.focus(&r);
-                ev.schedule_edit = Some(i);
-            }
-            if (r.hovered() && ui.input().pressed) || (ev.navigating && r.focused()) {
+            if r.hovered() && ui.input().pressed {
                 ev.schedule_edit = Some(i);
             }
             if r.changed()
@@ -537,27 +533,7 @@ fn entry(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction, i: usize) {
 
 impl Interaction {
     pub(super) fn select(&mut self, ui: &mut View<'_>, r: Response, t: Target) {
-        self.select_value(ui, r, t, false);
-    }
-    fn select_value(&mut self, ui: &mut View<'_>, r: Response, t: Target, detail: bool) {
-        if let Target::Plan(i, _) = t
-            && self.focus_control == Some((i, detail))
-        {
-            ui.focus(&r);
-            self.select_open = Some(r.id());
-        }
-        if self.navigating
-            && r.focused()
-            && let Target::Plan(i, _) = t
-        {
-            self.focused_row = Some(i);
-        }
         self.clickable(&r);
-        if self.navigating && ui.key_pressed_on(&r, cpui::Key::Space) && self.select_open.is_none()
-        {
-            self.select_open = Some(r.id());
-            self.navigating = false;
-        }
         if r.pressed() && ui.input().pressed {
             self.select_open = (self.previous_select != Some(r.id())).then_some(r.id());
         }

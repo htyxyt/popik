@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(test)]
 use crate::search::priority::Level;
 use crate::settings::Settings;
 use std::{cell::OnceCell, path::PathBuf};
@@ -70,7 +71,6 @@ pub(super) struct Draft {
     pub sampled: bool,
     pub form: Option<Form>,
     pub recording: Option<usize>,
-    pub companion: bool,
     pub page: Page,
     pub focus: usize,
     pub scroll_y: i32,
@@ -113,7 +113,7 @@ impl Draft {
             Page::About => false,
             Page::Layout => data.mode != saved.mode || data.companion != saved.companion,
             Page::Behavior => {
-                data.file_window != saved.file_window
+                data.window_behavior != saved.window_behavior
                     || data.hide_categories != saved.hide_categories
                     || data.allow_fullscreen != saved.allow_fullscreen
                     || self.startup != self.initial_startup
@@ -244,20 +244,6 @@ impl Draft {
         self.priority_order.extend(0..rules.len());
         self.priority_order.sort_by_key(|&i| rules[i].level);
     }
-    pub fn move_rule(&mut self, right: bool) {
-        let Some(&index) = self.priority_order.get(self.focus) else {
-            return;
-        };
-        let current = self.data.priorities.0[index].level as usize;
-        let next = if right {
-            current + 1
-        } else {
-            current.saturating_sub(1)
-        };
-        if let Some(&level) = Level::ALL.get(next) {
-            self.action(Target::Level(self.focus, level));
-        }
-    }
     pub fn limit(&self) -> i32 {
         let (_, row, height) = self.viewport();
         (self.count() as i32 * row - height).max(0)
@@ -326,9 +312,8 @@ impl Draft {
         }
     }
 
-    pub fn step(&mut self, by: i32) {
-        self.focus =
-            (self.focus as i32 + by).clamp(0, self.count().saturating_sub(1) as i32) as usize;
+    pub fn reveal(&mut self) {
+        self.focus = self.focus.min(self.count().saturating_sub(1));
         if matches!(self.page, Page::Results | Page::Behavior) {
             return;
         }
@@ -344,7 +329,7 @@ impl Draft {
             .iter()
             .position(|&i| i == index)
             .unwrap();
-        self.step(0);
+        self.reveal();
     }
     pub fn action(&mut self, t: Target) {
         self.display = Default::default();
@@ -353,7 +338,7 @@ impl Draft {
             self.scroll_y = 0;
         }
         self.error = None;
-        self.recording = None;
+        let recording = self.recording.take();
         match t {
             Target::Language(language) => {
                 self.data.language = language;
@@ -370,7 +355,7 @@ impl Draft {
                 } else if i < 2 {
                     self.data.remember_position = i == 1;
                 } else {
-                    self.data.file_window = settings::FileWindow::MODES[i - 2];
+                    self.data.window_behavior = settings::WindowBehavior::MODES[i - 2];
                 }
             }
             Target::Tab(p) => self.navigate(p),
@@ -385,8 +370,6 @@ impl Draft {
             }
             Target::FilterTab(filters) => self.filter_tab = filters,
             Target::EnableFilters => self.data.filters.paused = !self.data.filters.paused,
-            Target::OfficeLocks => self.data.filters.office_locks = !self.data.filters.office_locks,
-            Target::Downloads => self.data.filters.downloads = !self.data.filters.downloads,
             Target::FilterRemove(field, i) => self.data.filters.remove(field, i),
             Target::Minimum(n) => self.data.search_min_bytes = n,
             Target::Level(i, level) if self.page == Page::Results => {
@@ -418,18 +401,18 @@ impl Draft {
                         let path = self.data.folders.remove(i - n);
                         self.data.set_plan(path, settings::Plan::Auto);
                     }
-                    self.step(0);
+                    self.reveal();
                 }
             }
             Target::Record(i) if self.page == Page::Keys && i < keys::LABELS.len() => {
-                self.recording = Some(i);
+                self.recording = (recording != Some(i)).then_some(i);
                 self.focus = i;
             }
             Target::Reset if self.page == Page::Results => {
                 self.data.priorities = Default::default();
                 self.group_rules();
                 self.focus = 0;
-                self.step(0);
+                self.reveal();
             }
             Target::ListFocus(i)
                 if matches!(self.page, Page::Menu | Page::Results) && i < self.count() =>
@@ -444,12 +427,6 @@ impl Draft {
                 ));
                 self.data.result_menu = m;
             }
-            Target::Shift(i, down) if self.page == Page::Menu && i < self.count() => {
-                let mut m = self.menu();
-                self.focus = m.shift(i, down);
-                m.0.truncate((self.focus.max(i) + 1).max(self.data.result_menu.0.len()));
-                self.data.result_menu = m;
-            }
             Target::Reset if self.page == Page::Menu => {
                 self.data.result_menu = Default::default();
                 self.focus = 0;
@@ -457,11 +434,11 @@ impl Draft {
             Target::Reset if self.page == Page::Keys => self.data.keys = Default::default(),
             Target::Remove(i) if self.page == Page::Exceptions && i < self.count() => {
                 self.data.jump_exceptions.remove(i);
-                self.step(0);
+                self.reveal();
             }
             Target::Remove(i) if self.page == Page::Commands && i < self.count() => {
                 self.data.commands.0.remove(i);
-                self.step(0);
+                self.reveal();
             }
             Target::Toggle(i) if self.page == Page::Managers && i < self.count() => {
                 self.focus = i;
@@ -478,14 +455,13 @@ impl Draft {
                 let index = self.favorites().nth(i).map(|(index, _)| index);
                 if let Some(index) = index {
                     self.data.favorites.remove(index);
-                    self.step(0);
+                    self.reveal();
                 }
             }
             Target::Toggle(0) if self.page == Page::Layout => {
                 self.data.companion.enabled = !self.data.companion.enabled;
             }
             Target::Choice(attached, mode) => {
-                self.companion = attached;
                 if attached {
                     self.data.companion.mode = mode;
                 } else {
@@ -538,7 +514,7 @@ impl Draft {
             return Ok(());
         }
         self.focus = self.count() - 1;
-        self.step(0);
+        self.reveal();
         Ok(())
     }
 }
@@ -705,7 +681,8 @@ fn wheel_bursts_reverse_from_visible_position_and_stop() {
     d.animate(at(600));
     assert_eq!(d.scroll_y, 90);
     d.wheel(-120, at(610));
-    d.step(1);
+    d.focus = 1;
+    d.reveal();
     let position = d.scroll_y;
     d.animate(at(800));
     assert_eq!(d.scroll_y, position);
@@ -718,7 +695,7 @@ fn wheel_bursts_reverse_from_visible_position_and_stop() {
 }
 
 #[test]
-fn scroll_limits_and_keyboard_selection() {
+fn scroll_limits_and_revealing_search_matches() {
     let mut d = Draft::default();
     d.action(Target::Tab(Page::Managers));
     let now = Instant::now();
@@ -726,7 +703,8 @@ fn scroll_limits_and_keyboard_selection() {
     assert_eq!(d.scroll_y, 117);
     assert!(d.glide.is_none());
     for i in 0..d.count() {
-        d.step(i as i32 - d.focus as i32);
+        d.focus = i;
+        d.reveal();
         let y = MANAGER_ROW * i as i32 - d.scroll_y;
         assert!(y >= 0 && y + MANAGER_ROW <= d.viewport().2);
         d.action(Target::Toggle(i));
@@ -820,7 +798,7 @@ fn index_actions_keep_exclusions_separate() {
     assert_eq!(d.data.priorities.0[0].level, Level::High);
     d.action(Target::Level(0, Level::Hide));
     assert_eq!(d.priority_order[d.focus], 0);
-    d.move_rule(false);
+    d.action(Target::Level(d.focus, Level::Low));
     assert_eq!(d.data.priorities.0[0].level, Level::Low);
     assert_eq!(d.priority_order[d.focus], 0);
     assert!(saved.same_index(&d.data));
@@ -972,7 +950,8 @@ fn settings_pages_restore_selection_and_mark_only_changes() {
         assert!(!d.changed(p, &saved));
     }
     d.action(Target::Tab(Page::Behavior));
-    d.step(99);
+    d.focus = 99;
+    d.reveal();
     assert_eq!(d.focus, STARTUP_OPTION);
     for i in [STARTUP_OPTION, FULLSCREEN_OPTION] {
         d.action(Target::Behavior(i));
@@ -991,7 +970,8 @@ fn settings_pages_restore_selection_and_mark_only_changes() {
     d.action(Target::Behavior(d.focus));
     assert_eq!(d.data, saved);
     d.action(Target::Tab(Page::Managers));
-    d.step(12);
+    d.focus = 12;
+    d.reveal();
     let scroll = d.scroll_y;
     assert!(scroll > 0);
     d.action(Target::Tab(Page::Folders));
@@ -1100,7 +1080,6 @@ fn priority_moves_and_fixed_shortcuts_are_non_destructive() {
     while d.count() > 0 {
         d.action(Target::Remove(d.focus));
     }
-    d.move_rule(true);
     d.action(Target::Reset);
     assert_eq!(d.data.priorities, saved);
     d.action(Target::Tab(Page::Keys));

@@ -131,7 +131,7 @@ impl Ui {
             {
                 d.sources = self.index.sources.clone();
                 if d.page == Page::Folders {
-                    d.step(0)
+                    d.reveal()
                 }
             }
             self.busy = r.busy;

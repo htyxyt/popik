@@ -63,9 +63,9 @@ Open **Settings → Layout** from the sliders icon in search or from the tray. C
 
 Settings has four sections, **Appearance**, **Index & search**, **Auto jump** and **Actions**. **About** appears separately at the bottom of the sidebar.
 
-Click **Find settings** in the sidebar or press `Ctrl + F` to search names, descriptions and current shortcuts across all pages. Try “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
+Click **Find settings** in the sidebar or press `Ctrl + F` to search names, descriptions and current shortcuts across all pages. Try “Always on top” or “Excluded”. Click a match to go to that setting or click **Back** to leave the finder. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
 
-Right-click the tray icon and choose **File index** to check indexing progress or **About** to go directly to the About page. [Settings → About](assets/screenshots/about-en.png) shows the version, the story behind the name, the project URL and a separate **Read offline** button for the built-in Chinese user guide. Press Tab to switch between chapters and text, or Esc to close. Run `Popik.exe --guide` to read it without starting the index. Click the URL to open the project in your default browser, or use **Copy URL** or `Ctrl + C` to copy the address. Popik does not check for updates.
+Right-click the tray icon and choose **File index** to check indexing progress or **About** to go directly to the About page. [Settings → About](assets/screenshots/about-en.png) shows the version, the story behind the name, the project URL and a separate **Read offline** button for the built-in Chinese user guide. Press Tab to switch between chapters and text, or Esc to close. Run `Popik.exe --guide` to read it without starting the index. Click the URL to copy it. Click **Open in browser** next to it to visit the project page. Popik does not check for updates.
 
 - **Main search** opens with `Alt + F`. Pick **Search bar** for a single line that expands as you type, or **File list** to compare paths, dates and sizes.
 - **Companion** follows standard file dialogs. Choose **Bottom bar** or **Side panel**, or turn off the companion without changing main search.
@@ -165,7 +165,7 @@ Adding text after the name continues ordinary file search. Companion search skip
 
 Right-click a result to open its menu at the pointer. Press `→` at the end of the query to open the menu below the selected item, or above it if space is limited. Use the menu to manage favorites, copy paths, cut, copy, paste, rename, delete or view properties. Delete shows the full path for confirmation and defaults to Cancel. Windows handles recycling and any further prompts.
 
-In **Settings → Context menu**, drag commands between sections or reorder them within a section, then select **Save**. The top row holds four commands. Adding a fifth moves the previous last command to the main list. Open stays first in the list. You can also select a command with the arrow keys, use `Ctrl + ↑ / ↓` to reorder it and press Space to change sections.
+In **Settings → Context menu**, drag commands between sections or reorder them within a section, then select **Save**. The top row holds four commands. Adding a fifth moves the previous last command to the main list. Open stays first in the list.
 
 **More options** automatically lists Windows commands you can drag to the left. Popik checks the menus for a text file, a folder and its own EXE. To add commands for another file type or folder, choose **From file…** or **From folder…**. Popik reads the menu without running commands or saving the selected path in settings.
 
@@ -183,11 +183,11 @@ The main menu and its submenus have a thin border and no shadow. Available comma
 <details>
 <summary>Window position, focus and favorites</summary>
 
-- The search bar hides on focus loss unless pinned. The file list can hide, stay open behind other windows or stay on top. Main search starts centered on the monitor containing the pointer. Popik can remember each layout's last position.
+- In **Settings → Window options**, choose **Hide on focus loss**, **Keep open** or **Always on top** for both the search bar and file list. Click the pin next to Settings to toggle it temporarily. Main search starts centered on the monitor containing the pointer. Popik can remember each layout's last position.
 - The side panel shows favorites when the query is empty. Files and folders are grouped separately, with optional Windows favorites. Both companion layouts move with the file dialog.
 - Windows scale to the display's DPI. Screenshots use sample files and folders. Companion screenshots show just the Popik portion.
 
-![Window position, file list behavior and category visibility](assets/screenshots/behavior-en.png)
+![Shared search bar and file list behavior, window position and category visibility](assets/screenshots/behavior-en.png)
 
 ![Side panel showing favorite folders and files](assets/screenshots/side.png)
 
@@ -216,7 +216,7 @@ The main menu and its submenus have a thin border and no shadow. Available comma
 
 With results visible, use `Ctrl + Home` / `Ctrl + End` to move to the beginning or end of the query. During text composition the input method handles arrow keys.
 
-In **Settings → Actions → Shortcuts**, you can change the keys for toggling search, locating the parent folder, favorites, renaming, copying paths, the folder menu, Settings, properties, the result menu and pinning. Click a binding, press the new keys and select **Save**. Press `Esc` to cancel recording. Fixed shortcuts appear below. Only the search toggle is global. Popik temporarily registers the folder menu shortcut in supported file dialogs. This guide shows the defaults.
+In **Settings → Actions → Shortcuts**, you can change the keys for toggling search, locating the parent folder, favorites, renaming, copying paths, the folder menu, Settings, properties, the result menu and pinning. Click a binding, press the new keys and select **Save**. Click the same binding again to cancel recording. Fixed shortcuts appear below. Only the search toggle is global. Popik temporarily registers the folder menu shortcut in supported file dialogs. This guide shows the defaults.
 
 Press `Esc` in the companion search box or the Open or Save As dialog to cancel the dialog. The companion waits for you to release the key. If you switch windows while holding it, the dialog stays open. If the folder menu is open, press `Esc` once to close the menu and again to cancel the dialog.
 
@@ -286,8 +286,8 @@ Choose folders to include or exclude in **Settings → File index**. Adjust filt
 | --- | --- |
 | Included | Toggle drives and common folders separately. Turning off a drive still allows separately enabled folders and custom roots on that drive. |
 | Excluded | Skip a folder and all descendants. Saving a scope change rebuilds the index. |
-| Filters | Hide files by size, final extension, literal text or a regular expression. Patterns only match filenames. Use `(?i)` to ignore case. Add several extensions at once with `tmp, .bak, *.log`. Office lock files and incomplete downloads have separate switches. Turn off Enable filters and save to pause this page’s rules. |
-| Priority | Set files or folders to High, Normal, Low or Hide. Drag a rule to a group or press Esc to cancel the drag. Use ↑ ↓ to select, ← → to change priority and Delete to remove a rule. Reset rules restores defaults. Changes apply on save and hidden items remain indexed. |
+| Filters | Hide files by size, final extension, literal text or a regular expression. Patterns only match filenames. Use `(?i)` to ignore case. Add several extensions at once with `tmp, .bak, *.log`. Turn off Enable filters and save to pause this page’s rules. |
+| Priority | Set files or folders to High, Normal, Low or Hide. Drag a rule to a group to change its priority. Click **Remove** on a row to delete the rule. Reset rules restores defaults. Changes apply on save and hidden items remain indexed. |
 
 In **Included**, choose an update mode for each folder. For **Interval**, enter a whole number and choose minutes, hours or days. Intervals range from 1 minute to 7 days. For **Daily**, enter a 24-hour time or use the plus and minus buttons to adjust it in 15-minute steps. Saving schedule changes alone does not rebuild the index.
 

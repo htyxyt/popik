@@ -52,9 +52,6 @@ fn pair(ui: &mut View<'_>, name: &str, hint: &str) {
 
 fn switch(ui: &mut View<'_>, ev: &mut Interaction, mut on: bool, label: &str, row: Option<usize>) {
     let r = ui.switch(&mut on, "").aria_label(label).response();
-    if ev.navigating && r.focused() {
-        ev.focused_row = row;
-    }
     ev.response(r, Target::Toggle(row.unwrap_or(0)));
 }
 
@@ -350,7 +347,7 @@ fn sidebar(
                                 .aria_label(Msg::Language.text())
                                 .w_fill()
                                 .response();
-                            ui.tooltip(&r, format!("{}  F4", Msg::Language.text()));
+                            ui.tooltip(&r, Msg::Language.text());
                             if std::mem::take(&mut ev.focus_language) {
                                 ui.focus(&r);
                                 ev.select_open = Some(r.id());
@@ -474,9 +471,6 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 );
             }
             match d.page {
-                Page::Layout => caption(ui, Msg::WindowKeys.text()),
-                Page::Behavior => caption(ui, Msg::SelectKeys.text()),
-                Page::Menu => caption(ui, Msg::MenuKeys.text()),
                 Page::Results if d.filter_tab => caption(
                     ui,
                     if d.data.filters.paused {
@@ -486,7 +480,6 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     }
                     .text(),
                 ),
-                Page::Results => caption(ui, Msg::PriorityKeys.text()),
                 Page::About => about::version(ui),
                 _ => {
                     ui.spacer();
@@ -545,8 +538,8 @@ fn find(
                     .gap(style::GUTTER)
                     .items_center()
                     .rounded(style::RADIUS)
-                    .bg(style::fill(f.selected == i, WHITE))
-                    .hover(|s| s.bg(style::hover(f.selected == i)))
+                    .bg(color(WHITE))
+                    .hover(|s| s.bg(style::hover(false)))
                     .children_with_response(|ui| {
                         ui.icon(Icon::Search).size(16).text_color(color(BLUE));
                         style::label(ui, dest.label).w_fill().truncate();
@@ -557,7 +550,7 @@ fn find(
                 ev.response(r, Target::Found(i));
             });
         if std::mem::take(&mut ev.reveal_match) {
-            ui.scroll_to_row(&list, f.selected);
+            ui.scroll_to_row(&list, 0);
         }
     }
 }

@@ -62,7 +62,6 @@ pub(super) fn editor(ui: &mut View<'_>, field: Field) {
 pub(super) fn show(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     let options = &d.data.filters;
     let min_height = d.frame.fit(44, 56);
-    let quick_height = d.frame.fit(60, 72);
     let space = style::GUTTER;
     ui.row()
         .w_fill()
@@ -71,47 +70,13 @@ pub(super) fn show(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
         .items_center()
         .children(|ui| minimum(ui, d, ev));
     gap(ui, space);
-    ui.row().w_fill().h(quick_height).gap(space).children(|ui| {
-        for (label, hint, on, target) in [
-            (
-                Msg::OfficeLocks,
-                Msg::OfficeLocksHint,
-                options.office_locks,
-                Target::OfficeLocks,
-            ),
-            (
-                Msg::Downloads,
-                Msg::DownloadTypes,
-                options.downloads,
-                Target::Downloads,
-            ),
-        ] {
-            let (_, row) = ui
-                .row()
-                .w_fill()
-                .h_fill()
-                .items_center()
-                .gap(6)
-                .px(12)
-                .rounded(style::PANEL_RADIUS)
-                .border(1, color(style::LINE))
-                .hover(|s| s.border(1, color(BLUE)))
-                .children_with_response(|ui| {
-                    pair(ui, label.text(), hint.text());
-                    toggle(ui, ev, on, label, target);
-                });
-            ev.response(row, target);
-        }
-    });
-    gap(ui, space);
     let height = d.frame.height
         - HEADER
         - min_height
-        - quick_height
-        - space * 3
+        - space * 2
         - d.frame.footer()
         - if d.error.is_some() { 30 } else { 0 };
-    let regex_height = d.frame.fit(108, 154);
+    let regex_height = d.frame.fit(136, 190);
     let top = height - regex_height - space;
     ui.row().w_fill().h(top).gap(space).children(|ui| {
         for field in [Field::Extension, Field::Keyword] {

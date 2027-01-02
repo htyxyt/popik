@@ -26,23 +26,6 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
                 .children(|ui| {
                     ui.icon(Icon::Search).size(24).text_color(color(BLUE));
                     ui.spacer(); // Native EDIT occupies the stretch between the tools.
-                    if u.dock.is_none() {
-                        let pinned = u.pinned();
-                        let b = ui
-                            .button(Msg::Pin.text())
-                            .icon(Icon::Pin)
-                            .icon_only()
-                            .tooltip(format!(
-                                "{}  {}",
-                                Msg::TogglePin.text(),
-                                u.shared.read().unwrap().keys.bindings[keys::PIN].label()
-                            ))
-                            .w(TOOL_WIDTH);
-                        ev.response(
-                            if pinned { b.primary() } else { b.ghost() }.response(),
-                            Target::Pin,
-                        );
-                    }
                     if let Some(hit) = u.current_hit() {
                         let on = if u.home() {
                             !u.shelf.groups.windows(u.selected)
@@ -63,6 +46,23 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
                         ui.row().w(TOOL_WIDTH).children(|_| {});
                     }
                     ui.row().w(1).h(22).bg(color(LINE)).children(|_| {});
+                    if u.dock.is_none() {
+                        let pinned = u.pinned();
+                        let b = ui
+                            .button(Msg::Pin.text())
+                            .icon(Icon::Pin)
+                            .icon_only()
+                            .tooltip(format!(
+                                "{}  {}",
+                                Msg::TogglePin.text(),
+                                u.shared.read().unwrap().keys.bindings[keys::PIN].label()
+                            ))
+                            .w(TOOL_WIDTH);
+                        ev.response(
+                            if pinned { b.primary() } else { b.ghost() }.response(),
+                            Target::Pin,
+                        );
+                    }
                     ev.response(
                         ui.button(Msg::Settings.text())
                             .icon(Icon::Settings)

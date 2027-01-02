@@ -7,7 +7,7 @@ pub(super) const TIMER: usize = 75;
 pub(super) struct Dock {
     pub picker: Picker,
     pub(super) previous: Query,
-    resume: Option<(FileWindow, [i32; 4])>,
+    resume: Option<(WindowBehavior, [i32; 4])>,
     bounds: [i32; 4],
     pub(super) escape_down: bool,
     pub pending: bool,
@@ -123,8 +123,7 @@ pub(super) unsafe fn detach(h: HWND) {
             u.mode = u.shared.read().unwrap().mode;
             u.query = d.previous;
             if let Some((policy, _)) = d.resume {
-                u.file_window = policy;
-                u.quick_pinned = u.mode == Mode::Quick;
+                u.window_behavior = policy;
             } else {
                 u.query.term.clear();
             }
@@ -181,7 +180,7 @@ pub(super) unsafe fn sync(h: HWND, discovered: Option<Picker>) {
         return;
     }
     let resume = if IsWindowVisible(h) != 0 && ui(|u| u.keep_open()) {
-        bounds(h).map(|rect| (ui(|u| u.file_window), rect))
+        bounds(h).map(|rect| (ui(|u| u.window_behavior), rect))
     } else {
         None
     };

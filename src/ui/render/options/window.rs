@@ -42,12 +42,7 @@ pub(super) fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                         d.data.mode
                     };
                     let selected = choice == mode;
-                    // The heavier outline marks the row controlled by the arrow keys.
-                    let border = if selected && d.companion == attached {
-                        2
-                    } else {
-                        1
-                    };
+                    let border = if selected { 2 } else { 1 };
                     let (name, desc, tag) = match (attached, mode) {
                         (false, Mode::Quick) => (Msg::Quick, Msg::QuickTip, 1),
                         (false, Mode::Files) => (Msg::List, Msg::ListTip, 2),
@@ -108,7 +103,7 @@ pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                         if toggle {
                             Msg::SearchDisplay
                         } else {
-                            Msg::FileBehavior
+                            Msg::MainBehavior
                         }
                         .text(),
                     );
@@ -119,7 +114,7 @@ pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
             FULLSCREEN_OPTION => !d.data.allow_fullscreen,
             CATEGORY_OPTION => !d.data.hide_categories,
             0 | 1 => d.data.remember_position == (i == 1),
-            _ => d.data.file_window == crate::settings::FileWindow::MODES[i - 2],
+            _ => d.data.window_behavior == crate::settings::WindowBehavior::MODES[i - 2],
         };
         let row_height = d.frame.fit(37, 54) - if d.error.is_some() { 4 } else { 0 };
         let description = |ui: &mut View<'_>| {

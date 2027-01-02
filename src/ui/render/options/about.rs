@@ -1,4 +1,4 @@
-//! Only a click on a fixed project link hands off to the default browser.
+//! The URL copies plain text. Only the separate button opens a browser.
 use super::*;
 use crate::ui::actions::PROJECT_URL;
 use crate::ui::preferences::{VERSION_DETAILS, version_title};
@@ -49,30 +49,26 @@ pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
         .border(1, color(style::LINE))
         .children(|ui| {
             ui.column().w_fill().gap(2).children(|ui| {
-                style::label(ui, Msg::Repository.text());
+                ui.row().w_fill().gap(10).items_center().children(|ui| {
+                    style::label(ui, Msg::Repository.text());
+                    if copied {
+                        ui.text(Msg::ProjectCopied.text()).text_color(color(BLUE));
+                    }
+                });
                 ev.response(
                     ui.button(PROJECT_URL)
                         .link()
-                        .tooltip(Msg::OpenProject.text())
+                        .tooltip(Msg::CopyProject.text())
                         .response(),
-                    Target::OpenProject,
+                    Target::CopyProject,
                 );
             });
             ev.response(
-                ui.button(
-                    if copied {
-                        Msg::ProjectCopied
-                    } else {
-                        Msg::CopyProject
-                    }
-                    .text(),
-                )
-                .icon(Icon::Copy)
-                .outline()
-                .w(123)
-                .tooltip("Ctrl + C")
-                .response(),
-                Target::CopyProject,
+                ui.button(Msg::OpenProject.text())
+                    .outline()
+                    .w(123)
+                    .response(),
+                Target::OpenProject,
             );
         });
     for (title, hint, button, target) in [

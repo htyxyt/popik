@@ -7,13 +7,13 @@ use std::{
 };
 
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
-pub enum FileWindow {
+pub enum WindowBehavior {
     #[default]
     AutoHide,
     KeepOpen,
     Topmost,
 }
-impl FileWindow {
+impl WindowBehavior {
     pub const MODES: [Self; 3] = [Self::AutoHide, Self::KeepOpen, Self::Topmost];
 }
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
@@ -80,7 +80,9 @@ pub enum Plan {
 pub struct Settings {
     pub remember_position: bool,
     pub positions: [Option<[i32; 2]>; 2],
-    pub file_window: FileWindow,
+    // Keep the old settings key so both layouts inherit existing preferences.
+    #[serde(rename = "file_window")]
+    pub window_behavior: WindowBehavior,
     pub language: crate::i18n::Language,
     pub keys: crate::keys::Keys,
     pub result_menu: ResultMenu,
@@ -236,12 +238,25 @@ fn persisted_settings_and_migration() {
             r"^报告\d+\.txt$",
         )
         .unwrap();
-    s.filters.downloads = true;
+    let previous: Settings = serde_json::from_str(
+        r#"{"file_window":"KeepOpen","filters":{"office_locks":true,"downloads":true,"extensions":["tmp"]}}"#,
+    ).unwrap();
+    assert_eq!(previous.window_behavior, WindowBehavior::KeepOpen);
+    assert_eq!(
+        previous
+            .filters
+            .list(crate::search::filters::Field::Extension),
+        ["tmp"]
+    );
+    let saved = serde_json::to_value(&previous).unwrap();
+    assert_eq!(saved["file_window"], "KeepOpen");
+    assert!(saved["filters"].get("office_locks").is_none());
+    assert!(saved["filters"].get("downloads").is_none());
     assert!(s.same_index(&legacy));
     s.search_min_bytes = 4096;
     assert_eq!(legacy.language, crate::i18n::Language::ZhCn);
-    assert_eq!(s.file_window, FileWindow::AutoHide);
-    s.file_window = FileWindow::Topmost;
+    assert_eq!(s.window_behavior, WindowBehavior::AutoHide);
+    s.window_behavior = WindowBehavior::Topmost;
     s.remember_position = true;
     s.positions = [Some([-10, 200]), Some([100, 100])];
     s.language = crate::i18n::Language::En;
@@ -271,16 +286,6 @@ pub enum Placement {
     List,
     More,
 }
-impl Placement {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Top => Self::List,
-            Self::List => Self::More,
-            Self::More => Self::Top,
-        }
-    }
-}
-
 // Shell command offsets are valid only for one IContextMenu. Persist a canonical
 // verb and its last label instead. The label is never used to invoke a command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -360,15 +365,6 @@ impl ResultMenu {
         self.0.insert(to, (cmd, p));
         to
     }
-    pub fn shift(&mut self, i: usize, down: bool) -> usize {
-        let j = i.saturating_add_signed(if down { 1 } else { -1 });
-        if self.0.get(j).is_some_and(|v| v.1 == self.0[i].1) {
-            self.0.swap(i, j);
-            j
-        } else {
-            i
-        }
-    }
 }
 #[test]
 fn result_menu_pins_preserve_all_commands() {
@@ -377,7 +373,7 @@ fn result_menu_pins_preserve_all_commands() {
     assert_eq!(m.relocate(6, Placement::Top, usize::MAX), 3);
     assert_eq!(m.0[3].0, Builtin(8));
     assert_eq!(m.0[4], (Builtin(9), Placement::List));
-    assert_eq!(m.shift(3, false), 2);
+    assert_eq!(m.relocate(3, Placement::Top, 2), 2);
     assert_eq!(m.relocate(2, Placement::More, usize::MAX), 8);
     assert!(m.valid());
     let windows = Windows {
