@@ -92,6 +92,7 @@ impl Rules {
 pub(super) struct Compiled {
     source: Vec<Rule>,
     paths: HashMap<String, Level>,
+    longest: usize,
     children: HashMap<String, HashMap<String, Level>>,
     prefixes: Vec<(u8, Level)>,
 }
@@ -112,18 +113,29 @@ impl Compiled {
                         .or_default()
                         .insert(name.into(), rule.level);
                 }
+                self.longest = self.longest.max(path.len());
                 self.paths.insert(path, rule.level);
             }
         }
         true
     }
+    pub fn has_paths(&self) -> bool {
+        !self.paths.is_empty()
+    }
+
     // Resolve ancestors once per contiguous group of siblings. The most
     // specific path wins, including an explicitly "Normal" subfolder.
     pub fn group(&self, parent: &str) -> Group<'_> {
         let mut dir = parent.trim_end_matches('\\');
-        let children = self.children.get(dir);
+        let children = if dir.len() < self.longest {
+            self.children.get(dir)
+        } else {
+            None
+        };
         let level = loop {
-            if let Some(&level) = self.paths.get(dir) {
+            if dir.len() <= self.longest
+                && let Some(&level) = self.paths.get(dir)
+            {
                 break Some(level);
             }
             let Some((up, _)) = dir.rsplit_once('\\') else {

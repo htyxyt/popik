@@ -34,9 +34,30 @@ pub(crate) fn normalize(text: &str) -> String {
         .collect()
 }
 
+// Share one substring finder across the block scan, filename, full pinyin
+// and initials. Keep it out of the enum so filters stay small.
+pub(super) struct Word<'a> {
+    text: &'a str,
+    finder: Box<memchr::memmem::Finder<'a>>,
+}
+impl<'a> Word<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            finder: Box::new(memchr::memmem::Finder::new(text.as_bytes())),
+        }
+    }
+
+    fn score(&self, entry: &Record<impl std::ops::Deref<Target = Block>>) -> Option<u32> {
+        entry
+            .score_by(self.text, |s| self.finder.find(s.as_bytes()).is_some())
+            .map(u32::from)
+    }
+}
+
 pub(super) enum Expr<'a> {
-    Plain(Vec<&'a str>),
-    Word(&'a str),
+    Plain(Vec<Word<'a>>),
+    Word(Word<'a>),
     Literal(&'a str),
     Extension(&'a str),
     Size(u64, u64),
@@ -98,10 +119,10 @@ impl<'a> Expr<'a> {
                 && !s.contains([':', '\\', '/'])
                 && !matches!(s, "and" | "or" | "not")
         }) {
-            return Self::Plain(words);
+            return Self::Plain(words.into_iter().map(Word::new).collect());
         }
         if matches!(text, "and" | "or" | "not") {
-            return Self::Word(text);
+            return Self::Word(Word::new(text));
         }
         Self::group(&mut text, 0).unwrap_or(Self::Empty)
     }
@@ -125,6 +146,17 @@ impl<'a> Expr<'a> {
             (ceil, floor)
         };
         (min <= max).then_some(Self::Size(min, max))
+    }
+
+    pub(super) fn prefilter(&self) -> Option<&memchr::memmem::Finder<'a>> {
+        let Self::Plain(words) = self else {
+            return None;
+        };
+        words
+            .iter()
+            .rev()
+            .find(|word| word.text.len() >= 2)
+            .map(|word| word.finder.as_ref())
     }
 
     pub(super) fn has_size(&self) -> bool {
@@ -224,14 +256,14 @@ impl<'a> Expr<'a> {
                             if term.is_empty() {
                                 k
                             } else {
-                                Self::All(vec![Self::Word(term), k])
+                                Self::All(vec![Self::Word(Word::new(term)), k])
                             }
                         }
                         _ => match word.strip_prefix("*.") {
                             Some(ext) if !ext.is_empty() && !ext.contains('.') => {
                                 Self::Extension(ext)
                             }
-                            _ => Self::Word(word),
+                            _ => Self::Word(Word::new(word)),
                         },
                     }
                 }
@@ -293,10 +325,12 @@ impl<'a> Expr<'a> {
         folder: &mut FolderKey,
     ) -> Option<u32> {
         match self {
+            // A trailing word is often the new restriction while typing.
             Self::Plain(words) => words
                 .iter()
-                .try_fold(0, |s, word| Some(s + u32::from(entry.score(word)?))),
-            Self::Word(word) => entry.score(word).map(u32::from),
+                .rev()
+                .try_fold(0, |s, word| Some(s + word.score(entry)?)),
+            Self::Word(word) => word.score(entry),
             Self::Literal(s) => entry.contains_literal(s).then_some(0),
             Self::Parent(s) => folder.get(entry.folder()).contains(s).then_some(0),
             Self::Full(s) => {
@@ -364,8 +398,8 @@ impl Highlights {
                 }
                 Expr::Parent(p) if path => out.push((p, false)),
                 _ if path => (),
-                Expr::Plain(v) => out.extend(v.iter().map(|s| (*s, true))),
-                Expr::Word(w) => out.push((w, true)),
+                Expr::Plain(v) => out.extend(v.iter().map(|s| (s.text, true))),
+                Expr::Word(w) => out.push((w.text, true)),
                 Expr::Literal(w) => out.push((w, false)),
                 Expr::Extension(w) => out.extend(w.split([',', ';']).map(|s| (s, false))),
                 _ => (),

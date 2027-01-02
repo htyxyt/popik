@@ -95,6 +95,79 @@ pub(super) fn sort_rows(
     (!cancelled()).then_some(())
 }
 
+// Path sorting starts in snapshot order. Each contiguous group shares
+// one directory record; equal paths in other blocks can have different IDs.
+// Order groups by path, then sort names across all groups with equal paths.
+pub(super) fn group_paths(
+    table: &super::Table,
+    ids: &mut Vec<usize>,
+    descending: bool,
+    cancelled: &(impl Fn() -> bool + Sync),
+    workers: usize,
+) -> Option<bool> {
+    if ids.len() < 4096 {
+        return Some(false);
+    }
+    let folder = |id| table.view(id).folder().id();
+    let mut starts = Vec::new();
+    let mut last = None;
+    for (i, &id) in ids.iter().enumerate() {
+        if i.is_multiple_of(POLL) && cancelled() {
+            return None;
+        }
+        let current = folder(id);
+        if last != Some(current) {
+            // Scattered hits are cheaper to sort directly. Bound scratch space
+            // even if every row has a different parent.
+            if starts.len() >= ids.len() / 4 {
+                return Some(false);
+            }
+            starts.push(i);
+            last = Some(current);
+        }
+    }
+    let by_name = |a: &usize, b: &usize| {
+        table
+            .view(*a)
+            .lower()
+            .cmp(table.view(*b).lower())
+            .then(a.cmp(b))
+    };
+    if starts.len() == 1 {
+        sort_rows(ids, &by_name, cancelled, workers)?;
+        return Some(true);
+    }
+    let by_path = |a: &usize, b: &usize| {
+        let ord = table
+            .view(ids[*a])
+            .parent()
+            .cmp(&table.view(ids[*b]).parent());
+        (if descending { ord.reverse() } else { ord }).then(a.cmp(b))
+    };
+    sort_rows(&mut starts, &by_path, cancelled, workers)?;
+    let mut result = Vec::with_capacity(ids.len());
+    let mut first = 0;
+    for start in starts {
+        if cancelled() {
+            return None;
+        }
+        let id = ids[start];
+        if first < result.len() && table.view(result[first]).parent() != table.view(id).parent() {
+            sort_rows(&mut result[first..], &by_name, cancelled, workers)?;
+            first = result.len();
+        }
+        let dir = folder(id);
+        let mut end = start + 1;
+        while end < ids.len() && folder(ids[end]) == dir {
+            end += 1;
+        }
+        result.extend_from_slice(&ids[start..end]);
+    }
+    sort_rows(&mut result[first..], &by_name, cancelled, workers)?;
+    *ids = result;
+    Some(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

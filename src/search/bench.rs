@@ -126,6 +126,154 @@ fn first_use() {
 }
 
 #[test]
+#[ignore = "synthetic queries or an opt-in read-only POPIK_BENCH_SNAPSHOT"]
+fn query_sequences() {
+    if std::env::var_os("POPIK_BENCH_SNAPSHOT").is_some() {
+        let table = sample().expect("compatible local snapshot");
+        println!("local rows={}", table.len());
+        measure_queries(&table, true);
+        return;
+    }
+    for (per, chinese, n) in [(100, 10, 1_000_000), (3, 70, 120_000)] {
+        let mut table = Table::default();
+        let mut block = Block::default();
+        for d in 0..n / per {
+            let dir = PathBuf::from(format!(
+                r"D:\Lab\archive\实验资料\run-{:05}",
+                d * 7919 % (n / per)
+            ));
+            for j in 0..per {
+                let i = d * per + j;
+                let ext = ["txt", "pdf", "jpg", "rs"][i % 4];
+                let label = if i % 100 < chinese {
+                    "实验数据"
+                } else {
+                    "report"
+                };
+                let serial = if per == 100 { j } else { i };
+                let name = format!("{label}-{serial:06}.{ext}");
+                block.push_name(
+                    &mut table,
+                    &dir,
+                    &name,
+                    false,
+                    i as u64,
+                    (i * 7919 % 999983) as u64,
+                );
+            }
+        }
+        block.finish(&mut table);
+        assert_eq!(table.len(), n);
+        println!("rows={n} per={per} chinese={chinese}%");
+        measure_queries(&table, false);
+    }
+}
+
+fn measure_queries(table: &Table, local: bool) {
+    memory("ready");
+    let plain = |term: &str| Query {
+        term: term.into(),
+        ..Default::default()
+    };
+    let mut matcher = Matcher::default();
+    let mut measure = |name: &str, q: Query, passes: usize| {
+        let mut times = Vec::new();
+        let mut signature = None;
+        for pass in 0..=passes {
+            matcher.clear();
+            let mut seed = |q| {
+                matcher.rank_with(table, &q, &|| false, 4).unwrap();
+            };
+            if matches!(name, "prefix" | "erase" | "text" | "picture" | "reset") {
+                seed(plain("sysj"));
+            }
+            if name == "erase" {
+                seed(plain("sysj 000001"));
+            }
+            if matches!(name, "picture" | "reset") {
+                seed(Query {
+                    category: Category::Text,
+                    ..plain("sysj")
+                });
+            }
+            let t = Instant::now();
+            let ids = matcher.rank_with(table, &q, &|| false, 4).unwrap();
+            let us = t.elapsed().as_micros();
+            if pass > 0 {
+                times.push(us);
+            }
+            let sig = (
+                ids.len(),
+                ids.iter()
+                    .fold(0u64, |h, &v| h.wrapping_mul(31).wrapping_add(v as u64)),
+            );
+            assert_eq!(*signature.get_or_insert(sig), sig);
+        }
+        times.sort_unstable();
+        let (count, hash) = signature.unwrap();
+        println!(
+            "{name} count={count} hash={hash:x} median={} max={} us",
+            times[passes / 2],
+            times[passes - 1]
+        );
+    };
+    if local {
+        for (name, term) in [
+            ("common", "pdf"),
+            ("zh", "文"),
+            ("pinyin", "wj"),
+            ("english", "report"),
+        ] {
+            measure(name, plain(term), 7);
+        }
+        measure(
+            "path",
+            Query {
+                sort: Some((Column::Path, false)),
+                ..plain("e")
+            },
+            3,
+        );
+        memory("done");
+        return;
+    }
+    for (name, term) in [
+        ("pinyin", "sysj"),
+        ("hanzi", "实验"),
+        ("roman", "shiyanshuju"),
+        ("prefix", "sysj 000001"),
+        ("erase", "sysj"),
+        ("logic", "报告 | sysj !jpg"),
+    ] {
+        measure(name, plain(term), 7);
+    }
+
+    for (name, category) in [
+        ("text", Category::Text),
+        ("picture", Category::Image),
+        ("reset", Category::All),
+    ] {
+        measure(
+            name,
+            Query {
+                category,
+                ..plain("sysj")
+            },
+            5,
+        );
+    }
+    measure(
+        "path",
+        Query {
+            sort: Some((Column::Path, false)),
+            ..plain("path:lab")
+        },
+        3,
+    );
+    memory("done");
+}
+
+#[test]
 #[ignore = "in-memory directory selectivity and explicit column sorting"]
 fn directory_queries() {
     for per in [100, 4, 1] {

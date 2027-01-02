@@ -138,16 +138,16 @@ impl Matcher {
         let prefix = plain
             && q.category != Category::App
             && self.min_bytes == min_bytes
-            && self.category == q.category
+            && (self.category == q.category || self.category == Category::All)
             && !self.term.is_empty()
             && text.starts_with(&self.term);
-        let word = match &expr {
-            Expr::Plain(words) if entries.len() >= 512 => {
-                words.iter().rev().find(|s| s.len() >= 2).copied()
-            }
-            _ => None,
-        };
         let (parent, residual) = expr.split_parent();
+        let word = if entries.len() >= 512 {
+            residual.as_ref().and_then(Expr::prefilter)
+        } else {
+            None
+        };
+        let need_parent = nearby.is_some() || self.priorities.has_paths();
         // A wide prefix can still leave hundreds of thousands of candidates.
         // Divide cached IDs in their existing order just like a full scan.
         const BATCH: usize = 512;
@@ -180,7 +180,7 @@ impl Matcher {
                 }
                 let dir = e.folder();
                 let ptr = dir.id();
-                if last != Some(ptr) {
+                if need_parent && last != Some(ptr) {
                     last = Some(ptr);
                     let parent = folder.get(dir);
                     policy = self.priorities.group(parent);
@@ -280,12 +280,20 @@ impl Matcher {
             && q.category != Category::App
             && (entries.len() < 4096 || count <= entries.len() / 3)
         {
-            self.term = text;
-            self.min_bytes = min_bytes;
-            self.category = q.category;
-            self.candidates.clone_from(&ids);
-            if !self.candidates.is_sorted() {
-                self.candidates.sort_unstable();
+            // Keep one complete set across category changes and refinements
+            // after a space. Backspace can then return to the original word.
+            let keep = prefix
+                && (self.category != q.category
+                    || text == self.term
+                    || text[self.term.len()..].starts_with(char::is_whitespace));
+            if !keep {
+                self.term = text;
+                self.min_bytes = min_bytes;
+                self.category = q.category;
+                self.candidates.clone_from(&ids);
+                if !self.candidates.is_sorted() {
+                    self.candidates.sort_unstable();
+                }
             }
         } else {
             self.clear();
@@ -294,6 +302,11 @@ impl Matcher {
             return None;
         }
         if let Some((col, desc)) = q.order() {
+            if col == Column::Path
+                && column_sort::group_paths(entries, &mut ids, desc, cancelled, workers)?
+            {
+                return Some(ids);
+            }
             let compare = |a: &usize, b: &usize| {
                 let (x, y) = (entries.view(*a), entries.view(*b));
                 let ord = match col {
@@ -1547,6 +1560,111 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn path_groups_merge_repeated_directories_and_keep_name_ties() {
+        let mut table = Table::default();
+        let mut block = Block::default();
+        let dirs = [
+            r"D:\root\实验\a",
+            r"D:\root\实验\b",
+            r"D:\root\实验\aa",
+            r"D:/root/实验/a",
+        ];
+        for i in 0..18073 {
+            let name = format!("file-{}.TXT", i * 31 % 97);
+            block.push_name(
+                &mut table,
+                Path::new(dirs[i / 113 % dirs.len()]),
+                &name,
+                false,
+                i as u64,
+                3,
+            );
+        }
+        block.finish(&mut table);
+        table.retain(|row| !row.modified().is_multiple_of(43));
+        let mut matcher = Matcher::default();
+        let mut q = Query {
+            term: "file".into(),
+            ..Default::default()
+        };
+        let base = matcher.rank(&table, &q, &|| false).unwrap();
+        for descending in [false, true] {
+            q.sort = Some((Column::Path, descending));
+            let mut expected = base.clone();
+            expected.sort_unstable_by(|a, b| {
+                let (x, y) = (table.view(*a), table.view(*b));
+                let ord = x.parent().cmp(&y.parent());
+                (if descending { ord.reverse() } else { ord })
+                    .then_with(|| x.lower().cmp(y.lower()))
+                    .then(a.cmp(b))
+            });
+            assert_eq!(
+                matcher.rank_with(&table, &q, &|| false, 4).unwrap(),
+                expected
+            );
+        }
+        let mut ids = base;
+        ids.sort_unstable();
+        let checks = std::sync::atomic::AtomicUsize::new(0);
+        assert!(
+            column_sort::group_paths(
+                &table,
+                &mut ids,
+                false,
+                &|| checks.fetch_add(1, Ordering::Relaxed) > 12,
+                4
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn refinements_restore_the_complete_plain_query() {
+        let mut table = Table::default();
+        let mut block = Block::default();
+        for i in 0..12000 {
+            let name = match i % 10 {
+                0 => "实验数据.txt",
+                1 => "实验记录.png",
+                _ => "other.pdf",
+            };
+            block.push_name(&mut table, Path::new(r"D:\Data"), name, false, i, i);
+        }
+        block.finish(&mut table);
+        let mut cached = Matcher::default();
+        for (term, category, limit) in [
+            ("sy", Category::All, 0),
+            ("sy sj", Category::All, 0),
+            ("sy", Category::Text, 0),
+            ("sy", Category::Image, 0),
+            ("sy", Category::All, 0),
+            ("sy", Category::Text, 6000),
+            ("sy", Category::All, 6000),
+            ("ＳＹ", Category::All, 0),
+            ("sy NOT png", Category::All, 0),
+            ("项目 | other", Category::All, 0),
+            ("实验", Category::All, 0),
+            ("实", Category::All, 0),
+        ] {
+            let q = Query {
+                term: term.to_owned(),
+                category,
+                min_bytes: limit,
+                ..Default::default()
+            };
+            let expected = Matcher::default()
+                .rank_with(&table, &q, &|| false, 1)
+                .unwrap();
+            let actual = cached.rank_with(&table, &q, &|| false, 4).unwrap();
+            assert_eq!(actual, expected);
+            assert!(!actual.is_empty());
+            if term.starts_with("sy") && limit == 0 && !term.contains("NOT") {
+                assert_eq!(cached.candidates.len(), 2400);
+            }
+        }
     }
 
     #[test]

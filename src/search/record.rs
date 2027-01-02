@@ -456,12 +456,11 @@ impl Table {
     pub(super) fn scan(
         &self,
         range: std::ops::Range<usize>,
-        word: Option<&str>,
+        finder: Option<&memchr::memmem::Finder<'_>>,
         parent: Option<&str>,
         cancelled: &impl Fn() -> bool,
         mut visit: impl FnMut(usize, Record<&Block>),
     ) -> bool {
-        let finder = word.map(|s| memchr::memmem::Finder::new(s.as_bytes()));
         let mut folder = FolderKey::default();
         let base = range.start;
         for (relative, run) in self.runs[range].iter().enumerate() {
@@ -482,7 +481,7 @@ impl Table {
                 }
                 continue;
             }
-            if let Some(find) = &finder {
+            if let Some(find) = finder {
                 let limit = block
                     .rows
                     .get(end)
@@ -538,7 +537,7 @@ fn arena_filter_matches_full_scan_with_holes_and_boundaries() {
         let table = Table::from_hits(&rows);
         table.scan(
             0..table.partitions(),
-            Some(term),
+            Some(&memchr::memmem::Finder::new(term.as_bytes())),
             None,
             &|| false,
             |_, h| {
@@ -695,7 +694,11 @@ impl<B: std::ops::Deref<Target = Block>> Record<B> {
             self.lower().contains(phrase)
         }
     }
+    #[cfg(test)]
     pub(super) fn score(&self, q: &str) -> Option<u8> {
+        self.score_by(q, |s| s.contains(q))
+    }
+    pub(super) fn score_by(&self, q: &str, contains: impl Fn(&str) -> bool) -> Option<u8> {
         let (lower, roman, initials) = self.keys();
         if lower == q {
             Some(0)
@@ -703,9 +706,9 @@ impl<B: std::ops::Deref<Target = Block>> Record<B> {
             Some(1)
         } else if initials == q || roman == q {
             Some(2)
-        } else if lower.contains(q) {
+        } else if contains(lower) {
             Some(3)
-        } else if !roman.is_empty() && (initials.contains(q) || roman.contains(q)) {
+        } else if !roman.is_empty() && (contains(initials) || contains(roman)) {
             Some(4)
         } else {
             None
