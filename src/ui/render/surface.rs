@@ -267,7 +267,13 @@ pub(in crate::ui) fn menu_row(
                             .text_color(color(ink))
                             .w_fill()
                             .truncate();
-                        if !item.key.is_empty() {
+                        if let Some(mut checked) = row.toggle {
+                            // The popup tracks the complete row, including the indicator.
+                            ui.switch(&mut checked, "")
+                                .aria_label(&item.label)
+                                .tab_stop(false)
+                                .response();
+                        } else if !item.key.is_empty() {
                             ui.text(&item.key).text_size(12.5).muted();
                         }
                         if !row.sub.is_null() {

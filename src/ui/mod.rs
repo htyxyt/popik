@@ -20,6 +20,7 @@ mod shell_menu;
 use scale::{dip, dpi, px};
 mod shelf;
 mod startup;
+mod tray;
 use layout::*;
 use render::Surface;
 use results::{activate, result_menu};
@@ -777,49 +778,6 @@ unsafe fn notify(h: HWND, action: u32) -> bool {
     data.szTip[..tip.len()].copy_from_slice(&tip);
     Shell_NotifyIconW(action, &data) != 0
 }
-unsafe fn menu(h: HWND) {
-    let mut p = POINT::default();
-    GetCursorPos(&mut p);
-    let m = CreatePopupMenu();
-    AppendMenuW(
-        m,
-        0,
-        1,
-        wide(&msg_format!(SearchKey, binding(keys::WAKE).label())).as_ptr(),
-    );
-    AppendMenuW(
-        m,
-        if ui(|u| u.paused) { 0 } else { MF_CHECKED },
-        2,
-        wide_msg!(Follow),
-    );
-    AppendMenuW(m, 0, 5, wide_msg!(Settings));
-    AppendMenuW(m, MF_SEPARATOR, 0, null_mut());
-    AppendMenuW(m, 0, 4, wide_msg!(Quit));
-    SetForegroundWindow(h);
-    let choice = TrackPopupMenu(
-        m,
-        TPM_RETURNCMD | TPM_RIGHTBUTTON,
-        p.x,
-        p.y,
-        0,
-        h,
-        null_mut(),
-    );
-    DestroyMenu(m);
-    match choice {
-        1 => show(h, false),
-        5 => show(h, true),
-        2 => ui(|u| {
-            u.paused = !u.paused;
-            jump::ENABLED.store(!u.paused, Ordering::Relaxed);
-        }),
-        4 => {
-            DestroyWindow(h);
-        }
-        _ => {}
-    }
-}
 fn rebuild_index() {
     ui(|u| {
         let saved = u.shared.read().unwrap().clone();
@@ -1522,7 +1480,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         PREFS => show(h, true),
         TRAY => match l as u32 {
             WM_LBUTTONUP => show(h, false),
-            WM_RBUTTONUP => menu(h),
+            WM_RBUTTONUP => tray::show_menu(h),
             _ => {}
         },
         WM_ACTIVATE if w & 0xffff == 0 => {

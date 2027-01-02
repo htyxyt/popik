@@ -65,7 +65,7 @@ Settings has four sections, **Appearance**, **Index & search**, **Auto jump** an
 
 Click **Find settings** in the sidebar or press `Ctrl + F` to search names, descriptions and current shortcuts across all pages. Try “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
 
-[Settings → About](assets/screenshots/about-en.png) shows the version, the story behind the name, the project URL and a separate **Read offline** button for the built-in Chinese user guide. Press Tab to switch between chapters and text, or Esc to close. Run `Popik.exe --guide` to read it without starting the index. Click the URL to open the project in your default browser, or use **Copy URL** or `Ctrl + C` to copy the address. Popik does not check for updates.
+Right-click the tray icon and choose **File index** to check indexing progress or **About** to go directly to the About page. [Settings → About](assets/screenshots/about-en.png) shows the version, the story behind the name, the project URL and a separate **Read offline** button for the built-in Chinese user guide. Press Tab to switch between chapters and text, or Esc to close. Run `Popik.exe --guide` to read it without starting the index. Click the URL to open the project in your default browser, or use **Copy URL** or `Ctrl + C` to copy the address. Popik does not check for updates.
 
 - **Main search** opens with `Alt + F`. Pick **Search bar** for a single line that expands as you type, or **File list** to compare paths, dates and sizes.
 - **Companion** follows standard file dialogs. Choose **Bottom bar** or **Side panel**, or turn off the companion without changing main search.

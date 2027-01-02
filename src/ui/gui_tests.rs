@@ -1431,7 +1431,7 @@ fn attached_picker() {
 unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
     let (edit, prefs) = ui(|u| (u.edit, u.preferences.is_some()));
     let mut bounds = RECT::default();
-    let menu = if matches!(index, 29 | 35 | 50) {
+    let menu = if matches!(index, 29 | 35 | 50 | 63 | 64) {
         let window = FindWindowW(
             popup::CLASS,
             if index == 35 {
@@ -1608,6 +1608,8 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "filters-en",
         "compact-filters-en",
         "regex-edit",
+        "tray",
+        "tray-en",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -1659,6 +1661,57 @@ unsafe fn scaled_window(h: HWND) {
         }
     }
 }
+// Exercise the real tray callback on the private test desktop. Never register
+// a notification icon or move the user's pointer.
+unsafe fn tray_navigation(h: HWND, edit: HWND, files: bool) {
+    let get = |cmd| SendMessageW(h, INSPECT, cmd, 0);
+    let open = || {
+        PostMessageW(h, TRAY, 0, WM_RBUTTONUP as isize);
+        wait(|| in_menu(h));
+        FindWindowW(popup::CLASS, w!("Popik.Menu"))
+    };
+    let press = |menu, key| {
+        PostMessageW(menu, WM_KEYDOWN, key as usize, 1);
+    };
+    PostMessageW(edit, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+    wait(|| IsWindowVisible(h) == 0);
+    let menu = open();
+    assert_eq!(IsWindowVisible(h), 0);
+    assert_eq!(SendMessageW(h, INSPECT, 9, if files { 64 } else { 63 }), 1);
+    press(menu, VK_ESCAPE);
+    wait(|| !in_menu(h));
+    assert_eq!(IsWindowVisible(h), 0);
+
+    let menu = open();
+    PostMessageW(menu, WM_LBUTTONDOWN, 1, -1);
+    wait(|| !in_menu(h));
+    assert_eq!(IsWindowVisible(h), 0);
+    let original = jump::ENABLED.load(Ordering::Relaxed);
+    for expected in [!original, original] {
+        let menu = open();
+        press(menu, VK_HOME);
+        press(menu, VK_DOWN);
+        press(menu, VK_SPACE);
+        wait(|| !in_menu(h) && jump::ENABLED.load(Ordering::Relaxed) == expected);
+    }
+    let menu = open();
+    press(menu, VK_END);
+    press(menu, VK_UP);
+    press(menu, VK_RETURN);
+    wait(|| get(4) == 1 && get(72) == Page::About as isize);
+    assert_eq!(ABOUT_ACTION.lock().unwrap().take(), None);
+    let menu = open();
+    let d = GetDpiForWindow(menu) as i32;
+    let x = 60 * d / 96;
+    let y = (4 + 34 * 2 + 8 + 17) * d / 96;
+    let point = ((y << 16) | x) as isize;
+    PostMessageW(menu, WM_LBUTTONDOWN, 1, point);
+    PostMessageW(menu, WM_LBUTTONUP, 0, point);
+    wait(|| !in_menu(h) && get(72) == Page::Folders as isize);
+    PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+    wait(|| get(4) == 0 && IsWindowVisible(h) != 0);
+}
+
 unsafe fn in_menu(h: HWND) -> bool {
     let popup = FindWindowW(popup::CLASS, w!("Popik.Menu"));
     !popup.is_null()
@@ -1848,6 +1901,7 @@ fn search_window() {
                 };
                 let edit = GetDlgItem(h, 1);
                 wait(|| get(8) == 0);
+                tray_navigation(h, edit, files);
                 if !files {
                     let mut windows = vec![];
                     for i in 0..2 {

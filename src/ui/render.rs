@@ -55,6 +55,17 @@ pub(super) const BLUE: u32 = 0x396c98;
 pub(super) const SOFT: u32 = 0xeaf3fa;
 pub(super) const WHITE: u32 = 0xffffff;
 const TINT: u32 = 0xf3f6fb;
+pub(super) fn grouped_count(n: usize) -> String {
+    let count = n.to_string();
+    let mut grouped = String::new();
+    for (i, c) in count.chars().enumerate() {
+        if i > 0 && (count.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+    grouped
+}
 fn date(t: u64) -> String {
     let file = FILETIME {
         dwLowDateTime: t as u32,

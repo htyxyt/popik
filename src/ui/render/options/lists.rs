@@ -581,14 +581,7 @@ fn index_status(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
         CacheState::Saved => (style::SUCCESS, Msg::Ready),
     };
     ui.row().w(8).h(8).rounded(4).bg(color(c)).children(|_| {});
-    let count = u.count.to_string();
-    let mut grouped = String::new();
-    for (i, c) in count.chars().enumerate() {
-        if i > 0 && (count.len() - i).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(c);
-    }
+    let grouped = crate::ui::render::grouped_count(u.count);
     style::heading(ui, msg_format!(Items, grouped));
     caption(ui, label.text());
     ev.response(

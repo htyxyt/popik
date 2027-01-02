@@ -283,6 +283,14 @@ catalog! {
     WindowKeys => "↑ ↓ 选择窗口    ← → 切换布局    空格开关伴随搜索", "↑ ↓ Select window    ← → Change layout    Space Toggle companion";
     SelectKeys => "↑ ↓ 选择    空格确认", "↑ ↓ Select    Space Apply";
     Enabled => "已启用", "Enabled";
+    TraySearch => "打开搜索", "Open search";
+    TrayQuit => "退出 Popik", "Quit Popik";
+    TrayChecking => "核对中", "Checking";
+    TrayIndexing => "收录中", "Indexing";
+    TraySaving => "保存中", "Saving";
+    TrayCacheError => "缓存写入失败", "Save failed";
+    TrayPartial => "部分不可用", "Partial";
+    TrayReady => "就绪", "Ready";
     AutoJumpGroup => "自动跳转", "Auto jump";
     DialogScope => "文件对话框内", "In file dialogs";
     JumpMenu => "打开目录菜单", "Show folder menu";
@@ -388,9 +396,6 @@ macro_rules! wide_msg {
     (Placeholder)=>{localized!(w!("搜索文件、文件夹和应用"),w!("Search files, folders and apps"))};
     (PrefsTitle)=>{localized!(w!("Popik 设置"),w!("Popik settings"))};
     (GuideTitle)=>{w!("Popik · 使用说明书")};
-    (Follow)=>{localized!(w!("自动跳转"),w!("Auto jump"))};
-    (Settings)=>{localized!(w!("设置…"),w!("Settings…"))};
-    (Quit)=>{localized!(w!("退出 Popik"),w!("Quit Popik"))};
     (GraphicsError)=>{localized!(w!("无法启动 CPUI。"),w!("Could not start CPUI."))};
     (TrayError)=>{localized!(w!("无法创建托盘图标，程序将退出。"),w!("Could not create the tray icon. Popik will exit."))};
     (RegisterError)=>{localized!(w!("全局快捷键不可用，请从托盘打开设置并更换快捷键。"),w!("Shortcut unavailable. Open settings from the tray to change it."))};
@@ -400,7 +405,6 @@ macro_rules! wide_msg {
 macro_rules! msg_format {
     (ConfirmDelete $(,$arg:expr)* $(,)?)=>{localized!(format!("{}\n\n将请求 Windows 移到回收站。", $($arg),*),format!("{}\n\nWindows will be asked to move it to the Recycle Bin.", $($arg),*))};
     (LastScan $(,$arg:expr)* $(,)?)=>{localized!(format!("上次扫描  {}" $(,$arg)*),format!("Last scan this session  {}" $(,$arg)*))};
-    (SearchKey $(,$arg:expr)* $(,)?)=>{localized!(format!("搜索     {}" $(,$arg)*),format!("Search     {}" $(,$arg)*))};
     (Items $(,$arg:expr)* $(,)?)=>{localized!(format!("{} 项" $(,$arg)*),format!("{} items" $(,$arg)*))};
     (EmptyStar $(,$arg:expr)* $(,)?)=>{localized!(format!("暂无收藏，选中搜索结果后按 {} 添加" $(,$arg)*),format!("No favorites yet. Select a result and press {} to add it." $(,$arg)*))};
     (StarCount $(,$arg:expr)* $(,)?)=>{localized!(format!("{} 项收藏" $(,$arg)*),format!("{} favorites" $(,$arg)*))};

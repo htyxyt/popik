@@ -1,4 +1,4 @@
-//! Border-only CPUI popups. The owner retains keyboard focus, and only the
+//! CPUI popups. The owner (or the standalone tray menu) has focus. Only the
 //! root captures the pointer. The Windows Shell supplies commands, not windows.
 use super::*;
 use cpui::{App, Color};
@@ -14,6 +14,7 @@ pub(super) struct Anchor {
 pub(super) struct Row {
     pub item: MenuItem,
     pub gap: i32,
+    pub toggle: Option<bool>,
     pub sub: HMENU,
     pub position: usize,
     pub bitmap: HBITMAP,
@@ -25,6 +26,7 @@ impl Row {
     pub fn command(item: MenuItem) -> Self {
         Self {
             gap: results::group_gap(item.id),
+            toggle: None,
             item,
             sub: null_mut(),
             position: 0,
@@ -298,7 +300,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     match msg {
         WM_ERASEBKGND => return 1,
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as _,
-        WM_CAPTURECHANGED | WM_CANCELMODE => {
+        WM_CAPTURECHANGED | WM_CANCELMODE | WM_KILLFOCUS => {
             if GetCapture() == h {
                 ReleaseCapture();
             }
@@ -443,8 +445,11 @@ impl Window {
             menu,
             dpi: d,
         }));
+        // Only the tray root has no visible owner. Give it keyboard focus
+        // directly without ever showing the hidden search window.
+        let standalone = owner.is_null();
         let h = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | if standalone { 0 } else { WS_EX_NOACTIVATE },
             CLASS,
             if parent.is_none() {
                 w!("Popik.Menu")
@@ -465,7 +470,19 @@ impl Window {
             return None;
         }
         SetWindowLongPtrW(h, GWLP_USERDATA, (&raw const *panel) as isize);
-        ShowWindow(h, SW_SHOWNOACTIVATE);
+        if standalone {
+            DwmSetWindowAttribute(
+                h,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                (&raw const CORNER).cast(),
+                size_of::<i32>() as u32,
+            );
+            ShowWindow(h, SW_SHOW);
+            SetForegroundWindow(h);
+            SetFocus(h);
+        } else {
+            ShowWindow(h, SW_SHOWNOACTIVATE);
+        }
         UpdateWindow(h);
         Some(Self {
             h,
@@ -778,14 +795,7 @@ unsafe fn run(
     0
 }
 
-pub(super) unsafe fn track(
-    owner: HWND,
-    anchor: Anchor,
-    rows: Vec<Row>,
-    bar: Vec<MenuItem>,
-    keyboard: bool,
-    refresh: Option<Refresh<'_>>,
-) -> i32 {
+unsafe fn register() {
     let cls = WNDCLASSW {
         lpfnWndProc: Some(proc),
         lpszClassName: CLASS,
@@ -794,9 +804,36 @@ pub(super) unsafe fn track(
         ..Default::default()
     };
     RegisterClassW(&cls);
+}
+
+pub(super) unsafe fn tray(anchor: Anchor, rows: Vec<Row>) -> Option<i32> {
+    register();
+    let root = Window::open(null_mut(), &anchor, None, null_mut(), rows, vec![], false)?;
+    root.panel.borrow().surface.as_ref()?;
+    Some(track_root(root.h, root, anchor, None))
+}
+
+pub(super) unsafe fn track(
+    owner: HWND,
+    anchor: Anchor,
+    rows: Vec<Row>,
+    bar: Vec<MenuItem>,
+    keyboard: bool,
+    refresh: Option<Refresh<'_>>,
+) -> i32 {
+    register();
     let Some(root) = Window::open(owner, &anchor, None, null_mut(), rows, bar, keyboard) else {
         return 0;
     };
+    track_root(owner, root, anchor, refresh)
+}
+
+unsafe fn track_root(
+    owner: HWND,
+    root: Window,
+    anchor: Anchor,
+    refresh: Option<Refresh<'_>>,
+) -> i32 {
     let mut stack = vec![root];
     let result = run(owner, &mut stack, &anchor, refresh);
     KillTimer(stack[0].h, 1);
