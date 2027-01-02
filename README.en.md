@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/htyxyt/popik/releases/latest"><strong>Download for Windows x64</strong></a> ·
+  <a href="MANUAL.md">User guide (Chinese)</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#window-layouts">Window layouts</a> ·
   <a href="#search-syntax">Search syntax</a> ·
@@ -50,7 +51,9 @@ Both license texts are embedded in the EXE. To read them offline, select **Setti
 
 On first launch Popik gives Desktop, Downloads, Documents and Start menu folders an early pass, then fills in eligible internal fixed drives in batches. **You can search while indexing continues.** A full scan may take several minutes on a mechanical disk with many folders.
 
-Popik automatically releases the main search shortcut while a fullscreen app is in front and restores it when you leave fullscreen.
+By default, Popik releases the main search shortcut while a fullscreen app or game is in front. You can turn this off in **Settings → Window options**.
+
+Enable **Start with Windows** on the same page to run in the tray at sign-in. This creates `Popik.lnk` in your Startup folder without writing a registry startup entry. The option is off by default. Turn it off and save before moving or removing the program.
 
 If `Alt + F` conflicts with an app's File menu, open **Settings → Shortcuts** from the tray, click the first row, press a new combination and save. Upgrades preserve your shortcut.
 
@@ -60,9 +63,9 @@ Open **Settings → Layout** from the sliders icon in search or from the tray. C
 
 Settings has four sections, **Appearance**, **Index & search**, **Auto jump** and **Actions**. **About** appears separately at the bottom of the sidebar.
 
-Click **Find settings** in the sidebar or press `Ctrl + F` to search names, descriptions and current shortcuts across all pages. Try “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Use `Tab` or `Shift + Tab` to switch pages. Use `F6` or `Shift + F6` to move between settings controls and press Space to activate the focused control. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
+Click **Find settings** in the sidebar or press `Ctrl + F` to search names, descriptions and current shortcuts across all pages. Try “Always on top” or “Excluded”. Use the arrow keys and `Enter` to jump to it. `Esc` leaves the finder. Blue dots mark pages with changes. **Save** and **Cancel** apply to all pages.
 
-[Settings → About](assets/screenshots/about-en.png) shows the version, the story behind the name and the project URL. Click the URL to open the project in your default browser, or use **Copy URL** or `Ctrl + C` to copy the address. Popik does not check for updates.
+[Settings → About](assets/screenshots/about-en.png) shows the version, the story behind the name, the project URL and a link to the [user guide in Chinese](MANUAL.md). Click the URL to open the project in your default browser, or use **Copy URL** or `Ctrl + C` to copy the address. Popik does not check for updates.
 
 - **Main search** opens with `Alt + F`. Pick **Search bar** for a single line that expands as you type, or **File list** to compare paths, dates and sizes.
 - **Companion** follows standard file dialogs. Choose **Bottom bar** or **Side panel**, or turn off the companion without changing main search.
@@ -126,7 +129,7 @@ Search includes the full filename and extension. Spaces mean AND. Filter keyword
 | `type:image 实验` | Images with 实验 in the name |
 | `dir:lab`, `file:report`, `app:code` | Folders, files or applications |
 
-Use **Settings → Search results → Minimum file size** to hide small files in main and companion searches. The default is **Any size**. Saving applies the filter immediately. Small files remain indexed and updated. Folders, apps, shortcuts and the favorites shown for an empty query stay visible.
+Use **Settings → Search results → Minimum file size** to hide small files in main and companion searches. New profiles default to **3 KiB**. Existing settings are preserved. The filter applies to files and shortcuts using their own size. Folders, EXE files and favorites shown for an empty query stay visible. Select **Any size** to remove the limit. Small files remain indexed.
 
 Explicit `size:` conditions override the default minimum for the current query. Use `>`, `>=`, `<`, `<=`, `≥`, `≤`, an exact size or an inclusive range. Bare numbers count bytes. KB, MB, GB and TB use powers of 1024. Include a unit on each endpoint and separate them with `~`, `～` or `..`. Use `size:0` to find empty files or `size:any` to include all sizes.
 
@@ -178,7 +181,7 @@ The main menu and its submenus have a thin border and no shadow. Available comma
 <details>
 <summary>Window position, focus and favorites</summary>
 
-- The search bar hides on focus loss. The file list can hide, stay open behind other windows or stay on top. Main search starts centered on the monitor containing the pointer. Popik can remember each layout's last position.
+- The search bar hides on focus loss unless pinned. The file list can hide, stay open behind other windows or stay on top. Main search starts centered on the monitor containing the pointer. Popik can remember each layout's last position.
 - The side panel shows favorites when the query is empty. Files and folders are grouped separately, with optional Windows favorites. Both companion layouts move with the file dialog.
 - Windows scale to the display's DPI. Screenshots use sample files and folders. Companion screenshots show just the Popik portion.
 
@@ -202,14 +205,16 @@ The main menu and its submenus have a thin border and no shadow. Available comma
 | `F2` | Rename the selected item |
 | `Ctrl + Shift + C` | Copy its path |
 | `Ctrl + ,` | Open Settings from search |
-| `Shift + F10` | Open the selected result’s menu. The Menu key also works. |
+| `Ctrl + O` / `Menu` | Open the selected result’s menu. |
+| `Tab` / `Shift + Tab` | Cycle forward or backward when the category bar is visible. |
+| `Ctrl + T` | Toggle the main window’s pin. It turns blue when pinned and resets when you hide the window. |
 | `Alt + Enter` | Show file or folder properties |
 | `Ctrl + G` | Choose an open folder or favorite folder in a supported file dialog |
 | `Esc` | Close the result menu or cancel renaming first. Press again to hide main search or cancel the file dialog from companion search. |
 
 With results visible, use `Ctrl + Home` / `Ctrl + End` to move to the beginning or end of the query. During text composition the input method handles arrow keys.
 
-In **Settings → Actions → Shortcuts**, you can change the keys for toggling search, locating the parent folder, favorites, renaming, copying paths, the folder menu, Settings, properties and the result menu. Click a binding, press the new keys and select **Save**. Press `Esc` to cancel recording. Fixed shortcuts appear below. Only the search toggle is global. Popik temporarily registers the folder menu shortcut in supported file dialogs. This guide shows the defaults.
+In **Settings → Actions → Shortcuts**, you can change the keys for toggling search, locating the parent folder, favorites, renaming, copying paths, the folder menu, Settings, properties, the result menu and pinning. Click a binding, press the new keys and select **Save**. Press `Esc` to cancel recording. Fixed shortcuts appear below. Only the search toggle is global. Popik temporarily registers the folder menu shortcut in supported file dialogs. This guide shows the defaults.
 
 Press `Esc` in the companion search box or the Open or Save As dialog to cancel the dialog. The companion waits for you to release the key. If you switch windows while holding it, the dialog stays open. If the folder menu is open, press `Esc` once to close the menu and again to cancel the dialog.
 
