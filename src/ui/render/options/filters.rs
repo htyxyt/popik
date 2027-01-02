@@ -1,6 +1,6 @@
-//! Two independent lists. Both share the native text editor and settings draft.
+//! Each list scrolls independently and shares the native editor and settings draft.
 use super::*;
-use crate::search::filters::Field;
+use crate::search::filters::{Field, Filters};
 
 pub(super) fn tabs(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     for (filters, title) in [(false, Msg::PriorityTab), (true, Msg::FilterTab)] {
@@ -41,6 +41,7 @@ pub(super) fn editor(ui: &mut View<'_>, field: Field) {
             Msg::ExtensionExample,
         ),
         Field::Keyword => (Msg::KeywordFilter, Msg::KeywordInput, Msg::KeywordExample),
+        Field::Pattern => (Msg::RegexFilter, Msg::RegexInput, Msg::RegexExample),
     };
     ui.row()
         .h(EDIT_Y - HEADER)
@@ -110,90 +111,101 @@ pub(super) fn show(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
         - space * 3
         - d.frame.footer()
         - if d.error.is_some() { 30 } else { 0 };
-    ui.row().w_fill().h(height).gap(space).children(|ui| {
-        for (field, label, hint) in [
-            (Field::Extension, Msg::ExtensionFilter, Msg::ExtensionsHint),
-            (Field::Keyword, Msg::KeywordFilter, Msg::KeywordsHint),
-        ] {
-            let values = options.list(field);
-            ui.column()
+    let regex_height = d.frame.fit(108, 154);
+    let top = height - regex_height - space;
+    ui.row().w_fill().h(top).gap(space).children(|ui| {
+        for field in [Field::Extension, Field::Keyword] {
+            panel(ui, options, ev, field, top);
+        }
+    });
+    gap(ui, space);
+    panel(ui, options, ev, Field::Pattern, regex_height);
+}
+
+fn panel(ui: &mut View<'_>, options: &Filters, ev: &mut Interaction, field: Field, height: i32) {
+    let (label, hint) = match field {
+        Field::Extension => (Msg::ExtensionFilter, Msg::ExtensionsHint),
+        Field::Keyword => (Msg::KeywordFilter, Msg::KeywordsHint),
+        Field::Pattern => (Msg::RegexFilter, Msg::RegexHint),
+    };
+    let inline = field == Field::Pattern;
+    let compact = height < 150;
+    let values = options.list(field);
+    ui.column()
+        .w_fill()
+        .h(height)
+        .p(if compact { 8 } else { 12 })
+        .gap(if compact { 4 } else { 8 })
+        .rounded(style::PANEL_RADIUS)
+        .bg(color(TINT))
+        .children(|ui| {
+            ui.row()
                 .w_fill()
-                .h_fill()
-                .p(12)
+                .h(34)
                 .gap(8)
-                .rounded(style::PANEL_RADIUS)
-                .bg(color(TINT))
+                .items_center()
                 .children(|ui| {
-                    ui.row()
-                        .w_fill()
-                        .h(34)
-                        .gap(8)
-                        .items_center()
-                        .children(|ui| {
-                            style::heading(ui, label.text());
-                            style::meta(ui, values.len());
-                            ui.spacer();
-                            ev.response(
-                                ui.button(Msg::AddFilter.text()).outline().w(82).response(),
-                                Target::FilterEdit(field, None),
-                            );
-                        });
-                    caption(ui, hint.text());
-                    if values.is_empty() {
-                        ui.row()
-                            .w_fill()
-                            .h_fill()
-                            .items_center()
-                            .justify_center()
-                            .rounded(style::RADIUS)
-                            .border(1, color(style::LINE))
-                            .children(|ui| {
-                                ui.text(Msg::FilterEmpty.text()).muted();
-                            });
+                    style::heading(ui, label.text());
+                    style::meta(ui, values.len());
+                    if inline {
+                        caption(ui, hint.text());
                     } else {
-                        ui.scroll().w_fill().h_fill().gap(5).children(|ui| {
-                            for (i, word) in values.iter().enumerate() {
-                                ui.key(word, |ui| {
-                                    ui.row()
-                                        .w_fill()
-                                        .h(42)
-                                        .px(10)
-                                        .gap(4)
-                                        .items_center()
-                                        .rounded(style::RADIUS)
-                                        .bg(color(WHITE))
-                                        .children(|ui| {
-                                            let (_, r) = ui
-                                                .row()
-                                                .w_fill()
-                                                .items_center()
-                                                .children_with_response(|ui| {
-                                                    style::label(ui, word).truncate().w_fill();
-                                                });
-                                            ui.tooltip(&r, word);
-                                            ev.response(r, Target::FilterEdit(field, Some(i)));
-                                            ev.response(
-                                                ui.button(Msg::Edit.text())
-                                                    .small()
-                                                    .ghost()
-                                                    .response(),
-                                                Target::FilterEdit(field, Some(i)),
-                                            );
-                                            ev.response(
-                                                ui.button(Msg::Remove.text())
-                                                    .small()
-                                                    .ghost()
-                                                    .response(),
-                                                Target::FilterRemove(field, i),
-                                            );
-                                        });
+                        ui.spacer();
+                    }
+                    ev.response(
+                        ui.button(Msg::AddFilter.text()).outline().w(82).response(),
+                        Target::FilterEdit(field, None),
+                    );
+                });
+            if !inline && height >= 125 {
+                caption(ui, hint.text());
+            }
+            if values.is_empty() {
+                ui.row()
+                    .w_fill()
+                    .h_fill()
+                    .items_center()
+                    .justify_center()
+                    .rounded(style::RADIUS)
+                    .border(1, color(style::LINE))
+                    .children(|ui| {
+                        ui.text(Msg::FilterEmpty.text()).muted();
+                    });
+            } else {
+                ui.scroll().w_fill().h_fill().gap(5).children(|ui| {
+                    for (i, word) in values.iter().enumerate() {
+                        ui.key(word, |ui| {
+                            ui.row()
+                                .w_fill()
+                                .h(if compact { 30 } else { 42 })
+                                .px(10)
+                                .gap(4)
+                                .items_center()
+                                .rounded(style::RADIUS)
+                                .bg(color(WHITE))
+                                .children(|ui| {
+                                    let (_, r) =
+                                        ui.row().w_fill().items_center().children_with_response(
+                                            |ui| {
+                                                style::label(ui, word).truncate().w_fill();
+                                            },
+                                        );
+                                    ui.tooltip(&r, word);
+                                    ev.response(r, Target::FilterEdit(field, Some(i)));
+                                    ev.response(
+                                        ui.button(Msg::Edit.text()).small().ghost().response(),
+                                        Target::FilterEdit(field, Some(i)),
+                                    );
+                                    ev.response(
+                                        ui.button(Msg::Remove.text()).small().ghost().response(),
+                                        Target::FilterRemove(field, i),
+                                    );
                                 });
-                            }
                         });
                     }
                 });
-        }
-    });
+            }
+        });
 }
 
 fn minimum(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {

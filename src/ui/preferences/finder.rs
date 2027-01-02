@@ -120,6 +120,7 @@ impl Finder {
                     item(Msg::Downloads, filter, Msg::DownloadTypes);
                     item(Msg::ExtensionFilter, filter, Msg::ExtensionsHint);
                     item(Msg::KeywordFilter, filter, Msg::KeywordsHint);
+                    item(Msg::RegexFilter, filter, Msg::RegexHint);
                     item(Msg::Priorities, priority, Msg::PriorityHint);
                     item(Msg::PlusFolder, priority, Msg::Priorities);
                     item(Msg::RuleFile, priority, Msg::Priorities);
@@ -333,6 +334,7 @@ fn lookup_only_navigates() {
         ("最小", Page::Results),
         ("后缀", Page::Results),
         ("关键词", Page::Results),
+        ("正则表达式", Page::Results),
         ("未完成的下载", Page::Results),
         ("显示行为", Page::Behavior),
         ("分类栏", Page::Behavior),

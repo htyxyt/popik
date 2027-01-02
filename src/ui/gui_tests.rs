@@ -34,6 +34,7 @@ const EXTENSIONS: usize = 122;
 const KEYWORDS: usize = 123;
 const PRESETS: usize = 124;
 const FILTER_PAUSED: usize = 125;
+const PATTERNS: usize = 126;
 const ORIGINAL: &str = r"D:\alpha\report.txt";
 thread_local! {
     static ACTIVATION: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
@@ -213,6 +214,13 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         PRESETS => ui(|u| {
             let f = &u.draft().data.filters;
             f.office_locks as isize + 2 * f.downloads as isize
+        }),
+        PATTERNS => ui(|u| {
+            u.draft()
+                .data
+                .filters
+                .list(search::filters::Field::Pattern)
+                .len() as isize
         }),
         FILTER_PAUSED => ui(|u| u.draft().data.filters.paused as isize),
         STARTUP => ui(|u| u.draft().startup as isize),
@@ -1599,6 +1607,7 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "filter-edit",
         "filters-en",
         "compact-filters-en",
+        "regex-edit",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -2041,7 +2050,30 @@ fn search_window() {
                         click(RIGHT - 30, 175);
                         assert_eq!(get(EXTENSIONS), 3);
                         assert_eq!(get(KEYWORDS), 2);
+                        // The full-width panel has its own editor, validation and list.
+                        let regex_add = || click(RIGHT - 53, 500);
+                        regex_add();
+                        let rule = GetDlgItem(h, 2);
+                        for bad in ["[", ".*"] {
+                            SetWindowTextW(rule, wide(bad).as_ptr());
+                            click(RIGHT - 50, OPTIONS_H - 42);
+                            assert_eq!(get(17), 1);
+                            assert_eq!(get(FILTER_EDIT), 1);
+                            assert_eq!(get(PATTERNS), 0);
+                        }
+                        SetWindowTextW(rule, wide(r"(?i)^报告[0-9]+\.pdf$").as_ptr());
+                        assert_eq!(get(17), 0);
+                        snap(62);
+                        click(RIGHT - 50, OPTIONS_H - 42);
+                        assert_eq!(get(PATTERNS), 1);
                         snap(57);
+                        click(LEFT + 50, 548);
+                        assert_eq!(get(FILTER_EDIT), 1);
+                        SetWindowTextW(rule, wide(r"\.log$").as_ptr());
+                        click(RIGHT - 50, OPTIONS_H - 42);
+                        assert_eq!(get(PATTERNS), 1);
+                        click(RIGHT - 45, 548);
+                        assert_eq!(get(PATTERNS), 0);
                         PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
                         wait(|| get(4) == 0 && get(2) == 6);
                     }
@@ -2634,6 +2666,11 @@ fn search_window() {
                     SetWindowTextW(field, wide(text).as_ptr());
                     click(RIGHT - 50, OPTIONS_H - 42);
                 };
+                assert_eq!(get(PATTERNS), 0);
+                click(RIGHT - 53, 500);
+                SetWindowTextW(field, wide(r"(?i)^report[0-9]+\.pdf$").as_ptr());
+                click(RIGHT - 50, OPTIONS_H - 42);
+                assert_eq!(get(PATTERNS), 1);
                 add_filter(565, "*.tmp，.bak, log");
                 assert_eq!(get(EXTENSIONS), 3);
                 add_filter(RIGHT - 53, "副本");
@@ -2955,6 +2992,10 @@ fn search_window() {
             assert_eq!(
                 settings.filters.list(search::filters::Field::Keyword),
                 ["副本"]
+            );
+            assert_eq!(
+                settings.filters.list(search::filters::Field::Pattern),
+                [r"(?i)^report[0-9]+\.pdf$"]
             );
             assert_eq!(settings.commands.0[1].keyword, "terminal");
             let added = settings

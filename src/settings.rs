@@ -229,6 +229,13 @@ fn persisted_settings_and_migration() {
     s.filters
         .put(crate::search::filters::Field::Keyword, None, "草稿")
         .unwrap();
+    s.filters
+        .put(
+            crate::search::filters::Field::Pattern,
+            None,
+            r"^报告\d+\.txt$",
+        )
+        .unwrap();
     s.filters.downloads = true;
     assert!(s.same_index(&legacy));
     s.search_min_bytes = 4096;

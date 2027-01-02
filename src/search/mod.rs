@@ -69,6 +69,7 @@ fn query(entries: &[Entry], q: &Query) -> Vec<Hit> {
 struct Matcher {
     priorities: priority::Compiled,
     filters: filters::Filters,
+    patterns: Vec<regex::Regex>,
     term: String,
     candidates: Vec<usize>,
     category: Category,
@@ -81,6 +82,10 @@ impl Matcher {
     }
     fn set_filters(&mut self, filters: &filters::Filters) {
         if &self.filters != filters {
+            let field = filters::Field::Pattern;
+            if self.filters.list(field) != filters.list(field) {
+                self.patterns = filters.compiled();
+            }
             self.filters.clone_from(filters);
             self.clear();
         }
@@ -187,7 +192,7 @@ impl Matcher {
                 {
                     return;
                 }
-                if filter_names && self.filters.excludes(&e) {
+                if filter_names && self.filters.excludes(&e, &self.patterns) {
                     return;
                 }
                 let dir = e.folder();

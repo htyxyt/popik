@@ -34,6 +34,9 @@ pub(in crate::ui) unsafe fn handle(h: HWND, t: Target) {
                         Invalid::Duplicate => Msg::FilterDuplicate,
                         Invalid::Extension => Msg::ExtensionInvalid,
                         Invalid::Keyword => Msg::KeywordInvalid,
+                        Invalid::Syntax => Msg::RegexSyntax,
+                        Invalid::EmptyMatch => Msg::RegexEmpty,
+                        Invalid::TooLarge => Msg::RegexLarge,
                     }
                     .text()
                 });

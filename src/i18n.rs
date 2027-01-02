@@ -132,6 +132,13 @@ catalog! {
     DownloadTypes => ".crdownload、.part、.download、.aria2", ".crdownload, .part, .download, .aria2";
     ExtensionFilter => "文件后缀", "File extensions";
     KeywordFilter => "文件名关键词", "Filename keywords";
+    RegexFilter => "正则表达式", "Regular expressions";
+    RegexHint => "匹配文件名，区分大小写。用 (?i) 忽略大小写。", "Match filenames. Add (?i) to ignore case.";
+    RegexInput => "每次输入一条表达式。只匹配文件名，默认区分大小写。", "One pattern per rule. Matching is case-sensitive by default.";
+    RegexExample => "例如，(?i)^报告[0-9]+\\.pdf$ 匹配 报告12.PDF，保留 报告草稿.pdf。", "Example: (?i)^report[0-9]+\\.pdf$ matches Report12.PDF but keeps ReportDraft.pdf.";
+    RegexSyntax => "正则表达式无效。请检查括号和转义，不支持环视或反向引用。", "Invalid pattern. Check brackets and escapes. Look-around and backreferences are unsupported.";
+    RegexEmpty => "表达式能匹配空字符串，可能隐藏所有文件。请增加匹配条件。", "This pattern matches empty text and could hide every file. Make it more specific.";
+    RegexLarge => "表达式过于复杂，请缩小重复次数或简化表达式。", "Pattern too complex. Reduce repetitions or simplify it.";
     ExtensionsHint => "只匹配最后一个后缀，如 tmp、bak", "Match the last extension, e.g. tmp or bak";
     KeywordsHint => "文件名包含关键词时隐藏，如“副本”", "Hide names containing a word, e.g. copy";
     NewFilter => "添加过滤规则", "Add filter";

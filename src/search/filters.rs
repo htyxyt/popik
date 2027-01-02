@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub enum Field {
     Extension,
     Keyword,
+    Pattern,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,6 +15,9 @@ pub enum Invalid {
     Extension,
     Keyword,
     Duplicate,
+    Syntax,
+    EmptyMatch,
+    TooLarge,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +28,30 @@ pub struct Filters {
     pub downloads: bool,
     extensions: Vec<String>,
     keywords: Vec<String>,
+    patterns: Vec<String>,
+}
+
+// Limit the expanded program as well as the editor input. Never run a
+// backtracking engine on every candidate in the index.
+fn compile(raw: &str) -> Result<regex::Regex, Invalid> {
+    if raw.trim().is_empty() {
+        return Err(Invalid::Syntax);
+    }
+    if raw.encode_utf16().count() > 1024 {
+        return Err(Invalid::TooLarge);
+    }
+    let pattern = regex::RegexBuilder::new(raw)
+        .size_limit(2 << 20)
+        .dfa_size_limit(256 << 10)
+        .build()
+        .map_err(|err| match err {
+            regex::Error::CompiledTooBig(_) => Invalid::TooLarge,
+            _ => Invalid::Syntax,
+        })?;
+    if pattern.is_match("") {
+        return Err(Invalid::EmptyMatch);
+    }
+    Ok(pattern)
 }
 
 impl Field {
@@ -35,6 +63,10 @@ impl Field {
                 .or_else(|| word.strip_prefix('.'))
                 .unwrap_or(word),
             Self::Keyword => word,
+            Self::Pattern => {
+                compile(raw)?;
+                return Ok(raw.to_owned());
+            }
         };
         if word.is_empty()
             || word
@@ -57,6 +89,7 @@ impl Filters {
         match field {
             Field::Extension => &self.extensions,
             Field::Keyword => &self.keywords,
+            Field::Pattern => &self.patterns,
         }
     }
 
@@ -64,6 +97,7 @@ impl Filters {
         match field {
             Field::Extension => &mut self.extensions,
             Field::Keyword => &mut self.keywords,
+            Field::Pattern => &mut self.patterns,
         }
     }
 
@@ -96,10 +130,10 @@ impl Filters {
             added.push(word);
         }
         if added.is_empty() {
-            return Err(if field == Field::Extension {
-                Invalid::Extension
-            } else {
-                Invalid::Keyword
+            return Err(match field {
+                Field::Extension => Invalid::Extension,
+                Field::Keyword => Invalid::Keyword,
+                Field::Pattern => Invalid::Syntax,
             });
         }
         let start = index.unwrap_or(0);
@@ -109,7 +143,7 @@ impl Filters {
 
     // An empty string in a hand-edited profile must never hide every file.
     pub fn sanitize(&mut self) {
-        for field in [Field::Extension, Field::Keyword] {
+        for field in [Field::Extension, Field::Keyword, Field::Pattern] {
             let list = self.list_mut(field);
             let mut seen = std::collections::HashSet::new();
             list.retain_mut(|value| {
@@ -122,7 +156,14 @@ impl Filters {
         }
     }
 
-    pub(super) fn excludes(&self, entry: &Record<&Block>) -> bool {
+    pub(super) fn compiled(&self) -> Vec<regex::Regex> {
+        self.patterns
+            .iter()
+            .filter_map(|p| compile(p).ok())
+            .collect()
+    }
+
+    pub(super) fn excludes(&self, entry: &Record<&Block>, patterns: &[regex::Regex]) -> bool {
         if self.paused || entry.size().is_none() {
             return false;
         }
@@ -160,6 +201,7 @@ impl Filters {
         self.keywords
             .iter()
             .any(|word| entry.contains_literal(word))
+            || patterns.iter().any(|p| p.is_match(name))
     }
 
     pub(super) fn active(&self) -> bool {
@@ -167,7 +209,8 @@ impl Filters {
             && (self.office_locks
                 || self.downloads
                 || !self.extensions.is_empty()
-                || !self.keywords.is_empty())
+                || !self.keywords.is_empty()
+                || !self.patterns.is_empty())
     }
 }
 
@@ -202,6 +245,52 @@ mod tests {
         restored.sanitize();
         assert_eq!(restored.extensions, ["t"]);
         assert_eq!(restored.keywords, ["备份"]);
+    }
+
+    #[test]
+    fn regex_uses_original_leaf_spelling_and_invalid_edits_do_not_replace_rules() {
+        let mut f = Filters::default();
+        let pat = r"^实验\d{2}\.(pdf|txt)$";
+        f.put(Field::Pattern, None, pat).unwrap();
+        for bad in [" ", "[", "(?=abc)", r"(.)\1", ".*", "x?", "a{9999999}"] {
+            assert!(f.put(Field::Pattern, Some(0), bad).is_err());
+            assert_eq!(f.patterns, [pat]);
+        }
+        assert_eq!(f.put(Field::Pattern, None, pat), Err(Invalid::Duplicate));
+        let entries: Vec<_> = [
+            r"D:\实验01.pdf",
+            r"D:\实验02.PDF",
+            r"D:\实验03.txt",
+            r"D:\实验04.txt\实验.pdf",
+            r"D:\实验05.pdf",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| Entry::new(name.into(), i == 4, 0, 4096))
+        .collect();
+        for attached in [false, true] {
+            let mut m = Matcher::default();
+            let q = Query {
+                term: "实验".into(),
+                attached,
+                ..Default::default()
+            };
+            let mut rules = f.clone();
+            m.set_filters(&rules);
+            assert_eq!(m.run(&entries, &q).len(), 3);
+            rules
+                .put(Field::Pattern, Some(0), &format!("(?i){pat}"))
+                .unwrap();
+            m.set_filters(&rules);
+            assert_eq!(m.run(&entries, &q).len(), 2);
+            rules.remove(Field::Pattern, 0);
+            rules.put(Field::Keyword, None, ".p[f]").unwrap();
+            m.set_filters(&rules);
+            assert_eq!(m.run(&entries, &q).len(), 5);
+        }
+        f.patterns.extend(["[".into(), ".*".into(), pat.into()]);
+        f.sanitize();
+        assert_eq!(f.patterns, [pat]);
     }
 
     #[test]
