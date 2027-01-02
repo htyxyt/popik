@@ -129,7 +129,7 @@ Search includes the full filename and extension. Spaces mean AND. Filter keyword
 | `type:image 实验` | Images with 实验 in the name |
 | `dir:lab`, `file:report`, `app:code` | Folders, files or applications |
 
-Use **Settings → Search results → Minimum file size** to hide small files in main and companion searches. New profiles default to **3 KiB**. Existing settings are preserved. The filter applies to files and shortcuts using their own size. Folders, EXE files and favorites shown for an empty query stay visible. Select **Any size** to remove the limit. Small files remain indexed.
+Use **Settings → Search results → Filters → Minimum file size** to hide small files in main and companion searches. In v0.8.2 the size setting is directly under Search results. The new tabs and custom filters are available in the subsequent preview. New profiles default to **3 KiB**. Existing settings are preserved. The filter applies to files and shortcuts using their own size. Folders, EXE files and favorites shown for an empty query stay visible. Select **Any size** to remove the limit. Small files remain indexed.
 
 Explicit `size:` conditions override the default minimum for the current query. Use `>`, `>=`, `<`, `<=`, `≥`, `≤`, an exact size or an inclusive range. Bare numbers count bytes. KB, MB, GB and TB use powers of 1024. Include a unit on each endpoint and separate them with `~`, `～` or `..`. Use `size:0` to find empty files or `size:any` to include all sizes.
 
@@ -278,13 +278,14 @@ cargo test --release --locked --bin popik snapshot_and_typing -- --ignored --noc
 
 ## Search scope and ranking
 
-Choose folders to include or exclude in **Settings → File index**. Adjust the file size filter and path priorities in **Settings → Search results**.
+Choose folders to include or exclude in **Settings → File index**. Adjust filters and path priorities in **Settings → Search results**.
 
 | Option | Effect |
 | --- | --- |
 | Included | Toggle drives and common folders separately. Turning off a drive still allows separately enabled folders and custom roots on that drive. |
 | Excluded | Skip a folder and all descendants. Saving a scope change rebuilds the index. |
-| Path priorities | Set files or folders to High, Normal, Low or Hide. Drag a rule to a group or press Esc to cancel the drag. Use ↑ ↓ to select, ← → to change priority and Delete to remove a rule. Reset rules restores defaults. Changes apply on save and hidden items remain indexed. |
+| Filters | Hide files by size, final extension or text in the filename. Add several extensions at once with `tmp, .bak, *.log`. Office lock files and incomplete downloads have separate switches. Turn off Enable filters and save to pause this page’s rules. |
+| Priority | Set files or folders to High, Normal, Low or Hide. Drag a rule to a group or press Esc to cancel the drag. Use ↑ ↓ to select, ← → to change priority and Delete to remove a rule. Reset rules restores defaults. Changes apply on save and hidden items remain indexed. |
 
 In **Included**, choose an update mode for each folder. For **Interval**, enter a whole number and choose minutes, hours or days. Intervals range from 1 minute to 7 days. For **Daily**, enter a 24-hour time or use the plus and minus buttons to adjust it in 15-minute steps. Saving schedule changes alone does not rebuild the index.
 
@@ -299,7 +300,9 @@ Windows, program folders, ProgramData, AppData, Windows.old and ordinary names s
 
 ![Per-folder update schedules](assets/screenshots/index-en.png)
 
-![Minimum file size and path priorities](assets/screenshots/priorities-en.png)
+![Path priorities](assets/screenshots/priorities-en.png)
+
+![Filters for size, extensions and filename keywords](assets/screenshots/filters-en.png)
 
 - Automatic updates use local change notifications where supported. For removable drives, use manual updates and wait for active scans to finish before ejecting.
 - Startup restores a valid snapshot. Hiding search releases drawing resources and keeps the index available. Normal checks and saves allow searches. Background updates coalesce while you type. If a selection disappears, Popik asks you to select again.
