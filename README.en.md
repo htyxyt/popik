@@ -284,7 +284,7 @@ Choose folders to include or exclude in **Settings → File index**. Adjust filt
 | --- | --- |
 | Included | Toggle drives and common folders separately. Turning off a drive still allows separately enabled folders and custom roots on that drive. |
 | Excluded | Skip a folder and all descendants. Saving a scope change rebuilds the index. |
-| Filters | Hide files by size, final extension or text in the filename. Add several extensions at once with `tmp, .bak, *.log`. Office lock files and incomplete downloads have separate switches. Turn off Enable filters and save to pause this page’s rules. |
+| Filters | Hide files by size, final extension, literal text or a regular expression. Patterns only match filenames. Use `(?i)` to ignore case. Add several extensions at once with `tmp, .bak, *.log`. Office lock files and incomplete downloads have separate switches. Turn off Enable filters and save to pause this page’s rules. |
 | Priority | Set files or folders to High, Normal, Low or Hide. Drag a rule to a group or press Esc to cancel the drag. Use ↑ ↓ to select, ← → to change priority and Delete to remove a rule. Reset rules restores defaults. Changes apply on save and hidden items remain indexed. |
 
 In **Included**, choose an update mode for each folder. For **Interval**, enter a whole number and choose minutes, hours or days. Intervals range from 1 minute to 7 days. For **Daily**, enter a 24-hour time or use the plus and minus buttons to adjust it in 15-minute steps. Saving schedule changes alone does not rebuild the index.
@@ -302,7 +302,7 @@ Windows, program folders, ProgramData, AppData, Windows.old and ordinary names s
 
 ![Path priorities](assets/screenshots/priorities-en.png)
 
-![Filters for size, extensions and filename keywords](assets/screenshots/filters-en.png)
+![Filters for size, extensions, keywords and regular expressions](assets/screenshots/filters-en.png)
 
 - Automatic updates use local change notifications where supported. For removable drives, use manual updates and wait for active scans to finish before ejecting.
 - Startup restores a valid snapshot. Hiding search releases drawing resources and keeps the index available. Normal checks and saves allow searches. Background updates coalesce while you type. If a selection disappears, Popik asks you to select again.
