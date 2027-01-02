@@ -93,6 +93,7 @@ pub struct Settings {
     pub excluded: Vec<PathBuf>,
     // Query preference only. Keep snapshots and watchers independent of it.
     pub search_min_bytes: u64,
+    pub filters: crate::search::filters::Filters,
     pub hide_categories: bool,
     pub allow_fullscreen: bool,
     pub priorities: crate::search::priority::Rules,
@@ -152,6 +153,7 @@ impl Settings {
                 && s.jump_exceptions.iter().all(|p| Self::executable(p))
                 && s.favorites.iter().all(|f| f.path.is_absolute())
             {
+                s.filters.sanitize();
                 s.schedules.retain(|(p, plan)| {
                     p.is_absolute()
                         && matches!(
@@ -219,6 +221,15 @@ fn persisted_settings_and_migration() {
     s.jump_exceptions.push(r"D:\工具\Editor.exe".into());
     assert!(s.excepts(Path::new("d:/工具/EDITOR.EXE")));
     assert!(!s.excepts(Path::new("d:/其他/Editor.exe")));
+    assert!(s.same_index(&legacy));
+    assert_eq!(legacy.filters, Default::default());
+    s.filters
+        .put(crate::search::filters::Field::Extension, None, ".tmp, bak")
+        .unwrap();
+    s.filters
+        .put(crate::search::filters::Field::Keyword, None, "草稿")
+        .unwrap();
+    s.filters.downloads = true;
     assert!(s.same_index(&legacy));
     s.search_min_bytes = 4096;
     assert_eq!(legacy.language, crate::i18n::Language::ZhCn);

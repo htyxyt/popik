@@ -666,25 +666,26 @@ unsafe fn close_prefs(h: HWND, save: bool) {
         if let Some(d) = u.preferences.take()
             && save
         {
-            let aliases = d.data.language != u.shared.read().unwrap().language
-                || d.data.commands != u.shared.read().unwrap().commands;
-            let sources_changed = d.data.managers != u.shared.read().unwrap().managers;
+            let saved = u.shared.read().unwrap().clone();
+            let aliases = d.data.language != saved.language || d.data.commands != saved.commands;
+            let sources_changed = d.data.managers != saved.managers;
             if sources_changed && u.dock.is_none() {
                 u.nearby = None;
                 u.query.nearby = None;
             }
             let filter_changed = sources_changed
-                || d.data.search_min_bytes != u.shared.read().unwrap().search_min_bytes
-                || d.data.hide_categories != u.shared.read().unwrap().hide_categories
-                || d.data.priorities != u.shared.read().unwrap().priorities;
-            let reschedule = d.data.schedules != u.shared.read().unwrap().schedules;
-            let refresh = !d.data.same_index(&u.shared.read().unwrap());
+                || d.data.filters != saved.filters
+                || d.data.search_min_bytes != saved.search_min_bytes
+                || d.data.hide_categories != saved.hide_categories
+                || d.data.priorities != saved.priorities;
+            let reschedule = d.data.schedules != saved.schedules;
+            let refresh = !d.data.same_index(&saved);
             let m = if u.dock.is_some() {
                 d.data.companion.mode
             } else {
                 d.data.mode
             };
-            if d.data.file_window != u.shared.read().unwrap().file_window {
+            if d.data.file_window != saved.file_window {
                 u.file_window = d.data.file_window;
             }
             *u.shared.write().unwrap() = Arc::new(d.data);
@@ -915,7 +916,10 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
                     .send(search::Request::Check(d.index_path(i).to_owned()));
             }
         }),
-        Target::Minimum(n) => ui(|u| u.draft().data.search_min_bytes = n),
+        Target::FilterEdit(..) => preferences::filters::handle(h, t),
+        Target::Back | Target::Confirm if ui(|u| u.draft().filter_editor.is_some()) => {
+            preferences::filters::handle(h, t)
+        }
         Target::Language(_) => {
             ui(|u| u.draft().action(t));
             SetWindowTextW(h, wide_msg!(PrefsTitle));
@@ -923,6 +927,12 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
         Target::Reindex => rebuild_index(),
         Target::Sample(folders) => preferences::sample(h, folders),
         Target::ListFocus(_)
+        | Target::FilterTab(_)
+        | Target::EnableFilters
+        | Target::OfficeLocks
+        | Target::Downloads
+        | Target::FilterRemove(..)
+        | Target::Minimum(_)
         | Target::Level(..)
         | Target::DropCommand(..)
         | Target::Shift(..)
@@ -1098,7 +1108,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
             && ui(|u| {
                 let d = u.preferences.as_ref().unwrap();
                 d.recording.is_none()
-                    && d.form.is_none()
+                    && !d.editing()
                     && d.finder.is_none()
                     && u.widgets.select_open.is_none()
                     && (u.widgets.navigating || u.widgets.schedule_edit.is_none())
@@ -1189,10 +1199,10 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                 ui(|u| u.widgets.end_navigation());
             }
         }
-        if ui(|u| u.draft().form.is_some()) {
+        if ui(|u| u.draft().editing()) {
             match k {
-                VK_ESCAPE => preferences::form(h, Target::Back),
-                VK_RETURN => preferences::form(h, Target::Confirm),
+                VK_ESCAPE => dispatch(h, Target::Back, false),
+                VK_RETURN => dispatch(h, Target::Confirm, false),
                 _ => return false,
             }
             return true;
@@ -1234,6 +1244,11 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
                 }
                 VK_INSERT if ui(|u| u.draft().page == Page::Commands) => {
                     preferences::form(h, Target::Add)
+                }
+                VK_INSERT | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_SPACE | VK_DELETE
+                    if ui(|u| u.draft().filtering()) =>
+                {
+                    return false;
                 }
                 VK_INSERT if ui(|u| u.draft().page.collection()) => preferences::add(h, false),
                 VK_LEFT | VK_RIGHT | VK_TAB | VK_SPACE | VK_UP | VK_DOWN | VK_DELETE => ui(|u| {
@@ -1538,14 +1553,16 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             SetBkColor(w as HDC, native_color(render::WHITE));
             return GetStockObject(WHITE_BRUSH) as isize;
         }
-        WM_COMMAND
-            if (w >> 16) as u32 == EN_CHANGE
-                && ui(|u| {
-                    l as HWND == u.keyword
-                        && u.preferences.as_ref().is_some_and(|d| d.finder.is_some())
-                }) =>
-        {
-            preferences::finder::update(h, l as HWND);
+        WM_COMMAND if (w >> 16) as u32 == EN_CHANGE && l as HWND == ui(|u| u.keyword) => {
+            if ui(|u| u.preferences.as_ref().is_some_and(|d| d.finder.is_some())) {
+                preferences::finder::update(h, l as HWND);
+            } else if ui(|u| {
+                u.preferences
+                    .as_mut()
+                    .is_some_and(|d| d.filter_editor.is_some() && d.error.take().is_some())
+            }) {
+                InvalidateRect(h, null_mut(), 0);
+            }
         }
         WM_COMMAND if (w >> 16) as u32 == EN_CHANGE && l as HWND == ui(|u| u.edit) => {
             let mut buf = [0u16; 512];

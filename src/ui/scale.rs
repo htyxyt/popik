@@ -130,7 +130,7 @@ pub(super) unsafe fn controls() {
             u.renaming.as_ref().map(|_| {
                 u.layout.top + u.row(u.selected).saturating_sub(u.offset) as i32 * u.layout.row
             }),
-            u.preferences.as_ref().is_some_and(|d| d.form.is_some()),
+            u.preferences.as_ref().is_some_and(Draft::editing),
             u.preferences.as_ref().is_some_and(|d| d.finder.is_some()),
         )
     });

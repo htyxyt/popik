@@ -4,6 +4,7 @@ mod cache;
 mod category;
 pub use category::Category;
 mod column_sort;
+pub(crate) mod filters;
 use column_sort::sort_rows;
 #[cfg(test)]
 mod fixtures;
@@ -67,6 +68,7 @@ fn query(entries: &[Entry], q: &Query) -> Vec<Hit> {
 #[derive(Default)]
 struct Matcher {
     priorities: priority::Compiled,
+    filters: filters::Filters,
     term: String,
     candidates: Vec<usize>,
     category: Category,
@@ -76,6 +78,12 @@ impl Matcher {
     fn clear(&mut self) {
         self.term.clear();
         self.candidates = Vec::new();
+    }
+    fn set_filters(&mut self, filters: &filters::Filters) {
+        if &self.filters != filters {
+            self.filters.clone_from(filters);
+            self.clear();
+        }
     }
     fn configure(&mut self, rules: &priority::Rules) {
         if self.priorities.update(rules) {
@@ -129,7 +137,8 @@ impl Matcher {
         let boost = !q.attached && q.sort.is_none() && plain;
         // Scans and cached candidates both visit rows in snapshot order.
         // Within a (rank, length) group that is already the final tie order.
-        let min_bytes = if q.min_bytes != 0 && expr.has_size() {
+        let filter_names = self.filters.active();
+        let min_bytes = if self.filters.paused || q.min_bytes != 0 && expr.has_size() {
             0
         } else {
             q.min_bytes
@@ -176,6 +185,9 @@ impl Matcher {
                     && e.size().is_some_and(|n| n < min_bytes)
                     && !e.lower().ends_with(".exe")
                 {
+                    return;
+                }
+                if filter_names && self.filters.excludes(&e) {
                     return;
                 }
                 let dir = e.folder();
@@ -674,7 +686,9 @@ fn start_with_cache(
                 // A restored index remains searchable during ordinary checks.
                 let building = busy && index.state == CacheState::Building;
                 let hits = if dirty && !building {
-                    matcher.configure(&shared.read().unwrap().priorities);
+                    let settings = shared.read().unwrap().clone();
+                    matcher.configure(&settings.priorities);
+                    matcher.set_filters(&settings.filters);
                     let Some(ids) = matcher.rank(&entries, &current, &cancelled) else {
                         continue;
                     };

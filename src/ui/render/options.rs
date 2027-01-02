@@ -1,4 +1,5 @@
 mod about;
+mod filters;
 mod lists;
 mod priorities;
 pub(super) mod window;
@@ -115,12 +116,17 @@ pub(super) fn settings(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interactio
                     header(ui, u, d, ev);
                     if let Some(finder) = &d.finder {
                         ui.key("find", |ui| find(ui, d.frame, finder, ev));
+                    } else if let Some((field, _)) = d.filter_editor {
+                        filters::editor(ui, field);
                     } else if let Some(form) = &d.form {
                         command(ui, d.frame, form, ev);
                     } else {
                         ui.key(d.page as u8, |ui| match d.page {
                             Page::About => about::show(ui, u, d, ev),
                             Page::Menu => super::menu_editor::show(ui, d, ev),
+                            Page::Results if d.filter_tab => {
+                                ui.key("filters", |ui| filters::show(ui, d, ev));
+                            }
                             Page::Results => priorities::show(ui, d, ev),
                             Page::Layout => appearance(ui, d, ev),
                             Page::Behavior => behavior(ui, d, ev),
@@ -162,6 +168,17 @@ fn header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                         ui.text(Msg::FindSettings.text())
                             .text_size(style::TITLE)
                             .font_bold();
+                    } else if let Some((_, index)) = d.filter_editor {
+                        ui.text(
+                            if index.is_some() {
+                                Msg::Edit
+                            } else {
+                                Msg::NewFilter
+                            }
+                            .text(),
+                        )
+                        .text_size(style::TITLE)
+                        .font_bold();
                     } else if let Some(form) = &d.form {
                         ui.text(
                             if form.index.is_none() {
@@ -185,7 +202,7 @@ fn header(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                         });
                     }
                 });
-            let (close, target) = if d.finder.is_some() || d.form.is_some() {
+            let (close, target) = if d.finder.is_some() || d.editing() {
                 (Msg::Back, Target::Back)
             } else {
                 (Msg::Cancel, Target::Cancel)
@@ -237,7 +254,7 @@ fn sidebar(
                         .icon(Icon::Search)
                         .outline()
                         .w_fill()
-                        .disabled(d.form.is_some() || d.finder.is_some())
+                        .disabled(d.editing() || d.finder.is_some())
                         .response();
                     ev.response(r, Target::FindSettings);
                 });
@@ -286,7 +303,7 @@ fn sidebar(
                     .items_center()
                     .bg(style::fill(on, TINT))
                     .hover(|s| s.bg(style::hover(on)))
-                    .disabled(d.form.is_some())
+                    .disabled(d.editing())
                     .children_with_response(|ui| {
                         ui.icon(icon).size(18).text_color(ink);
                         {
@@ -326,7 +343,7 @@ fn sidebar(
                     ui.row()
                         .w_fill()
                         .items_center()
-                        .disabled(d.form.is_some() || d.finder.is_some())
+                        .disabled(d.editing() || d.finder.is_some())
                         .children(|ui| {
                             let r = ui
                                 .select(&mut lang, &values)
@@ -390,8 +407,8 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
         .gap(10)
         .items_center()
         .children(|ui| {
-            if d.finder.is_some() || d.form.is_some() {
-                if d.form.is_some() {
+            if d.finder.is_some() || d.editing() {
+                if d.editing() {
                     caption(ui, Msg::ConfirmTip.text());
                 } else {
                     ui.spacer();
@@ -403,7 +420,7 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                         .response(),
                     Target::Back,
                 );
-                if d.form.is_some() {
+                if d.editing() {
                     ev.response(
                         ui.button(Msg::Confirm.text())
                             .primary()
@@ -414,7 +431,7 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 }
                 return;
             }
-            if d.page.collection() {
+            if d.page.collection() && !d.filtering() {
                 let add = match d.page {
                     Page::Exceptions => Msg::ChooseExe,
                     Page::Commands => Msg::PlusCommand,
@@ -434,13 +451,13 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
             if d.page == Page::Exceptions {
                 aim(ui, ev);
             }
-            if d.page == Page::Results {
+            if d.page == Page::Results && !d.filter_tab {
                 ev.response(
                     ui.button(Msg::RuleFile.text()).outline().w(108).response(),
                     Target::RuleFile,
                 );
             }
-            if matches!(d.page, Page::Keys | Page::Menu | Page::Results) {
+            if matches!(d.page, Page::Keys | Page::Menu | Page::Results) && !d.filtering() {
                 ev.response(
                     ui.button(
                         if d.page == Page::Results {
@@ -460,6 +477,15 @@ fn footer(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 Page::Layout => caption(ui, Msg::WindowKeys.text()),
                 Page::Behavior => caption(ui, Msg::SelectKeys.text()),
                 Page::Menu => caption(ui, Msg::MenuKeys.text()),
+                Page::Results if d.filter_tab => caption(
+                    ui,
+                    if d.data.filters.paused {
+                        Msg::FiltersOff
+                    } else {
+                        Msg::FilterScope
+                    }
+                    .text(),
+                ),
                 Page::Results => caption(ui, Msg::PriorityKeys.text()),
                 Page::About => about::version(ui),
                 _ => {

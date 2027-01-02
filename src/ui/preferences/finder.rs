@@ -19,6 +19,7 @@ enum Location {
     Page,
     Row(usize),
     Excluded(bool),
+    FilterTab(bool),
     FavoriteFiles(bool),
     Companion,
     Main,
@@ -111,13 +112,20 @@ impl Finder {
                     }
                 }
                 Page::Results => {
-                    item(Msg::SearchMinimum, Location::Page, Msg::MinimumHint);
-                    item(Msg::Priorities, Location::Page, Msg::PriorityHint);
-                    item(Msg::PlusFolder, Location::Page, Msg::Priorities);
-                    item(Msg::RuleFile, Location::Page, Msg::Priorities);
-                    item(Msg::RestoreRules, Location::Page, Msg::Priorities);
+                    let filter = Location::FilterTab(true);
+                    let priority = Location::FilterTab(false);
+                    item(Msg::FilterTab, filter, Msg::EnableFilters);
+                    item(Msg::SearchMinimum, filter, Msg::MinimumHint);
+                    item(Msg::OfficeLocks, filter, Msg::OfficeLocksHint);
+                    item(Msg::Downloads, filter, Msg::DownloadTypes);
+                    item(Msg::ExtensionFilter, filter, Msg::ExtensionsHint);
+                    item(Msg::KeywordFilter, filter, Msg::KeywordsHint);
+                    item(Msg::Priorities, priority, Msg::PriorityHint);
+                    item(Msg::PlusFolder, priority, Msg::Priorities);
+                    item(Msg::RuleFile, priority, Msg::Priorities);
+                    item(Msg::RestoreRules, priority, Msg::Priorities);
                     for level in crate::search::priority::Level::ALL {
-                        add(p, level.label(), Location::Page, Msg::Priorities.text());
+                        add(p, level.label(), priority, Msg::Priorities.text());
                     }
                 }
                 Page::Folders => {
@@ -199,6 +207,7 @@ impl Destination {
         d.action(Target::Tab(self.page));
         // Navigating must never toggle, record, or execute a setting.
         match self.target {
+            Location::FilterTab(f) => d.action(Target::FilterTab(f)),
             Location::Excluded(ex) => d.action(Target::Excluded(ex)),
             Location::FavoriteFiles(files) => d.action(Target::FavoriteFiles(files)),
             Location::Main => d.companion = false,
@@ -226,7 +235,7 @@ pub(in crate::ui) unsafe fn update(h: HWND, field: HWND) {
     InvalidateRect(h, null_mut(), 0);
 }
 
-// The shared EDIT is idle outside the command form. Release all Ui borrows
+// The finder and both editors share one EDIT. Release all Ui borrows
 // before changing its text or focus, since both can send synchronous messages.
 pub(in crate::ui) unsafe fn handle(h: HWND, t: Target) {
     let field = ui(|u| u.keyword);
@@ -322,12 +331,18 @@ fn lookup_only_navigates() {
         (env!("CARGO_PKG_VERSION"), Page::About),
         ("Windows x64", Page::About),
         ("最小", Page::Results),
+        ("后缀", Page::Results),
+        ("关键词", Page::Results),
+        ("未完成的下载", Page::Results),
         ("显示行为", Page::Behavior),
         ("分类栏", Page::Behavior),
         ("路径优先级", Page::Results),
     ] {
         Finder::search(query, &before.keys).hits[0].open(&mut d);
         assert_eq!(d.page, page, "{query}");
+        if page == Page::Results {
+            assert_eq!(d.filtering(), query != "路径优先级");
+        }
         if query == "分类栏" {
             assert_eq!(d.focus, CATEGORY_OPTION);
         }

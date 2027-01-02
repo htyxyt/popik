@@ -3,6 +3,7 @@ use crate::search::priority::Level;
 use crate::settings::Settings;
 use std::{cell::OnceCell, path::PathBuf};
 mod command;
+pub(super) mod filters;
 pub(super) use command::{form, from_result, program};
 
 const PREVIEW: &str = env!("POPIK_PREVIEW_LABEL");
@@ -60,6 +61,8 @@ pub(super) struct Draft {
     pub initial_startup: bool,
     // Presentation order only. Keep the stored rules untouched when navigating.
     pub priority_order: Vec<usize>,
+    pub filter_tab: bool,
+    pub filter_editor: Option<(crate::search::filters::Field, Option<usize>)>,
     pub frame: SettingsFrame,
     pub sample: Vec<settings::MenuCommand>,
     pub sample_type: Option<String>,
@@ -82,6 +85,13 @@ pub(super) struct Draft {
 pub(super) mod finder;
 
 impl Draft {
+    pub fn filtering(&self) -> bool {
+        self.page == Page::Results && self.filter_tab
+    }
+    pub fn editing(&self) -> bool {
+        self.form.is_some() || self.filter_editor.is_some()
+    }
+
     pub fn status(&self, shared: &settings::Shared) -> &Status {
         self.display.status.get_or_init(|| {
             let saved = shared.read().unwrap();
@@ -110,7 +120,8 @@ impl Draft {
                     || data.remember_position != saved.remember_position
             }
             Page::Results => {
-                data.search_min_bytes != saved.search_min_bytes
+                data.filters != saved.filters
+                    || data.search_min_bytes != saved.search_min_bytes
                     || data.priorities != saved.priorities
             }
             Page::Folders => !data.same_index(saved) || data.schedules != saved.schedules,
@@ -372,6 +383,12 @@ impl Draft {
                 self.excluding = excluding;
                 self.focus = 0;
             }
+            Target::FilterTab(filters) => self.filter_tab = filters,
+            Target::EnableFilters => self.data.filters.paused = !self.data.filters.paused,
+            Target::OfficeLocks => self.data.filters.office_locks = !self.data.filters.office_locks,
+            Target::Downloads => self.data.filters.downloads = !self.data.filters.downloads,
+            Target::FilterRemove(field, i) => self.data.filters.remove(field, i),
+            Target::Minimum(n) => self.data.search_min_bytes = n,
             Target::Level(i, level) if self.page == Page::Results => {
                 if let Some(&index) = self.priority_order.get(i) {
                     self.data.priorities.0[index].level = level;

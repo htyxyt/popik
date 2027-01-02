@@ -78,7 +78,7 @@ pub(super) fn command(
 pub(super) fn heading(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
     match d.page {
         Page::Folders => index_status(ui, u, ev),
-        Page::Results => minimum(ui, d, ev),
+        Page::Results => filters::tabs(ui, d, ev),
         Page::Favorites => {
             for (files, msg) in [(false, Msg::Folders), (true, Msg::Files)] {
                 let count = d
@@ -624,23 +624,4 @@ fn scope_tabs(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                 );
             }
         });
-}
-
-fn minimum(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
-    section(ui, Msg::SearchMinimum, Msg::MinimumHint);
-    let mut min = d.data.search_min_bytes;
-    let mut opts = [
-        0, 1, 512, 1024, 2048, 3072, 4096, 10240, 32768, 102400, 512000, 1048576,
-    ]
-    .map(|n| (n, crate::ui::preferences::minimum_label(n)))
-    .to_vec();
-    if !opts.iter().any(|(n, _)| *n == min) {
-        opts.push((min, d.minimum_label()));
-    }
-    let r = ui
-        .select(&mut min, &opts)
-        .aria_label(Msg::SearchMinimum.text())
-        .w(148)
-        .response();
-    ev.select(ui, r, Target::Minimum(min));
 }

@@ -28,6 +28,12 @@ const PINNED: usize = 116;
 const TOGGLE_PIN: usize = 117;
 const ALLOW_FULLSCREEN: usize = 118;
 const STARTUP: usize = 119;
+const FILTER_TAB: usize = 120;
+const FILTER_EDIT: usize = 121;
+const EXTENSIONS: usize = 122;
+const KEYWORDS: usize = 123;
+const PRESETS: usize = 124;
+const FILTER_PAUSED: usize = 125;
 const ORIGINAL: &str = r"D:\alpha\report.txt";
 thread_local! {
     static ACTIVATION: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
@@ -188,6 +194,27 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         PINNED => ui(|u| u.pinned() as isize),
         TOGGLE_PIN => key(h, VK_T, MOD_CONTROL) as isize,
         ALLOW_FULLSCREEN => ui(|u| u.draft().data.allow_fullscreen as isize),
+        FILTER_TAB => ui(|u| u.draft().filtering() as isize),
+        FILTER_EDIT => ui(|u| u.draft().filter_editor.is_some() as isize),
+        EXTENSIONS => ui(|u| {
+            u.draft()
+                .data
+                .filters
+                .list(search::filters::Field::Extension)
+                .len() as isize
+        }),
+        KEYWORDS => ui(|u| {
+            u.draft()
+                .data
+                .filters
+                .list(search::filters::Field::Keyword)
+                .len() as isize
+        }),
+        PRESETS => ui(|u| {
+            let f = &u.draft().data.filters;
+            f.office_locks as isize + 2 * f.downloads as isize
+        }),
+        FILTER_PAUSED => ui(|u| u.draft().data.filters.paused as isize),
         STARTUP => ui(|u| u.draft().startup as isize),
         CATEGORY_ROWS => ui(|u| u.layout.category_rows as isize),
         CATEGORY => ui(|u| u.query.category as isize),
@@ -389,10 +416,10 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
                 u.config = config;
                 let still_saved = **u.shared.read().unwrap() == *saved;
                 (still_saved
-                    && u.preferences
-                        .as_ref()
-                        .is_some_and(|d| d.error.is_some() && d.data.mode != saved.mode))
-                    as isize
+                    && u.preferences.as_ref().is_some_and(|d| {
+                        d.error.is_some()
+                            && (d.data.mode != saved.mode || d.data.filters != saved.filters)
+                    })) as isize
             })
         }
         72 => ui(|u| u.draft().page as isize),
@@ -1567,6 +1594,11 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "window-options-en",
         "compact-window-options",
         "quick-pinned",
+        "filters",
+        "compact-filters",
+        "filter-edit",
+        "filters-en",
+        "compact-filters-en",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -1967,6 +1999,62 @@ fn search_window() {
                 click(RIGHT - 32, 594);
                 click(RIGHT - 44, OPTIONS_H - 42);
                 wait(|| get(CATEGORY_ROWS) == 1 && get(8) == 0 && get(2) == 6);
+                // Keep the same live query through cancel, save, pause and removal.
+                let open_filters = || {
+                    SendMessageW(h, PREFS, 0, 0);
+                    click(65, Page::Results.y() + 15);
+                    click(LEFT + 160, HEADER / 2);
+                    assert_eq!(get(FILTER_TAB), 1);
+                };
+                let save_filters = |count| {
+                    click(RIGHT - 44, OPTIONS_H - 42);
+                    wait(|| get(4) == 0 && get(8) == 0 && get(2) == count);
+                };
+                for save in [false, true] {
+                    open_filters();
+                    assert_eq!(get(EXTENSIONS), 0);
+                    click(565, 253);
+                    assert_eq!(get(FILTER_EDIT), 1);
+                    SetWindowTextW(GetDlgItem(h, 2), w!("docx"));
+                    click(RIGHT - 50, OPTIONS_H - 42);
+                    assert_eq!(get(EXTENSIONS), 1);
+                    if save {
+                        assert_eq!(get(75), 1, "failed save must keep filters in the draft");
+                        assert_eq!(get(EXTENSIONS), 1);
+                        assert_eq!(get(2), 6);
+                        save_filters(5);
+                    } else {
+                        // Show only changes on this page in the guide.
+                        SendMessageW(h, INSPECT, 48, 3072);
+                        click(LEFT + 50, 323);
+                        SetWindowTextW(GetDlgItem(h, 2), w!("tmp, bak, log"));
+                        click(RIGHT - 50, OPTIONS_H - 42);
+                        for word in ["副本", "旧版"] {
+                            click(RIGHT - 53, 253);
+                            SetWindowTextW(GetDlgItem(h, 2), wide(word).as_ptr());
+                            if word == "旧版" {
+                                snap(59);
+                            }
+                            click(RIGHT - 50, OPTIONS_H - 42);
+                        }
+                        click(587, 175);
+                        click(RIGHT - 30, 175);
+                        assert_eq!(get(EXTENSIONS), 3);
+                        assert_eq!(get(KEYWORDS), 2);
+                        snap(57);
+                        PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                        wait(|| get(4) == 0 && get(2) == 6);
+                    }
+                }
+                open_filters();
+                click(RIGHT - CLOSE_SPACE - 18, HEADER / 2);
+                save_filters(6);
+                open_filters();
+                assert_eq!(get(EXTENSIONS), 1);
+                click(RIGHT - CLOSE_SPACE - 18, HEADER / 2);
+                click(575, 323);
+                assert_eq!(get(EXTENSIONS), 0);
+                save_filters(6);
                 get(96);
                 PostMessageW(edit, WM_KEYDOWN, VK_APPS as usize, 1);
                 wait(|| in_menu(h));
@@ -2521,22 +2609,73 @@ fn search_window() {
                 assert_eq!(get(4), 1);
                 assert_eq!(get(22), 1);
                 tab(Page::Results);
-                click(RIGHT - CLOSE_SPACE - 80, HEADER / 2);
+                click(LEFT + 160, HEADER / 2);
+                assert_eq!(get(FILTER_TAB), 1);
+                click(RIGHT - 80, HEADER + 26);
                 assert_eq!(get(53), 1);
-                click(RIGHT - CLOSE_SPACE - 80, HEADER / 2);
+                click(RIGHT - 80, HEADER + 26);
                 assert_eq!(get(53), 0);
-                click(RIGHT - CLOSE_SPACE - 80, HEADER / 2);
+                click(RIGHT - 80, HEADER + 26);
                 assert_eq!(get(53), 1);
                 PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
                 wait(|| get(53) == 0);
                 assert_eq!(get(4), 1);
                 assert_eq!(get(54), 0);
-                click(RIGHT - CLOSE_SPACE - 80, HEADER / 2);
+                click(RIGHT - 80, HEADER + 26);
                 PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 1);
                 PostMessageW(h, WM_KEYDOWN, VK_DOWN as usize, 1);
                 PostMessageW(h, WM_KEYDOWN, VK_RETURN as usize, 1);
                 wait(|| get(54) > 0);
                 SendMessageW(h, INSPECT, 48, 0);
+                let filters_before = get(55);
+                let add_filter = |x, text: &str| {
+                    click(x, 253);
+                    assert_eq!(get(FILTER_EDIT), 1);
+                    SetWindowTextW(field, wide(text).as_ptr());
+                    click(RIGHT - 50, OPTIONS_H - 42);
+                };
+                add_filter(565, "*.tmp，.bak, log");
+                assert_eq!(get(EXTENSIONS), 3);
+                add_filter(RIGHT - 53, "副本");
+                assert_eq!(get(KEYWORDS), 1);
+                add_filter(RIGHT - 53, "副本");
+                assert_eq!(get(17), 1);
+                assert_eq!(get(FILTER_EDIT), 1);
+                assert_eq!(word(), "副本");
+                SetWindowTextW(field, w!("旧版"));
+                assert_eq!(get(17), 0);
+                click(RIGHT - 50, OPTIONS_H - 42);
+                assert_eq!(get(KEYWORDS), 2);
+                click(587, 175);
+                click(RIGHT - 30, 175);
+                assert_eq!(get(PRESETS), 3);
+                click(LEFT + 50, 323);
+                assert_eq!(get(FILTER_EDIT), 1);
+                assert_eq!(word(), "tmp");
+                SetWindowTextW(field, w!("docx"));
+                PostMessageW(field, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| get(FILTER_EDIT) == 0);
+                click(LEFT + 50, 323);
+                assert_eq!(word(), "tmp");
+                SetWindowTextW(field, w!("cache"));
+                PostMessageW(field, WM_KEYDOWN, VK_RETURN as usize, 1);
+                wait(|| get(FILTER_EDIT) == 0);
+                assert_eq!(get(EXTENSIONS), 3);
+                click(RIGHT - 45, 323);
+                assert_eq!(get(KEYWORDS), 1);
+                click(RIGHT - CLOSE_SPACE - 18, HEADER / 2);
+                assert_eq!(get(FILTER_PAUSED), 1);
+                SendMessageW(h, INSPECT, 64, 1);
+                snap(58);
+                SendMessageW(h, INSPECT, 64, 0);
+                click(RIGHT - CLOSE_SPACE - 18, HEADER / 2);
+                assert_eq!(get(FILTER_PAUSED), 0);
+                assert_eq!(get(EXTENSIONS), 3);
+                key(VK_DELETE);
+                key(VK_LEFT);
+                assert_eq!(get(55), filters_before);
+                click(LEFT + 48, HEADER / 2);
+                assert_eq!(get(FILTER_TAB), 0);
                 tab(Page::Folders);
                 tab(Page::Results);
                 assert_eq!(get(23), 1);
@@ -2603,6 +2742,12 @@ fn search_window() {
                 SendMessageW(h, INSPECT, 64, 1);
                 snap(45);
                 SendMessageW(h, INSPECT, 64, 0);
+                click(LEFT + 160, HEADER / 2);
+                snap(60);
+                SendMessageW(h, INSPECT, 64, 1);
+                snap(61);
+                SendMessageW(h, INSPECT, 64, 0);
+                click(LEFT + 48, HEADER / 2);
                 tab(Page::Managers);
                 snap(19);
                 SendMessageW(h, WM_MOUSEWHEEL, (-360i32 << 16) as usize, 0);
@@ -2802,6 +2947,14 @@ fn search_window() {
                 } else {
                     crate::i18n::Language::En
                 }
+            );
+            assert_eq!(
+                settings.filters.list(search::filters::Field::Extension),
+                ["cache", "bak", "log"]
+            );
+            assert_eq!(
+                settings.filters.list(search::filters::Field::Keyword),
+                ["副本"]
             );
             assert_eq!(settings.commands.0[1].keyword, "terminal");
             let added = settings
