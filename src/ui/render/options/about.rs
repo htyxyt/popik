@@ -1,4 +1,4 @@
-//! Only a click on the fixed project URL hands off to the default browser.
+//! Only a click on a fixed project link hands off to the default browser.
 use super::*;
 use crate::ui::actions::PROJECT_URL;
 use crate::ui::preferences::{VERSION_DETAILS, version_title};
@@ -58,6 +58,13 @@ pub(super) fn show(ui: &mut View<'_>, u: &Ui, d: &Draft, ev: &mut Interaction) {
                     Target::OpenProject,
                 );
             });
+            ev.response(
+                ui.button(Msg::Guide.text())
+                    .link()
+                    .tooltip(Msg::OpenProject.text())
+                    .response(),
+                Target::OpenGuide,
+            );
             ev.response(
                 ui.button(
                     if copied {

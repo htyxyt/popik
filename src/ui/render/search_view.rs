@@ -26,13 +26,17 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
                 .children(|ui| {
                     ui.icon(Icon::Search).size(24).text_color(color(BLUE));
                     ui.spacer(); // Native EDIT occupies the stretch between the tools.
-                    if u.file_list() {
-                        let pinned = u.file_window == crate::settings::FileWindow::Topmost;
+                    if u.dock.is_none() {
+                        let pinned = u.pinned();
                         let b = ui
                             .button(Msg::Pin.text())
                             .icon(Icon::Pin)
                             .icon_only()
-                            .tooltip(Msg::Pin.text())
+                            .tooltip(format!(
+                                "{}  {}",
+                                Msg::TogglePin.text(),
+                                u.shared.read().unwrap().keys.bindings[keys::PIN].label()
+                            ))
                             .w(TOOL_WIDTH);
                         ev.response(
                             if pinned { b.primary() } else { b.ghost() }.response(),
@@ -55,7 +59,7 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
                             if on { b.primary() } else { b.ghost() }.response(),
                             Target::Star,
                         );
-                    } else if u.file_list() {
+                    } else if u.dock.is_none() {
                         ui.row().w(TOOL_WIDTH).children(|_| {});
                     }
                     ui.row().w(1).h(22).bg(color(LINE)).children(|_| {});
@@ -183,18 +187,6 @@ pub(super) fn search(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
 
 fn categories(ui: &mut View<'_>, u: &Ui, ev: &mut Interaction) {
     use crate::search::Category;
-    const FILTERS: [(Category, Msg); 10] = [
-        (Category::All, Msg::AllTypes),
-        (Category::Folder, Msg::Folders),
-        (Category::App, Msg::Apps),
-        (Category::Document, Msg::OfficeDocuments),
-        (Category::Text, Msg::Text),
-        (Category::Code, Msg::Code),
-        (Category::Image, Msg::Images),
-        (Category::Audio, Msg::Audio),
-        (Category::Video, Msg::Video),
-        (Category::Archive, Msg::Archives),
-    ];
     let columns = FILTERS.len() / u.layout.category_rows as usize;
     let slot = ((u.layout.width - 24) / columns as i32).clamp(1, 68);
     // Keep the longer English label readable at the one-row breakpoint.

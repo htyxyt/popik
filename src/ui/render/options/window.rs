@@ -97,15 +97,15 @@ pub(super) fn appearance(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
 
 pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     for (i, (name, hint)) in WINDOW_OPTIONS.into_iter().enumerate() {
-        let category = i == CATEGORY_OPTION;
-        if i == 2 || category {
+        let toggle = i >= CATEGORY_OPTION;
+        if i == 2 || i == CATEGORY_OPTION {
             ui.row()
-                .h(d.frame.fit(34, 48))
+                .h(d.frame.fit(27, 38))
                 .items_center()
                 .children(|ui| {
                     style::heading(
                         ui,
-                        if category {
+                        if toggle {
                             Msg::SearchDisplay
                         } else {
                             Msg::FileBehavior
@@ -114,25 +114,34 @@ pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                     );
                 });
         }
-        let mut active = if category {
-            !d.data.hide_categories
-        } else if i < 2 {
-            d.data.remember_position == (i == 1)
-        } else {
-            d.data.file_window == crate::settings::FileWindow::MODES[i - 2]
+        let mut active = match i {
+            STARTUP_OPTION => d.startup,
+            FULLSCREEN_OPTION => !d.data.allow_fullscreen,
+            CATEGORY_OPTION => !d.data.hide_categories,
+            0 | 1 => d.data.remember_position == (i == 1),
+            _ => d.data.file_window == crate::settings::FileWindow::MODES[i - 2],
+        };
+        let row_height = d.frame.fit(37, 54) - if d.error.is_some() { 4 } else { 0 };
+        let description = |ui: &mut View<'_>| {
+            if row_height < 43 {
+                style::label(ui, name.text());
+                caption(ui, hint.text());
+            } else {
+                pair(ui, name.text(), hint.text());
+            }
         };
         let (_, r) = ui
             .row()
             .w_fill()
-            .h(d.frame.fit(44, 66))
+            .h(row_height)
             .items_center()
             .px(14)
             .gap(10)
             .rounded(style::PANEL_RADIUS)
-            .bg(color(if active && !category { SOFT } else { WHITE }))
+            .bg(color(if active && !toggle { SOFT } else { WHITE }))
             .border(
                 1,
-                color(if (active && !category) || d.focus == i {
+                color(if (active && !toggle) || d.focus == i {
                     BLUE
                 } else {
                     style::LINE
@@ -140,8 +149,8 @@ pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
             )
             .hover(|s| s.border(1, color(BLUE)))
             .children_with_response(|ui| {
-                if category {
-                    pair(ui, name.text(), hint.text());
+                if toggle {
+                    description(ui);
                     ev.response(
                         ui.switch(&mut active, "")
                             .aria_label(name.text())
@@ -156,11 +165,11 @@ pub(super) fn behavior(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
                         .response(),
                     Target::Behavior(i),
                 );
-                pair(ui, name.text(), hint.text());
+                description(ui);
             });
         ev.response(r, Target::Behavior(i));
         if i + 1 < WINDOW_OPTIONS.len() {
-            gap(ui, d.frame.fit(3, 8));
+            gap(ui, d.frame.fit(3, 6));
         }
     }
 }

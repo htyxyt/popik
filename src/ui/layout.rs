@@ -14,6 +14,19 @@ pub fn search_right_inset(pin: bool) -> i32 {
 }
 pub const BAR: i32 = 34;
 pub const CATEGORY_ROW: i32 = 34;
+use crate::search::Category;
+pub const FILTERS: [(Category, Msg); 10] = [
+    (Category::All, Msg::AllTypes),
+    (Category::Folder, Msg::Folders),
+    (Category::App, Msg::Apps),
+    (Category::Document, Msg::OfficeDocuments),
+    (Category::Text, Msg::Text),
+    (Category::Code, Msg::Code),
+    (Category::Image, Msg::Images),
+    (Category::Audio, Msg::Audio),
+    (Category::Video, Msg::Video),
+    (Category::Archive, Msg::Archives),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SearchInput {
@@ -297,13 +310,17 @@ pub const ABOUT_HEADER: i32 = 48;
 pub const HEADER: i32 = 72;
 pub const EDIT_Y: i32 = HEADER + 48;
 pub const CATEGORY_OPTION: usize = 5;
-pub const WINDOW_OPTIONS: [(Msg, Msg); 6] = [
+pub const FULLSCREEN_OPTION: usize = 6;
+pub const STARTUP_OPTION: usize = 7;
+pub const WINDOW_OPTIONS: [(Msg, Msg); 8] = [
     (Msg::Centered, Msg::CenteredHint),
     (Msg::Remember, Msg::RememberHint),
     (Msg::AutoHide, Msg::AutoHideHint),
     (Msg::KeepOpen, Msg::KeepOpenHint),
     (Msg::Pin, Msg::PinHint),
     (Msg::ShowCategories, Msg::CategoryHint),
+    (Msg::DisableFullscreen, Msg::FullscreenHint),
+    (Msg::Startup, Msg::StartupHint),
 ];
 pub const LANG_ROW: i32 = 40;
 #[cfg(test)]
@@ -325,6 +342,7 @@ pub enum Target {
     FindSettings,
     Found(usize),
     OpenProject,
+    OpenGuide,
     CopyProject,
     ShowLicenses,
     Aim,

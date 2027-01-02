@@ -13,7 +13,7 @@ pub(super) struct Watch {
     focus: HWINEVENTHOOK,
     geometry: HWINEVENTHOOK,
     window: HWND,
-    suspended: bool,
+    pub(super) suspended: bool,
 }
 
 // Out-of-context callbacks run on our message loop. Defer all state access
@@ -84,6 +84,10 @@ pub(super) unsafe fn active(w: HWND) -> bool {
     covers(client, monitor.rcMonitor)
 }
 
+pub(super) unsafe fn blocked() -> bool {
+    !ui(|u| u.shared.read().unwrap().allow_fullscreen) && active(GetForegroundWindow())
+}
+
 pub(super) unsafe fn start(h: HWND) {
     POPUP.set(h);
     let hook = SetWinEventHook(
@@ -99,7 +103,11 @@ pub(super) unsafe fn start(h: HWND) {
     sync(h);
 }
 pub(super) unsafe fn sync(h: HWND) {
-    let w = GetForegroundWindow();
+    let w = if ui(|u| u.shared.read().unwrap().allow_fullscreen) {
+        null_mut()
+    } else {
+        GetForegroundWindow()
+    };
     if ui(|u| u.fullscreen.focus.is_null()) {
         return;
     }
@@ -109,7 +117,11 @@ pub(super) unsafe fn sync(h: HWND) {
             UnhookWinEvent(old);
         }
         let mut pid = 0;
-        let tid = GetWindowThreadProcessId(w, &mut pid);
+        let tid = if w.is_null() {
+            0
+        } else {
+            GetWindowThreadProcessId(w, &mut pid)
+        };
         let hook = if tid != 0 && pid != 0 && pid != std::process::id() {
             SetWinEventHook(
                 EVENT_OBJECT_LOCATIONCHANGE,

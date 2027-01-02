@@ -170,11 +170,11 @@ impl Matcher {
                 if !q.category.matches(&e) {
                     return;
                 }
-                // Apply the default only to ordinary files. Explicit size
-                // predicates use the complete index, including small shortcuts.
+                // Shortcuts are ranked as applications, but the size threshold
+                // applies to the link itself. Folders have no size.
                 if min_bytes != 0
                     && e.size().is_some_and(|n| n < min_bytes)
-                    && e.kind() == Kind::File
+                    && !e.lower().ends_with(".exe")
                 {
                     return;
                 }
@@ -934,15 +934,17 @@ mod tests {
                 ..Default::default()
             };
             let hits = matcher.run(&items, &q);
-            assert_eq!(hits.len(), 4);
+            assert_eq!(hits.len(), 3);
             assert!(
                 hits.iter()
-                    .all(|h| !matches!(h.name().as_ref(), "lab.txt" | "lab.md"))
+                    .all(|h| !matches!(h.name().as_ref(), "lab.txt" | "lab.md" | "lab.lnk"))
             );
+            q.min_bytes = 42;
+            assert_eq!(matcher.run(&items, &q).len(), 5);
             q.min_bytes = 0;
             assert_eq!(matcher.run(&items, &q).len(), 6);
-            q.min_bytes = 2048;
-            assert_eq!(matcher.run(&items, &q).len(), 3);
+            q.min_bytes = 3072;
+            assert_eq!(matcher.run(&items, &q).len(), 2);
             for (term, n) in [
                 ("lab size:any", 6),
                 ("lab ＳＩＺＥ：ＡＮＹ", 6),

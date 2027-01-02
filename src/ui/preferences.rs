@@ -56,6 +56,8 @@ pub(super) struct Status {
 pub(super) struct Draft {
     pub display: DisplayData,
     pub data: Settings,
+    pub startup: bool,
+    pub initial_startup: bool,
     // Presentation order only. Keep the stored rules untouched when navigating.
     pub priority_order: Vec<usize>,
     pub frame: SettingsFrame,
@@ -103,6 +105,8 @@ impl Draft {
             Page::Behavior => {
                 data.file_window != saved.file_window
                     || data.hide_categories != saved.hide_categories
+                    || data.allow_fullscreen != saved.allow_fullscreen
+                    || self.startup != self.initial_startup
                     || data.remember_position != saved.remember_position
             }
             Page::Results => {
@@ -346,7 +350,11 @@ impl Draft {
             }
             Target::Behavior(i) if i < WINDOW_OPTIONS.len() => {
                 self.focus = i;
-                if i == CATEGORY_OPTION {
+                if i == STARTUP_OPTION {
+                    self.startup = !self.startup;
+                } else if i == FULLSCREEN_OPTION {
+                    self.data.allow_fullscreen = !self.data.allow_fullscreen;
+                } else if i == CATEGORY_OPTION {
                     self.data.hide_categories = !self.data.hide_categories;
                 } else if i < 2 {
                     self.data.remember_position = i == 1;
@@ -948,7 +956,17 @@ fn settings_pages_restore_selection_and_mark_only_changes() {
     }
     d.action(Target::Tab(Page::Behavior));
     d.step(99);
+    assert_eq!(d.focus, STARTUP_OPTION);
+    for i in [STARTUP_OPTION, FULLSCREEN_OPTION] {
+        d.action(Target::Behavior(i));
+        assert!(d.changed(Page::Behavior, &saved));
+        assert!(d.data.same_index(&saved));
+        d.action(Target::Behavior(i));
+        assert!(!d.changed(Page::Behavior, &saved));
+    }
+    d.action(Target::Behavior(CATEGORY_OPTION));
     assert_eq!(d.focus, CATEGORY_OPTION);
+    d.action(Target::Behavior(CATEGORY_OPTION));
     d.action(Target::Behavior(d.focus));
     assert!(d.data.hide_categories && d.changed(Page::Behavior, &saved));
     assert!(!d.changed(Page::Results, &saved));

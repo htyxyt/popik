@@ -73,6 +73,7 @@ impl Finder {
                             Msg::OpenProject.text()
                         ),
                     );
+                    add(p, Msg::Guide.text(), Location::Page, "GitHub");
                     add(p, Msg::CopyProject.text(), Location::Page, "Ctrl + C");
                     add(
                         p,
@@ -312,6 +313,9 @@ fn lookup_only_navigates() {
         ("屏蔽应用", Page::Exceptions),
         ("自动跳转", Page::Exceptions),
         ("项目地址", Page::About),
+        ("说明书", Page::About),
+        ("开机启动", Page::Behavior),
+        ("全屏", Page::Behavior),
         ("MITNC", Page::About),
         ("第三方声明", Page::About),
         ("版本", Page::About),

@@ -18,6 +18,7 @@ mod session;
 mod shell_menu;
 use scale::{dip, dpi, px};
 mod shelf;
+mod startup;
 use layout::*;
 use render::Surface;
 use results::{activate, result_menu};
@@ -93,6 +94,7 @@ struct Ui {
     available: (i32, i32),
     file_size: (i32, i32),
     file_window: FileWindow,
+    quick_pinned: bool,
     resizing: bool,
     wheel: i32,
     config: std::path::PathBuf,
@@ -101,8 +103,16 @@ impl Ui {
     fn file_list(&self) -> bool {
         self.mode == Mode::Files && self.dock.is_none() && self.preferences.is_none()
     }
+    fn pinned(&self) -> bool {
+        match self.mode {
+            Mode::Quick => self.quick_pinned,
+            Mode::Files => self.file_window == FileWindow::Topmost,
+        }
+    }
     fn keep_open(&self) -> bool {
-        self.file_list() && self.file_window != FileWindow::AutoHide
+        self.dock.is_none()
+            && self.preferences.is_none()
+            && (self.pinned() || self.file_list() && self.file_window == FileWindow::KeepOpen)
     }
     fn z_order(&self) -> HWND {
         if self.preferences.is_some()
@@ -468,6 +478,7 @@ unsafe fn hide(h: HWND) {
         u.query.nearby = None;
         u.surface = None;
         u.widgets = Default::default();
+        u.quick_pinned = false;
         u.file_window = u.shared.read().unwrap().file_window;
         // The next wake always starts empty. Discard the hidden session now
         // so file notifications won't keep rerunning the previous search.
@@ -535,9 +546,15 @@ unsafe fn show(h: HWND, prefs: bool) {
         companion::detach(h);
         probe_folder(h, source, None);
     }
+    let initial_startup = prefs
+        && ui(|u| startup::at(&u.config))
+            .as_deref()
+            .is_some_and(startup::enabled);
     let edit = ui(|u| {
         u.widgets = Default::default();
         u.preferences = prefs.then(|| Draft {
+            initial_startup,
+            startup: initial_startup,
             data: (**u.shared.read().unwrap()).clone(),
             sources: u.index.sources.clone(),
             companion: u.dock.is_some(),
@@ -578,7 +595,7 @@ unsafe fn close_prefs(h: HWND, save: bool) {
         let id = if u.hotkey_id == 1 { 2 } else { 1 };
         (
             u.hotkey_id,
-            if save && (different || u.hotkey_id == 0) {
+            if save && (different || u.hotkey_id == 0 || u.fullscreen.suspended) {
                 id
             } else {
                 u.hotkey_id
@@ -614,15 +631,41 @@ unsafe fn close_prefs(h: HWND, save: bool) {
         InvalidateRect(h, null_mut(), 0);
         return;
     }
-    let (edit, changed, failed) = ui(|u| {
+    if save {
+        let startup_change = ui(|u| {
+            let d = u.draft();
+            (d.startup != d.initial_startup).then_some((d.startup, u.config.clone()))
+        });
+        let persist = || ui(|u| u.preferences.as_ref().unwrap().data.save(&u.config));
+        let result = if let Some((enable, config)) = startup_change {
+            startup::save(&config, enable, persist)
+        } else {
+            persist().map_err(|_| crate::i18n::Msg::SaveError)
+        };
+        if let Err(error) = result {
+            if old != new {
+                UnregisterHotKey(h, new);
+            }
+            ui(|u| {
+                let d = u.draft();
+                if matches!(
+                    error,
+                    crate::i18n::Msg::StartupError | crate::i18n::Msg::StartupRollback
+                ) {
+                    d.action(Target::Tab(Page::Behavior));
+                    d.focus = STARTUP_OPTION;
+                }
+                d.error = Some(error.text());
+            });
+            InvalidateRect(h, null_mut(), 0);
+            return;
+        }
+    }
+    let (edit, changed) = ui(|u| {
         let mut changed = false;
         if let Some(d) = u.preferences.take()
             && save
         {
-            if d.data.save(&u.config).is_err() {
-                u.preferences = Some(d);
-                return (u.edit, false, true);
-            }
             let aliases = d.data.language != u.shared.read().unwrap().language
                 || d.data.commands != u.shared.read().unwrap().commands;
             let sources_changed = d.data.managers != u.shared.read().unwrap().managers;
@@ -652,6 +695,8 @@ unsafe fn close_prefs(h: HWND, save: bool) {
                 let _ = u.search.tx.send(search::Request::Configure);
             }
             if u.mode != m {
+                u.quick_pinned = false;
+                u.file_window = u.shared.read().unwrap().file_window;
                 u.mode = m;
                 u.query = Query {
                     nearby: u.query.nearby.take(),
@@ -671,16 +716,8 @@ unsafe fn close_prefs(h: HWND, save: bool) {
         u.widgets = Default::default();
         u.hover = Target::None;
         crate::i18n::set(u.shared.read().unwrap().language);
-        (u.edit, changed, false)
+        (u.edit, changed)
     });
-    if failed {
-        if old != new {
-            UnregisterHotKey(h, new);
-        }
-        ui(|u| u.draft().error = Some(crate::i18n::Msg::SaveError.text()));
-        InvalidateRect(h, null_mut(), 0);
-        return;
-    }
     ShowWindow(ui(|u| u.keyword), SW_HIDE);
     // Recreate the taskbar entry only while this is a settings window.
     ui(|u| u.picking = true);
@@ -688,13 +725,19 @@ unsafe fn close_prefs(h: HWND, save: bool) {
     settings_style(h, false);
     ui(|u| u.picking = false);
     if old != new {
-        ui(|u| u.hotkey_id = new);
+        ui(|u| {
+            u.hotkey_id = new;
+            u.fullscreen.suspended = false;
+        });
         if old != 0 {
             UnregisterHotKey(h, old);
         }
         if !cfg!(test) {
             notify(h, NIM_MODIFY);
         }
+    }
+    if save && !cfg!(test) {
+        fullscreen::sync(h);
     }
     if ui(|u| u.dock.as_ref().map(|d| d.picker)).is_some_and(|p| !p.valid()) {
         companion::detach(h);
@@ -799,13 +842,14 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
     #[cfg(test)]
     if matches!(
         t,
-        Target::OpenProject | Target::CopyProject | Target::ShowLicenses
+        Target::OpenProject | Target::OpenGuide | Target::CopyProject | Target::ShowLicenses
     ) {
         *gui_tests::ABOUT_ACTION.lock().unwrap() = Some(t);
         return;
     }
     match t {
-        Target::OpenProject => actions::open_project(h),
+        Target::OpenProject => actions::open_project(h, actions::PROJECT_URL),
+        Target::OpenGuide => actions::open_project(h, actions::GUIDE_URL),
         Target::ShowLicenses => licenses::launch_reader(h),
         Target::CopyProject => actions::copy_project(h),
         Target::Aim => {
@@ -822,14 +866,18 @@ unsafe fn dispatch(h: HWND, t: Target, double: bool) {
         }
         Target::Pin => {
             let order = ui(|u| {
-                u.file_window = if u.file_window == FileWindow::Topmost {
-                    match u.shared.read().unwrap().file_window {
-                        FileWindow::AutoHide => FileWindow::AutoHide,
-                        _ => FileWindow::KeepOpen,
-                    }
+                if u.mode == Mode::Quick {
+                    u.quick_pinned = !u.quick_pinned;
                 } else {
-                    FileWindow::Topmost
-                };
+                    u.file_window = if u.file_window == FileWindow::Topmost {
+                        match u.shared.read().unwrap().file_window {
+                            FileWindow::AutoHide => FileWindow::AutoHide,
+                            _ => FileWindow::KeepOpen,
+                        }
+                    } else {
+                        FileWindow::Topmost
+                    };
+                }
                 u.z_order()
             });
             SetWindowPos(
@@ -1248,6 +1296,7 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
     let action = ui(|u| u.shared.read().unwrap().keys.search_action(chord));
     match action {
         Some(keys::SETTINGS) => show(h, true),
+        Some(keys::PIN) if ui(|u| u.dock.is_none()) => dispatch(h, Target::Pin, false),
         Some(keys::MENU) => {
             if ui(|u| u.current_hit().is_some()) {
                 result_menu(h, ui(|u| u.selected), None);
@@ -1274,6 +1323,23 @@ unsafe fn key(h: HWND, k: u16, mods: u32) -> bool {
             VK_ESCAPE => hide(h),
             VK_RETURN if mods == 0 => activate(h, false),
             VK_RETURN => {}
+            VK_TAB
+                if matches!(mods, 0 | MOD_SHIFT)
+                    && ui(|u| u.search_input() == SearchInput::WithCategories) =>
+            {
+                let current = ui(|u| u.query.category);
+                let index = FILTERS.iter().position(|&(c, _)| c == current).unwrap_or(0);
+                let step = if mods == MOD_SHIFT {
+                    FILTERS.len() - 1
+                } else {
+                    1
+                };
+                dispatch(
+                    h,
+                    Target::Category(FILTERS[(index + step) % FILTERS.len()].0),
+                    false,
+                );
+            }
             VK_RIGHT | VK_APPS if mods == 0 => {
                 if k == VK_RIGHT {
                     let edit = ui(|u| u.edit);
@@ -1373,7 +1439,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             return 0;
         }
         fullscreen::CHECK => fullscreen::sync(h),
-        WM_HOTKEY if !cfg!(test) && fullscreen::active(GetForegroundWindow()) => return 0,
+        WM_HOTKEY if !cfg!(test) && fullscreen::blocked() => return 0,
         companion::FINISHED => companion::finish(h, w, l != 0),
         WM_TIMER if w == FEEDBACK => {
             KillTimer(h, FEEDBACK);
@@ -1783,6 +1849,10 @@ unsafe fn icon() -> HICON {
     )
 }
 
+fn startup_launch() -> bool {
+    std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(startup::ARG))
+}
+
 unsafe fn run(config: std::path::PathBuf) {
     if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1790,7 +1860,9 @@ unsafe fn run(config: std::path::PathBuf) {
     let name = w!("Popik.Popup.v1");
     let existing = FindWindowW(name, null_mut());
     if !existing.is_null() {
-        PostMessageW(existing, OPEN, 0, 0);
+        if !startup_launch() {
+            PostMessageW(existing, OPEN, 0, 0);
+        }
         return;
     }
     windows_sys::Win32::System::Ole::OleInitialize(null_mut());
@@ -1923,6 +1995,7 @@ unsafe fn run(config: std::path::PathBuf) {
         available: (0, 0),
         file_size: (980, 650),
         file_window: shared.read().unwrap().file_window,
+        quick_pinned: false,
         resizing: false,
         wheel: 0,
     };
@@ -1955,7 +2028,7 @@ unsafe fn run(config: std::path::PathBuf) {
     if !cfg!(test) {
         fullscreen::start(h);
     }
-    if cfg!(test) || !fullscreen::active(GetForegroundWindow()) {
+    if cfg!(test) || (!startup_launch() && !fullscreen::blocked()) {
         show(h, false);
     }
     let mut msg = MSG::default();
@@ -2021,7 +2094,9 @@ pub(crate) fn launch() {
         // disks. A second invocation only wakes the existing window.
         let existing = FindWindowW(w!("Popik.Popup.v1"), null_mut());
         if !existing.is_null() {
-            PostMessageW(existing, OPEN, 0, 0);
+            if !startup_launch() {
+                PostMessageW(existing, OPEN, 0, 0);
+            }
             return;
         }
         if std::env::args_os().nth(1).is_none()

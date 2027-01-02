@@ -24,6 +24,10 @@ const HOVER_PAINT: usize = 112;
 const CATEGORY_ROWS: usize = 113;
 const CATEGORY: usize = 114;
 const HIDE_CATEGORIES: usize = 115;
+const PINNED: usize = 116;
+const TOGGLE_PIN: usize = 117;
+const ALLOW_FULLSCREEN: usize = 118;
+const STARTUP: usize = 119;
 const ORIGINAL: &str = r"D:\alpha\report.txt";
 thread_local! {
     static ACTIVATION: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
@@ -85,6 +89,26 @@ unsafe fn check_category_bar(h: HWND, counts: [isize; 10]) {
         click_category(h, i as i32, category, count);
     }
     click_category(h, 0, Category::All, counts[0]);
+    let get = |id| SendMessageW(h, INSPECT, id, 0);
+    for backwards in [true, false] {
+        for step in 1..=categories.len() {
+            let index = if backwards {
+                categories.len() - step
+            } else {
+                step % categories.len()
+            };
+            if backwards {
+                assert_eq!(SendMessageW(h, INSPECT, BACKWARD, VK_TAB as isize), 1);
+            } else {
+                PostMessageW(GetDlgItem(h, 1), WM_KEYDOWN, VK_TAB as usize, 1);
+            }
+            wait(|| {
+                get(CATEGORY) == categories[index] as isize
+                    && get(8) == 0
+                    && get(2) == counts[index]
+            });
+        }
+    }
 }
 
 unsafe fn check_main_categories(h: HWND, edit: HWND) {
@@ -161,6 +185,10 @@ fn hotkey_param(mods: u32, vk: u16) -> isize {
 
 pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
     match cmd {
+        PINNED => ui(|u| u.pinned() as isize),
+        TOGGLE_PIN => key(h, VK_T, MOD_CONTROL) as isize,
+        ALLOW_FULLSCREEN => ui(|u| u.draft().data.allow_fullscreen as isize),
+        STARTUP => ui(|u| u.draft().startup as isize),
         CATEGORY_ROWS => ui(|u| u.layout.category_rows as isize),
         CATEGORY => ui(|u| u.query.category as isize),
         HIDE_CATEGORIES => ui(|u| u.draft().data.hide_categories as isize),
@@ -414,7 +442,7 @@ pub unsafe fn inspect(h: HWND, cmd: usize, l: isize) -> isize {
         55 => ui(|u| u.draft().data.priorities.0.len() as isize),
         83 => key(h, VK_OEM_COMMA, MOD_CONTROL) as isize,
         84 => key(h, VK_J, MOD_CONTROL) as isize,
-        87 => key(h, VK_F10, MOD_SHIFT) as isize,
+        87 => key(h, VK_O, MOD_CONTROL) as isize,
         85 => ui(|u| u.draft().data.priorities.0[0].level as isize),
         86 => {
             let edit = ui(|u| u.edit);
@@ -1538,6 +1566,7 @@ unsafe fn capture(h: HWND, index: isize) -> std::io::Result<()> {
         "category-side",
         "window-options-en",
         "compact-window-options",
+        "quick-pinned",
     ][index as usize];
     let file = std::fs::File::create(format!("target/previews/popik/{name}.png"))?;
     let mut enc = png::Encoder::new(file, w as u32, hgt as u32);
@@ -1573,15 +1602,14 @@ unsafe fn scaled_window(h: HWND) {
             assert_ne!(GetWindowRect(GetDlgItem(h, 1), &mut e), 0);
             assert_eq!(e.bottom - e.top, (32 * d as i32 + 48) / 96);
             let w = get(6) as i32;
-            let pinned_layout = get(1) != 0;
-            let inset = if pinned_layout { 216 } else { 176 };
+            let inset = 216;
             assert_eq!(
                 e.right - e.left,
                 ((w - inset) * d as i32 + 48) / 96,
                 "native edit width"
             );
-            if pinned_layout {
-                assert_eq!(hit(w - 130, HEAD / 2), 1, "pin at {d}");
+            assert_eq!(hit(w - 130, HEAD / 2), 1, "pin at {d}");
+            if get(2) > 0 {
                 assert_eq!(hit(w - 72, HEAD / 2), 1, "right edge of star at {d}");
             }
             assert_eq!(get(45), (21 * d as isize + 48) / 96);
@@ -1824,8 +1852,8 @@ fn search_window() {
                     click(LANG_X + 60, LANG_Y + LANG_ROW / 2);
                     click(LANG_X + 60, LANG_Y - 46);
                     click(65, Page::Behavior.y() + 15);
-                    click(380, 205);
-                    click(380, 375);
+                    click(380, 162);
+                    click(380, 316);
                     click(RIGHT - 44, OPTIONS_H - 42);
                     assert_eq!(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST, 0);
                     SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
@@ -1835,6 +1863,11 @@ fn search_window() {
                     SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
                     assert_ne!(IsWindowVisible(h), 0);
                     snap(23);
+                    assert_eq!(get(PINNED), 1);
+                    get(TOGGLE_PIN);
+                    assert_eq!(get(PINNED), 0);
+                    get(TOGGLE_PIN);
+                    assert_eq!(get(PINNED), 1);
                     PostMessageW(edit, WM_KEYDOWN, VK_HOME as usize, 1);
                     wait(|| get(14) == 0 && get(3) == 0);
                     check_menu_position(h, edit, HEAD + BAR + ROW, ROW);
@@ -1882,6 +1915,19 @@ fn search_window() {
                 assert_eq!(get(49), 1);
                 snap(0);
                 scaled_window(h);
+                assert_eq!(get(PINNED), 0);
+                assert_eq!(get(TOGGLE_PIN), 1);
+                assert_eq!(get(PINNED), 1);
+                snap(56);
+                SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
+                assert_ne!(IsWindowVisible(h), 0);
+                click(get(6) as i32 - 135, 32);
+                assert_eq!(get(PINNED), 0);
+                get(TOGGLE_PIN);
+                PostMessageW(edit, WM_KEYDOWN, VK_ESCAPE as usize, 1);
+                wait(|| IsWindowVisible(h) == 0);
+                SendMessageW(h, OPEN, 0, 0);
+                assert_eq!(get(PINNED), 0);
                 composing_enter(h, edit);
                 assert_ne!(IsWindowVisible(h), 0);
                 assert!(!in_menu(h));
@@ -1897,17 +1943,28 @@ fn search_window() {
                     click(65, Page::Behavior.y() + 15);
                     get(21);
                     let before = get(HIDE_CATEGORIES);
-                    click(RIGHT - 32, 565);
+                    click(RIGHT - 32, 475);
                     assert_ne!(get(HIDE_CATEGORIES), before);
                 };
                 toggle_categories();
+                click(RIGHT - 32, 534);
+                click(RIGHT - 32, 594);
                 PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 1);
                 wait(|| get(4) == 0 && get(CATEGORY_ROWS) == 1 && get(2) == 0);
                 toggle_categories();
+                assert_eq!(get(ALLOW_FULLSCREEN), 0);
+                assert_eq!(get(STARTUP), 0);
+                click(RIGHT - 32, 534);
+                click(RIGHT - 32, 594);
                 click(RIGHT - 44, OPTIONS_H - 42);
                 wait(|| get(CATEGORY_ROWS) == 0 && get(8) == 0 && get(2) == 6);
                 assert_eq!(get(CATEGORY), search::Category::All as isize);
+                assert_eq!(SendMessageW(h, INSPECT, BACKWARD, VK_TAB as isize), 0);
                 toggle_categories();
+                assert_eq!(get(ALLOW_FULLSCREEN), 1);
+                assert_eq!(get(STARTUP), 1);
+                click(RIGHT - 32, 534);
+                click(RIGHT - 32, 594);
                 click(RIGHT - 44, OPTIONS_H - 42);
                 wait(|| get(CATEGORY_ROWS) == 1 && get(8) == 0 && get(2) == 6);
                 get(96);
@@ -2189,6 +2246,7 @@ fn search_window() {
                 assert_eq!(ABOUT_ACTION.lock().unwrap().take(), None);
                 for (x, y, target) in [
                     (LEFT + 110, 361, Target::OpenProject),
+                    (RIGHT - 215, 347, Target::OpenGuide),
                     (RIGHT - 80, 347, Target::CopyProject),
                     (RIGHT - 80, 453, Target::ShowLicenses),
                 ] {
@@ -2252,11 +2310,22 @@ fn search_window() {
                 assert_eq!(get(63), 4);
                 tab(Page::Behavior);
                 snap(21);
+                assert_eq!(get(ALLOW_FULLSCREEN), 0);
+                assert_eq!(get(STARTUP), 0);
+                click(RIGHT - 32, 534);
+                click(RIGHT - 32, 594);
+                assert_eq!(get(ALLOW_FULLSCREEN), 1);
+                assert_eq!(get(STARTUP), 1);
+                click(RIGHT - 32, 534);
+                click(RIGHT - 32, 594);
+                assert_eq!(get(ALLOW_FULLSCREEN), 0);
+                assert_eq!(get(STARTUP), 0);
+                tab(Page::Layout);
+                tab(Page::Behavior);
                 SendMessageW(h, INSPECT, 64, 1);
                 snap(55);
-                for _ in 0..CATEGORY_OPTION {
-                    press(VK_DOWN);
-                }
+                press(VK_UP);
+                press(VK_UP);
                 press(VK_SPACE);
                 wait(|| get(HIDE_CATEGORIES) == 1);
                 press(VK_SPACE);

@@ -94,6 +94,7 @@ catalog! {
     AutoHideHint => "切换应用或打开结果后自动收起", "Hide after switching apps or opening a result";
     KeepOpen => "保持打开", "Keep open";
     KeepOpenHint => "打开结果后仍保留列表，其他窗口可以覆盖它", "Keep results visible and allow other windows to cover them";
+    TogglePin => "切换临时置顶", "Toggle always on top";
     Pin => "始终置顶", "Always on top";
     PinHint => "保持打开并显示在其他普通窗口上方", "Keep the file list open above ordinary windows";
     PositionError => "无法保存窗口位置", "Could not save the window position";
@@ -101,7 +102,14 @@ catalog! {
     Keys => "快捷键", "Shortcuts";
     Commands => "快捷指令", "Commands";
     Index => "文件索引", "File index";
-    SearchDisplay => "主窗口与伴随搜索", "Main and companion search";
+    SearchDisplay => "启动与显示", "Startup and display";
+    DisableFullscreen => "在全屏和游戏中禁用", "Disable in fullscreen apps and games";
+    FullscreenHint => "前台窗口占满屏幕时，暂时让出主搜索快捷键。", "Release the search shortcut while an app fills the screen.";
+    Startup => "开机启动", "Start with Windows";
+    StartupHint => "在当前用户的启动文件夹创建快捷方式，登录后在托盘运行。", "Add a shortcut to your Startup folder and start in the tray at sign-in.";
+    StartupError => "无法更改开机启动，请检查启动文件夹权限或同名快捷方式。", "Check Startup folder permissions or an existing Popik.lnk.";
+    StartupRollback => "保存失败，请检查启动文件夹中的 Popik.lnk。", "Save failed. Check Popik.lnk in your Startup folder.";
+    Guide => "使用说明书", "User guide (Chinese)";
     CategoryHint => "输入搜索词后，在搜索框下方显示应用、文本、代码、图片等分类。", "Show filters such as Apps, Text, Code and Images below the search box as you type.";
     ShowCategories => "显示分类栏", "Show categories";
     AllTypes => "全部", "All";
@@ -123,7 +131,7 @@ catalog! {
     PriorityKeys => "←→ 换级", "←→ Move";
     RuleFile => "+  添加文件", "+  Add file";
     NoMinimum => "不限", "Any size";
-    MinimumHint => "只过滤普通文件，文件夹和应用仍会显示。", "Folders and apps always stay visible.";
+    MinimumHint => "也过滤快捷方式。输入 size:any 可临时取消下限。", "Includes shortcuts. Use size:any to ignore the limit.";
     Favorites => "收藏夹", "Favorites";
     Exceptions => "屏蔽应用", "Excluded apps";
     ExceptionHint => "仅屏蔽以下应用的自动跳转，伴随搜索和目录菜单仍可用。", "Skip automatic navigation in these apps. Companion search and the folder menu stay available.";
@@ -254,13 +262,8 @@ catalog! {
     EditEdges => "移到搜索词开头或末尾", "Start or end of query";
     OpenSelected => "打开所选项", "Open selected item";
     HideSearch => "收起主搜索", "Hide main search";
-    FocusControl => "切换控件焦点", "Move between controls";
-    ActivateControl => "操作聚焦的控件", "Activate focused control";
-    SwitchPages => "切换设置页面", "Switch settings page";
+    CycleCategories => "下一分类 / 上一分类", "Next / previous category";
     FixedMenu => "打开结果菜单（→ 需光标在末尾且无选区）", "Result menu (→ at end, no selection)";
-    InSettings => "设置窗口内", "In settings";
-    ScanShortcut => "扫描所选目录", "Scan selected folder";
-    LanguageKey => "选择界面语言", "Choose language";
     KeyTip => "点击按键录制新组合，Esc 取消。向下滚动查看固定按键。", "Click a shortcut to record. Esc cancels. Fixed keys are listed below.";
     CommandTip => "在主搜索框输入完整指令，按 Enter 启动对应程序。", "Type the full command in main search and press Enter to launch the app.";
     Paused => "自动跳转已暂停，可在托盘菜单恢复。", "Auto jump paused. Resume from the tray.";

@@ -630,7 +630,7 @@ fn minimum(ui: &mut View<'_>, d: &Draft, ev: &mut Interaction) {
     section(ui, Msg::SearchMinimum, Msg::MinimumHint);
     let mut min = d.data.search_min_bytes;
     let mut opts = [
-        0, 1, 512, 1024, 2048, 4096, 10240, 32768, 102400, 512000, 1048576,
+        0, 1, 512, 1024, 2048, 3072, 4096, 10240, 32768, 102400, 512000, 1048576,
     ]
     .map(|n| (n, crate::ui::preferences::minimum_label(n)))
     .to_vec();

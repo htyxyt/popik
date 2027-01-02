@@ -48,7 +48,7 @@ pub fn config_path() -> PathBuf {
 pub fn portable_config() -> PathBuf {
     let target = config_path();
     if !target.exists() {
-        let data = Settings::default();
+        let data = Settings::new_profile();
         // A read-only directory must not silently redirect writes elsewhere.
         if data.save(&target).is_err() {
             // This startup warning precedes the main window.
@@ -94,6 +94,7 @@ pub struct Settings {
     // Query preference only. Keep snapshots and watchers independent of it.
     pub search_min_bytes: u64,
     pub hide_categories: bool,
+    pub allow_fullscreen: bool,
     pub priorities: crate::search::priority::Rules,
     pub schedules: Vec<(PathBuf, Plan)>,
     pub disabled_roots: Vec<PathBuf>,
@@ -102,6 +103,15 @@ pub struct Settings {
 }
 pub type Shared = Arc<RwLock<Arc<Settings>>>;
 impl Settings {
+    // Only new installations opt into the size filter. An absent field in an
+    // older profile has the same meaning as an explicit zero.
+    fn new_profile() -> Self {
+        Self {
+            search_min_bytes: 3 * 1024,
+            ..Self::default()
+        }
+    }
+
     pub fn plan(&self, path: &Path) -> Plan {
         self.schedules
             .iter()
@@ -163,7 +173,7 @@ impl Settings {
                 ..Default::default()
             };
         }
-        let mut s = Self::default();
+        let mut s = Self::new_profile();
         if fs::read_to_string(p.with_file_name("search-mode.txt"))
             .unwrap_or_default()
             .trim()
@@ -193,11 +203,17 @@ fn persisted_settings_and_migration() {
     fs::write(&old, "files").unwrap();
     let mut s = Settings::load(&p);
     assert_eq!(s.mode, Mode::Files);
+    assert_eq!(s.search_min_bytes, 3072);
+    assert!(!s.allow_fullscreen);
+    s.allow_fullscreen = true;
+    s.search_min_bytes = 0;
+    s.save(&p).unwrap();
+    assert_eq!(Settings::load(&p), s);
     assert_eq!(s.companion, Companion::default());
     let legacy: Settings = serde_json::from_str(r#"{"mode":"Files"}"#).unwrap();
     assert_eq!(legacy.companion.mode, Mode::Quick);
     assert_eq!(legacy.search_min_bytes, 0);
-    assert!(!legacy.hide_categories);
+    assert!(!legacy.hide_categories && !legacy.allow_fullscreen);
     s.hide_categories = true;
     assert!(legacy.jump_exceptions.is_empty());
     s.jump_exceptions.push(r"D:\工具\Editor.exe".into());

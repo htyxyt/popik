@@ -124,6 +124,7 @@ pub(super) unsafe fn detach(h: HWND) {
             u.query = d.previous;
             if let Some((policy, _)) = d.resume {
                 u.file_window = policy;
+                u.quick_pinned = u.mode == Mode::Quick;
             } else {
                 u.query.term.clear();
             }

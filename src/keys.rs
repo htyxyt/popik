@@ -10,7 +10,8 @@ pub const JUMP: usize = 5;
 pub const SETTINGS: usize = 6;
 pub const PROPERTIES: usize = 7;
 pub const MENU: usize = 8;
-pub const LABELS: [Msg; 9] = [
+pub const PIN: usize = 9;
+pub const LABELS: [Msg; 10] = [
     Msg::ToggleSearch,
     Msg::Locate,
     Msg::ToggleStar,
@@ -20,6 +21,7 @@ pub const LABELS: [Msg; 9] = [
     Msg::ShowSettings,
     Msg::Properties,
     Msg::ShowResultMenu,
+    Msg::TogglePin,
 ];
 const FIXED: &[(Msg, Msg, &str)] = &[
     (Msg::OpenSelected, Msg::MainSearch, "Enter"),
@@ -28,42 +30,53 @@ const FIXED: &[(Msg, Msg, &str)] = &[
     (Msg::PageResults, Msg::InSearch, "PgUp / PgDn"),
     (Msg::EdgeResults, Msg::InSearch, "Home / End"),
     (Msg::EditEdges, Msg::InSearch, "Ctrl + Home / End"),
+    (Msg::CycleCategories, Msg::InSearch, "Tab / Shift + Tab"),
     (Msg::FixedMenu, Msg::InSearch, "Menu / →"),
-    (Msg::FindSettings, Msg::InSettings, "Ctrl + F"),
-    (Msg::SwitchPages, Msg::InSettings, "Tab / Shift + Tab"),
-    (Msg::FocusControl, Msg::InSettings, "F6 / Shift + F6"),
-    (Msg::ActivateControl, Msg::InSettings, "Space"),
-    (Msg::LanguageKey, Msg::InSettings, "F4"),
-    (Msg::ScanShortcut, Msg::Index, "Ctrl + Enter"),
-    (Msg::CopyProject, Msg::About, "Ctrl + C"),
 ];
 pub const ROWS: usize = LABELS.len() + FIXED.len();
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Chord(pub u32, pub u16);
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "SavedKeys")]
+#[serde(try_from = "SavedKeys", into = "SavedKeys")]
 pub struct Keys {
     pub bindings: [Chord; LABELS.len()],
 }
 
 // Bare lists predate the object format and include retired commands.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 enum SavedKeys {
-    Current { bindings: Vec<Chord> },
+    Current {
+        bindings: Vec<Chord>,
+        pin: Option<Chord>,
+    },
     Legacy(Vec<Chord>),
+}
+// Keep nine entries in bindings so older versions can still read the profile.
+impl From<Keys> for SavedKeys {
+    fn from(keys: Keys) -> Self {
+        Self::Current {
+            bindings: keys.bindings[..PIN].to_vec(),
+            pin: Some(keys.bindings[PIN]),
+        }
+    }
 }
 impl TryFrom<SavedKeys> for Keys {
     type Error = &'static str;
     fn try_from(saved: SavedKeys) -> Result<Self, Self::Error> {
         let mut keys = Self::default();
         let preserved = match saved {
-            SavedKeys::Current { bindings }
-                if bindings.len() == LABELS.len() || bindings.len() == JUMP =>
+            SavedKeys::Current { bindings, pin }
+                if bindings.len() == PIN || bindings.len() == JUMP =>
             {
                 keys.bindings[..bindings.len()].copy_from_slice(&bindings);
-                bindings.len()
+                if let Some(pin) = pin {
+                    keys.bindings[PIN] = pin;
+                    LABELS.len()
+                } else {
+                    bindings.len()
+                }
             }
             SavedKeys::Current { .. } => return Err("Invalid shortcut list"),
             SavedKeys::Legacy(old) => match old.as_slice() {
@@ -81,6 +94,15 @@ impl TryFrom<SavedKeys> for Keys {
         for i in preserved..LABELS.len() {
             if keys.bindings[..preserved].contains(&keys.bindings[i]) {
                 keys.bindings[i] = Chord(0, 0);
+            }
+        }
+        // Replace the retired default without displacing any existing Ctrl+O.
+        if keys.bindings[MENU] == Chord(MOD_SHIFT, VK_F10) {
+            keys.bindings[MENU] = Self::default().bindings[MENU];
+            if keys.bindings[..MENU].contains(&keys.bindings[MENU])
+                || keys.bindings[PIN] == keys.bindings[MENU]
+            {
+                keys.bindings[MENU] = Chord(0, 0);
             }
         }
         Ok(keys)
@@ -120,7 +142,8 @@ impl Default for Keys {
                 Chord(MOD_CONTROL, VK_G),
                 Chord(MOD_CONTROL, VK_OEM_COMMA),
                 Chord(MOD_ALT, VK_RETURN),
-                Chord(MOD_SHIFT, VK_F10),
+                Chord(MOD_CONTROL, VK_O),
+                Chord(MOD_CONTROL, VK_T),
             ],
         }
     }
@@ -165,6 +188,7 @@ impl Keys {
         }
         let scope = match i {
             WAKE => Msg::Global,
+            PIN => Msg::MainSearch,
             JUMP => Msg::DialogScope,
             _ => Msg::InSearch,
         };
@@ -188,7 +212,7 @@ impl Keys {
             return Err(Msg::KeyRule.text());
         }
         if c == Chord(MOD_ALT, VK_F4)
-            || (i != MENU && c == Chord(MOD_SHIFT, VK_F10))
+            || c == Chord(MOD_SHIFT, VK_F10)
             || c.0 == MOD_CONTROL && matches!(c.1, VK_C | VK_V | VK_X | VK_A | VK_Z)
         {
             return Err(Msg::Reserved.text());
@@ -257,6 +281,34 @@ fn added_bindings_preserve_previous_choices_and_respect_scope() {
         serde_json::from_str::<Keys>(&serde_json::to_string(&keys).unwrap()).unwrap(),
         keys
     );
+}
+
+#[test]
+fn retire_default_menu_chord_and_keep_custom_choices() {
+    let mut old = Keys::default();
+    old.bindings[MENU] = Chord(MOD_SHIFT, VK_F10);
+    old.bindings[WAKE] = Chord(MOD_ALT, VK_P);
+    let migrated: Keys = serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(migrated.search_action(Chord(MOD_CONTROL, VK_O)), Some(MENU));
+    assert_eq!(migrated.bindings[WAKE], old.bindings[WAKE]);
+    assert_eq!(migrated.search_action(old.bindings[MENU]), None);
+    let labels: Vec<_> = (0..ROWS).map(|i| migrated.row(i).2).collect();
+    assert!(labels.contains(&"Menu / →".to_owned()));
+    let prior: Keys = serde_json::from_str(
+        r#"{"bindings":[[1,70],[2,13],[2,68],[0,113],[6,67],[2,71],[2,188],[1,13],[4,121]]}"#,
+    )
+    .unwrap();
+    assert_eq!(prior, Keys::default());
+    assert_eq!(prior.search_action(Chord(MOD_CONTROL, VK_T)), Some(PIN));
+    old.bindings[LOCATE] = Chord(MOD_CONTROL, VK_O);
+    let conflict: Keys = serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert!(conflict.valid());
+    assert_eq!(
+        conflict.search_action(Chord(MOD_CONTROL, VK_O)),
+        Some(LOCATE)
+    );
+    assert_eq!(conflict.bindings[MENU], Chord(0, 0));
+    assert!(!labels.iter().any(|s| s.contains("F10") || s == "Ctrl + F"));
 }
 
 #[test]

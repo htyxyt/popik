@@ -156,7 +156,7 @@ pub(super) unsafe fn controls() {
         }
     }
     if !prefs {
-        let right = search_right_inset(l.files && ui(|u| u.dock.is_none()));
+        let right = search_right_inset(ui(|u| u.dock.is_none()));
         place_edit(
             edit,
             px(SEARCH_LEFT),
